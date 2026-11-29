@@ -99,7 +99,19 @@ namespace RDR2Coop.Net
         public const int Max = 8;
     }
 
-    public enum ActionKind : byte { Hogtie = 1 }
+    public enum ActionKind : byte
+    {
+        Hogtie = 1,
+        Knockout = 2,   // a follower knocked its copy out (fists, choke): the owner knocks out the real one (0.9.0-beta.8.6)
+        Grant = 3,      // owner -> follower: this NPC is yours to simulate now (entity migration, bubbles)
+        Taken = 4,      // follower -> owner: I simulate it, as my entity Extra
+        Return = 5,     // either way: hand it back (the follower moved off, it died, the link dropped)
+        Lasso = 6,      // follower -> owner: my rope is on my copy: the owner's stand-in of me lassoes the real one (0.9.0-beta.8.7)
+        Unlasso = 7,    // follower -> owner: I let go: the stand-in's rope comes off (0.9.0-beta.8.7)
+        Greet = 8,      // follower -> owner: I greeted my copy; Antagonize / Defuse the same (0.9.0-beta.8.7)
+        Antagonize = 9,
+        Defuse = 10,
+    }
 
     // Clock: the host's time and weather (older versions ignore kinds they don't know).
     public enum NoticeKind : byte { Text = 0, NemesesRequest = 1, Nemeses = 2, Encounter = 3, EncounterResult = 4, Names = 5, Clock = 6,
@@ -115,7 +127,9 @@ namespace RDR2Coop.Net
         // The host's world for guests (0.9.0-beta.9, src/Net/WorldShare.cs).
         WorldShare = 24,
         // Which companion each sent person is, for one of each where bubbles overlap (0.9.0-beta.9, src/Net/Doubles.cs).
-        EntityKeys = 25 }
+        EntityKeys = 25,
+        // A guest plays the story mission's companion through the host's game (0.9.0-beta.8.6, src/Mod/MissionCompanion.cs).
+        Companion = 26 }
 
     public struct NoticeMsg
     {
@@ -129,6 +143,7 @@ namespace RDR2Coop.Net
         public uint Seq;           // shares the sender's hit sequence (sent twice, deduplicated)
         public ActionKind Kind;
         public ushort EntityId;    // in the receiver's (owner's) id space
+        public ushort Extra;       // with Taken: the follower's own id for the entity it now simulates (0 before 0.9.0-beta.8.6)
     }
 
     public struct RosterEntry
@@ -199,7 +214,7 @@ namespace RDR2Coop.Net
 
     public static class Protocol
     {
-        public const int Version = 13;
+        public const int Version = 14;   // 14: knockouts relayed, entity migration (Grant/Taken/Return with Extra), companion play
         public const byte Broadcast = 255;
         static readonly byte[] Magic = { (byte)'R', (byte)'D', (byte)'C', (byte)'O' };
         const int MaxNameLength = 32;
@@ -371,6 +386,7 @@ namespace RDR2Coop.Net
                         w.Write(p.Action.Seq);
                         w.Write((byte)p.Action.Kind);
                         w.Write(p.Action.EntityId);
+                        w.Write(p.Action.Extra);
                         break;
                     case PacketType.Notice:
                         w.Write((byte)p.Notice.Kind);
@@ -471,6 +487,7 @@ namespace RDR2Coop.Net
                             break;
                         case PacketType.Action:
                             p.Action = new GuestAction { Seq = r.ReadUInt32(), Kind = (ActionKind)r.ReadByte(), EntityId = r.ReadUInt16() };
+                            if (r.BaseStream.Length - r.BaseStream.Position >= 2) p.Action.Extra = r.ReadUInt16();   // absent before 0.9.0-beta.8.6
                             break;
                         case PacketType.Notice:
                             p.Notice.Kind = (NoticeKind)r.ReadByte();

@@ -96,6 +96,7 @@ namespace RDR2Coop.Mod
         MissionRecorder _missionRec;   // beta logs on: the memory of game scripts that start while we play, for mapping them (Net/MissionTape.cs)
         readonly MissionBlock _missionBlock = new MissionBlock();
         readonly MissionAssist _assist = new MissionAssist();
+        readonly MissionCompanion _companions = new MissionCompanion();   // guests play the mission's companions on the host's screen
         readonly Chat _chat = new Chat();
         readonly EnrageLink _enrage = new EnrageLink();   // run from the tick: waiting inside a key handler isn't safe
         readonly EnvSync _env = new EnvSync();
@@ -381,12 +382,40 @@ namespace RDR2Coop.Mod
                 if (n.Kind == NoticeKind.Contest) { _contests.OnNotice(from, n.Text, _link, id => _remotes.TryGetValue(id, out var cr) && cr.HasLast ? cr.Last.Position : (Vec3?)null, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.GamePoker) { _gamePoker.OnNotice(from, n.Text, id => _remotes.TryGetValue(id, out var gp) && gp.HasLast ? gp.Last.Position : (Vec3?)null); return; }
                 if (n.Kind == NoticeKind.Table) { _modTables.OnNotice(from, n.Text, _link, id => _remotes.TryGetValue(id, out var tr) && tr.HasLast ? tr.Last.Position : (Vec3?)null, _clock.ElapsedMilliseconds); return; }
+                // The host's game has us playing one of its mission's companions (0.9.0-beta.8.6).
+                if (n.Kind == NoticeKind.Companion) { if (from == _link.HostId) Say($"Co-op: you're playing {n.Text} in {_link.NameOf(from)}'s mission"); return; }
                 // One receiver for every activity: the tables seat them, and the line shows once (not at each table game's 5 s repeat).
                 if (n.Kind == NoticeKind.Activity) { if (_tables.OnNotice(from, n.Text, _clock.ElapsedMilliseconds)) Activities.OnNotice(from, _link.NameOf(from), n.Text, _clock.ElapsedMilliseconds); return; }
                 _enrage.OnNotice(from, n, _link, _clock.ElapsedMilliseconds);
             };
             _link.ActionReceived += (from, a) =>
             {
+                // Migration (bubbles): a linked game hands us one of its ambient people (Grant), answers
+                // ours (Taken: bind our real ped to its stream id), or hands one back (Return: unbind).
+                if (a.Kind == ActionKind.Grant)
+                {
+                    if (_bubbleMode && _linked.Contains(from))
+                    {
+                        int ped = BubbleMirror(from).OnGrant(a.EntityId, _clock.ElapsedMilliseconds);
+                        if (ped != 0) _link.SendAction(from, ActionKind.Taken, a.EntityId, _owned.IdForPed(ped, _clock.ElapsedMilliseconds));
+                    }
+                    return;
+                }
+                if (a.Kind == ActionKind.Taken)
+                {
+                    if (_bubbleMode && _linked.Contains(from))
+                    {
+                        int ped = _owned.OnTaken(from, a, _clock.ElapsedMilliseconds);
+                        if (ped != 0) BubbleMirror(from).Bind(a.Extra, ped, ENTITY.GET_ENTITY_MAX_HEALTH(ped, false));
+                    }
+                    return;
+                }
+                if (a.Kind == ActionKind.Return)
+                {
+                    ushort gid = _owned.OnReturn(from, a, _clock.ElapsedMilliseconds);
+                    if (gid != 0 && _bubbleMirrors.TryGetValue(from, out var bm)) bm.Unbind(gid);
+                    return;
+                }
                 if (_remotes.TryGetValue(from, out var r) && r.HasLast && (_bubbleMode ? _linked.Contains(from) : _owner == _link.MyId && r.Last.Following == _link.MyId))
                     _owned.ApplyAction(a, r.Puppet);
             };
@@ -425,10 +454,10 @@ namespace RDR2Coop.Mod
             PickList.Close();
             _missionBlock.Restore();
             _party.Leave();
+            _companions.Clear();
             _chat.Clear();
             if (_down.IsDown) _down.GetUp(null, "disconnected");
             foreach (var r in _remotes.Values) { r.Puppet?.Delete(); Blips.Remove(ref r.FarBlip); }
-            PuppetAim.Release();
             _remotes.Clear();
             _assist.Clear();
             _ride.Clear();
@@ -436,6 +465,7 @@ namespace RDR2Coop.Mod
             _waypoints.Clear();
             _explosions.Clear();
             _law.Clear();
+            Melee.Clear();   // our melee defence back to full
             _doors.Clear();
             _tables.Clear();
             _scoreboard.Clear();
@@ -451,6 +481,7 @@ namespace RDR2Coop.Mod
             _sharedPuppets = new int[0]; _sharedCopies = new int[0]; _sharedNames = new string[0];
             _mirror.Clear();
             ClearBubbleMirrors();
+            _owned.Clear();   // migration loans: the mirrors' Clear already handed the peds back
             _owner = 0;
         }
 
@@ -530,6 +561,7 @@ namespace RDR2Coop.Mod
             foreach (var id in _remotes.Keys.Where(id => !ids.Contains(id)).ToList())
             {
                 _hostWorld?.OnRosterLeft(id);
+                _owned.DropGuest(id, _clock.ElapsedMilliseconds);   // its migration loans end (its mirror's Clear hands the peds back)
                 _remotes[id].Puppet?.Delete();
                 Blips.Remove(ref _remotes[id].FarBlip);
                 _remotes.Remove(id);
@@ -814,7 +846,7 @@ namespace RDR2Coop.Mod
                 int vehicle = VehicleFor(r.Last, kv.Key, owner, myId);
                 // Sitting behind someone (ride double): seated, not steered; its shots still show.
                 if (_ride.Carry(kv.Key, r.Puppet, st, myId, _remotes.TryGetValue(st.RidingWith, out var rider) ? rider.Puppet : null, now))
-                    r.Puppet.ShowShots(st);
+                    r.Puppet.ShowShots(st, now);
                 else if (!_tables.Sit(kv.Key, r.Puppet, st, now)) r.Puppet.Follow(st, now, vehicle);   // at a card table: seated there, not steered
                 r.Puppet.Carried.Show(r.Puppet, st, now);   // what they carry (Visuals.Carrying): no order of its own, it rides along whichever of those steered
                 // Their horse's saddle and coat, once their horse is here (same breed only).
@@ -851,6 +883,8 @@ namespace RDR2Coop.Mod
             if (!_browser.IsOpen) _ride.Tick(me.Handle, _down.IsDown || Activities.Busy, puppets, id => _remotes[id].Last, _link, now);
             Trace("tick: share with enRage");
             ShareWithEnrage(puppets.Where(kv => kv.Value.Exists).Select(kv => (kv.Value.Handle, _link.NameOf(kv.Key))), (bubble ? _bubbleMirrors.Values.SelectMany(m => m.CopyHandles()) : _mirror.CopyHandles()).Concat(Carrying.Copies), now);
+
+            Melee.Tick(Sync.Brawling && !bubble && owner != myId);
 
             if (bubble)
             {
@@ -904,6 +938,8 @@ namespace RDR2Coop.Mod
             if (_link.IAmHost) _env.HostTick(_link, now);
             if (_link.IAmHost) _assist.HostTick(_link, id => _remotes.TryGetValue(id, out var x) && x.HasLast ? x.Last : (PlayerState?)null, now);
             else _assist.GuestTick(_link, _party.IsMember, hostState, now);
+            _companions.HostTick(_link, _party, id => _remotes.TryGetValue(id, out var x) && x.HasLast ? x.Last : (PlayerState?)null,
+                                 id => _remotes.TryGetValue(id, out var x) ? x.Puppet : null, now);   // no-op unless we're the host mid-mission
 
             Trace("tick: down");
             // Down / revive.
@@ -1246,11 +1282,11 @@ namespace RDR2Coop.Mod
             PickList.Close();
             _logs?.OnStop();
             foreach (var r in _remotes.Values) { r.Puppet?.Delete(); Blips.Remove(ref r.FarBlip); }
-            PuppetAim.Release();
             _mirror?.Clear();
             ClearBubbleMirrors();
             _waypoints.Clear();
             _explosions.Clear();   // nobody stays fire- and explosion-proof
+            Melee.Clear();         // nor with their melee defence lowered
             _assist?.Clear();
             _missionBlock.Restore();   // a guest's own missions back before the mod goes
             _doors.Clear();    // doors back as our own game had them

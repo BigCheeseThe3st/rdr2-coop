@@ -29,6 +29,8 @@ namespace RDR2Coop.Net
         Cower = 3,
         Ragdoll = 4,      // knocked over, falling
         Hogtied = 5,
+        Fighting = 6,     // unarmed or melee brawling with the player Aim names (0.9.0-beta.8.7)
+        Lassoed = 7,      // on the rope Lassoer holds (0.9.0-beta.8.7)
     }
 
     public struct EntityState
@@ -49,11 +51,12 @@ namespace RDR2Coop.Net
         public uint Outfit;         // meta-ped outfit it wears, 0 = unknown
         public EntityAction Action;
         public uint Scenario;       // scenario type hash when Action is Scenario
+        public byte Lassoer;        // Action Lassoed: player id holding the rope, 255 = an NPC, 0 = none (0.9.0-beta.8.7)
 
         public bool Dead => (Flags & EntityFlags.Dead) != 0;
 
-        // 39 bytes on the wire: positions relative to the packet's origin.
-        public const int WireSize = 2 + 1 + 4 + 6 + 2 + 3 + 1 + 2 + 4 + 1 + 1 + 2 + 1 + 4 + 1 + 4;
+        // 40 bytes on the wire: positions relative to the packet's origin.
+        public const int WireSize = 2 + 1 + 4 + 6 + 2 + 3 + 1 + 2 + 4 + 1 + 1 + 2 + 1 + 4 + 1 + 4 + 1;
 
         internal void Write(BinaryWriter w, Vec3 origin)
         {
@@ -73,6 +76,7 @@ namespace RDR2Coop.Net
             w.Write(Outfit);
             w.Write((byte)Action);
             w.Write(Scenario);
+            w.Write(Lassoer);
         }
 
         internal static EntityState Read(BinaryReader r, Vec3 origin) => new EntityState
@@ -93,6 +97,7 @@ namespace RDR2Coop.Net
             Outfit = r.ReadUInt32(),
             Action = (EntityAction)r.ReadByte(),
             Scenario = r.ReadUInt32(),
+            Lassoer = r.ReadByte(),
         };
     }
 
@@ -284,7 +289,8 @@ namespace RDR2Coop.Net
     }
 
     // A player's whole look, sent when it changes (and now and then for late
-    // joiners) so the others' puppets wear the same clothes.
+    // joiners) so the others' puppets wear the same clothes. A horse's tack goes
+    // as an EntityLook with id 0 instead (CoopScript MountLookId).
     public struct Appearance
     {
         public uint Model;

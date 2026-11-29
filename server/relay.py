@@ -49,7 +49,7 @@ import urllib.error
 import urllib.request
 
 MAGIC = b"RDCO"
-VERSION = 13
+VERSION = 14
 MAX_PLAYERS = 4
 TIMEOUT_S = 10.0
 CHALLENGE_TTL_S = 10.0
