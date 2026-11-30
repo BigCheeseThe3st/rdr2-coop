@@ -493,6 +493,23 @@ static class FakePlayer
                             Console.WriteLine($"{DateTime.Now:HH:mm:ss} " + (fishing == 1 ? "fishing: rod in hand" : "rod put away"));
                         }
                     }
+                    if (mode == "campfire" && otherState != null)
+                    {
+                        if (downAt == null) downAt = new Vec3(centre.X + 4f, centre.Y, centre.Z);
+                        s.Position = downAt.Value;
+                        s.Velocity = new Vec3(0, 0, 0);
+                        s.Heading = 90;
+                        int lit = now % 35000 < 25000 ? 1 : 0;
+                        if (lit == 1) s.Scenario = ToolUtil.Joaat("WORLD_HUMAN_SIT_GROUND");
+                        if (lit != fishing || (lit == 1 && now % 5000 < 40))
+                        {
+                            bool changed = lit != fishing;
+                            fishing = lit;
+                            var fireAt = new Vec3(downAt.Value.X - 1.5f, downAt.Value.Y, downAt.Value.Z);
+                            link.SendNotice(Protocol.Broadcast, NoticeKind.Campfire, lit == 1 ? CampfireMsg.Write(fireAt, 0f) : CampfireMsg.ClearText);
+                            if (changed) Console.WriteLine($"{DateTime.Now:HH:mm:ss} " + (lit == 1 ? $"campfire: lit at {fireAt}" : "campfire: packed up (clear)"));
+                        }
+                    }
                     if (mode == "emotes" && otherState != null) EmoteMode.Tick(link, ref s, centre, now);
                     if (mode == "downed")
                     {
