@@ -355,7 +355,30 @@ namespace RDR2Coop.Net
         public const int HeadBone = 21030;   // SKEL_Head
         public const short Kill = short.MaxValue;   // we killed our copy outright (fists, a finishing move): the owner's NPC dies too
         public const int MaxDamage = 1000;          // no gun does more
+        public const uint RagdollFlag = 1u;         // EntityId 0 (hit on a player): their stand-in was knocked into ragdoll
         /// <summary>A hit's damage worth applying: a gun's, or the kill marker. Anything else is a bad packet.</summary>
         public static bool Sane(short damage) => damage >= 1 && (damage <= MaxDamage || damage == Kill);
+    }
+
+    public enum HitReactionKind : byte { None = 0, Stagger = 1, Ragdoll = 2 }
+
+    // Stagger/ragdoll decision when an NPC in a partner's world hits our stand-in (EntityId 0).
+    // Cooldowns prevent stun-lock under rapid fire.
+    public static class HitReaction
+    {
+        public const int StaggerCooldownMs = 800, RagdollCooldownMs = 1500;
+
+        public static HitReactionKind Decide(int damage, int maxHealth, bool standInRagdolled, long now, ref long lastMs)
+        {
+            if (damage <= 0) return HitReactionKind.None;
+            int max = Math.Max(1, maxHealth);
+            bool heavy = standInRagdolled || damage >= max * 0.40f;
+            bool medium = damage >= max * 0.15f;
+            if (!heavy && !medium) return HitReactionKind.None;
+            int cooldown = heavy ? RagdollCooldownMs : StaggerCooldownMs;
+            if (now - lastMs < cooldown) return HitReactionKind.None;
+            lastMs = now;
+            return heavy ? HitReactionKind.Ragdoll : HitReactionKind.Stagger;
+        }
     }
 }
