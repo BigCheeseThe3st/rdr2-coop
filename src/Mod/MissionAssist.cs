@@ -31,7 +31,7 @@ namespace RDR2Coop.Mod
         byte _theirsFrom;
         readonly List<int> _marks = new List<int>();
         long _lastAskMs = -AskEveryMs;
-        bool _wasAtOne;
+        bool _wasAtOne, _sayNoWaypoints;
 
         // Host: a guest asked us over.
         byte _askedBy;
@@ -41,7 +41,7 @@ namespace RDR2Coop.Mod
         // Host side, every tick.
         public void HostTick(ServerLink link, Func<byte, PlayerState?> stateOf, long now)
         {
-            if (_theirsFrom != 0) ClearMarks();   // we host now: the old host's markers go
+            if (_theirsFrom != 0) { ClearMarks(); _sayNoWaypoints = false; }   // we host now: the old host's markers go
             if (now - _lastReadMs >= ReadEveryMs)
             {
                 _lastReadMs = now;
@@ -88,7 +88,15 @@ namespace RDR2Coop.Mod
         // Guest side, every tick.
         public void GuestTick(ServerLink link, bool partyMember, PlayerState? host, long now)
         {
-            if (_theirsFrom != 0 && _theirsFrom != link.HostId) ClearMarks();   // that host left
+            if (_theirsFrom != 0 && _theirsFrom != link.HostId) { ClearMarks(); _sayNoWaypoints = false; }   // that host left
+            if (_sayNoWaypoints && partyMember && host.HasValue && !Cutscenes.Playing
+                && (host.Value.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) == 0)
+            {
+                _sayNoWaypoints = false;
+                string hostName = Plain(link.NameOf(link.HostId));
+                Say($"Co-op: {hostName}'s mission started - objective waypoints stay on their map, follow {hostName}");
+                CoopScript.Log($"mission waypoints notice shown for {link.NameOf(link.HostId)}'s mission");
+            }
             if (!Sync.MissionSteps || !partyMember || !host.HasValue || _theirs.Count == 0) return;
             var me = Game.Player.Character.Position;
             bool atOne = _theirs.Any(o => me.DistanceTo2D(CoopScript.ToGame(o.Position)) <= o.Radius + 4f);
@@ -108,9 +116,12 @@ namespace RDR2Coop.Mod
             if (from != link.HostId || link.IAmHost || !Sync.Markers) return;
             list = list ?? new List<Objective>();
             if (from == _theirsFrom && MissionMarkers.Same(list, _theirs)) return;   // the host repeats its list every few seconds
+            bool had = from == _theirsFrom && _theirs.Count > 0;
             ClearMarks();
             _theirs = list;
             _theirsFrom = from;
+            if (had && _theirs.Count == 0) _sayNoWaypoints = true;
+            else if (_theirs.Count > 0) _sayNoWaypoints = false;
             string name = Plain(link.NameOf(from)) + "'s mission";
             foreach (var o in _theirs)
             {
@@ -143,6 +154,7 @@ namespace RDR2Coop.Mod
         public void Clear()
         {
             ClearMarks();
+            _sayNoWaypoints = false;
             _askedBy = 0;
             _goPending = false;
             if (_moving) { _moving = false; CAM.DO_SCREEN_FADE_IN(0); }

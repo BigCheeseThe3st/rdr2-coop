@@ -95,8 +95,10 @@ IN GAME
   "going to <host> in 30 s" - N keeps you where you are for 5 minutes, Y goes
   at once. The host can switch the party off and on in the co-op menu.
   Guests see where the host's story missions start: yellow markers named
-  "<host>'s mission". In a mission party, get to one first and the host can
-  press Y to join you there.
+  "<host>'s mission". Objective waypoints inside a running mission stay on the
+  host's map only (they live inside each mission's own script), so follow the
+  host once a mission starts. In a mission party, get to a start marker first
+  and the host can press Y to join you there.
   F10 twice opens the co-op menu: the mission party switch (host), host
   your own game again after joining someone else's, and the server browser.
   When a newer version is out, the mod says so (it checks at the start and
