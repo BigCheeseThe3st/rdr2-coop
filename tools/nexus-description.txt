@@ -1,0 +1,103 @@
+RDR2 Co-op lets you play Red Dead Redemption 2's story mode with up to 3 friends. One player hosts: their story, missions and save are the shared world. Everyone else joins and plays alongside them: riding together, fighting the same enemies, sitting in the same wagon, helping out on missions.
+
+The host's own game runs the server, so there's nothing else to set up, and the in-game co-op menu finds games on your home network and online. Nobody can host? Start a free dedicated server in the Discord's #find-a-partner.
+
+It's early access. The core works, but expect bugs, and please report them so they get fixed.
+
+enRage compatibility (read this before downloading enRage)
+
+- enRage 0.9.6: co-op works on the stable 0.8.1 and the beta (0.9.0-beta.8.7), co-op patch 0.5.0 built in: put the official enRage files in the game's scripts folder and the mod applies the patch itself, in memory, each time the game starts. No installer, your enRage file is never changed, and scripts\RDR2Coop.Core.log says whether the patch went on.
+- Another enRage version runs as normal, without the co-op link.
+- Don't install ScriptHookRDR2DotNet (ScriptHookRDRDotNet.asi): with it there, it runs enRage instead and the co-op link is off. The installers switch it off for you.
+
+What's new
+
+- 0.8.0 (stable): the 0.9.0 betas made stable: guests play in the host's story with their own character, money, clothes and horse (their own saves are backed up and come back when they leave), story cutscenes and mission parties for guests, spectating, the co-op loader for everyone.
+- 0.8.1 (stable): the dedicated servers move to the beta's protocol, so stable and beta players share the free rooms again. No gameplay changes. Update to keep using the rooms from the Discord.
+- 0.9.0-beta.8.7 (beta): NPCs shoot, fight and answer in every game (real bullets, brawls and animal attacks, shared health, lasso, greet/antagonize/defuse, NPC dynamite), knockouts stay down for everyone, less pop-in in towns, companion play in the host's story missions.
+- The details and older versions: CHANGELOG.txt in the download.
+
+Downloads
+
+- Main file (here): 0.8.1, the mod with its own loader and .NET, for installing by hand (only ScriptHookRDR2 needed; steps below). F10 twice > More > Try the beta switches to the beta and back.
+- Optional file 'RDR2 Coop Beta' (here): 0.9.0-beta.8.7, the same layout as the main file.
+- Optional file 'RDR2 Coop Server' (here): the standalone server, only for an always-on room on a Raspberry Pi or VPS (the free dedicated rooms in the Discord are easier).
+- Optional file 'RDR2 Coop Linux Installer' (here): the Linux installer on its own.
+- Installers, Windows and Linux (GitHub): everything in one zip: https://github.com/BigCheeseThe3st/rdr2-coop/releases
+- Source code (GitHub, GPL-3.0): https://github.com/BigCheeseThe3st/rdr2-coop - the released version, in the same place as the downloads.
+
+Help and community
+
+- Discord: https://discord.gg/NAYzjAaQDs (help, screen-share fixes, people to play with, news)
+- Bugs with logs: https://github.com/BigCheeseThe3st/rdr2-coop/issues
+
+Installation instructions
+
+Windows (installer)
+
+1. Download RDR2-Coop-Windows-<version>.zip from GitHub and unpack it anywhere (not in the game folder).
+2. Double-click RDR2CoopSetup.exe. It's unsigned, so Windows may warn you: click "More info", then "Run anyway".
+3. Answer its questions: your name, whether your game runs the server (the host), the room password, and whether to list your game online. It installs ScriptHookRDR2 if you don't have it, lets RDR2 through Windows Firewall, and switches ScriptHookRDR2DotNet off so the co-op link works.
+
+Linux (Steam + Proton, installer)
+
+1. Download RDR2-Coop-Full-<version>.zip from GitHub, unpack it, and run python3 setup.py in that folder.
+2. In Steam, open Red Dead Redemption 2 > Properties:
+
+Launch options: WINEDLLOVERRIDES="dinput8=n,b" %command%
+Compatibility: Proton Experimental
+
+3. Nothing else: the mod brings its own .NET. Only the enRage option needs .NET 4.8 in the game's Proton prefix (the installer offers to prepare it).
+
+Manual install (main file, any system)
+
+1. From ScriptHookRDR2 (dev-c.com), put dinput8.dll and ScriptHookRDR2.dll from its bin folder in the game folder (the one with RDR2.exe). Most script-mod users have it already.
+2. Put RDR2Coop.asi and the RDR2Coop folder from the download in the game folder, and scripts\RDR2Coop.ini in the game's scripts folder (create it if it isn't there). Had the mod before? Keep your RDR2Coop.ini (your settings are in it) and delete scripts\RDR2Coop.dll if it's there (the old ScriptHookRDR2DotNet copy): only one copy of the mod may be installed.
+3. Edit scripts\RDR2Coop.ini: Name and Password; the host sets RunServer=Yes and PreferHost=Yes (and Public=Yes to be listed online). Friends can leave the rest and use the co-op menu in game (F10 twice).
+4. Linux only: the Steam launch options above. No .NET to install: the mod brings its own.
+Don't install ScriptHookRDR2DotNet (ScriptHookRDRDotNet.asi): with it there, it runs enRage instead and the co-op link is off.
+
+Uninstalling
+
+Windows: run RDR2CoopSetup.exe again and type U (or delete RDR2Coop.asi, the RDR2Coop folder and scripts\RDR2Coop.ini). Linux: python3 setup.py --uninstall. Both put your official enRage back.
+
+Playing together
+
+Hosting: the host's game runs the server (RunServer=Yes; the installers ask). When the game starts, it asks your router to open UDP port 27460 (UPnP) and shows the address to give friends (F10 shows it again). If your router doesn't do UPnP, forward UDP 27460 to your PC once. On Windows, allow RDR2 through the firewall (the installer does it). Public=Yes lists your game in the online browser (RoomName= names it); people still need your password to join.
+
+Joining: press F10 twice for the co-op menu, pick a game (on your home network or online), press Enter and type its password. Your choice is saved for next time. Or put the host's address in Server= in RDR2Coop.ini.
+
+Free dedicated servers: in the Discord's #find-a-partner, open "Dedicated servers (start one here)", press Start a dedicated server and pick a name and a password. Within a minute it's in the co-op menu as "name (dedicated)". It stops after 30 minutes empty.
+
+Always-on server: the standalone server (optional file here) runs on any PC with Python, a Raspberry Pi or a cheap VPS, and keeps the room open when the host's game is closed.
+
+Main features
+
+- Play together in the story world: see each other on foot, on horseback, in wagons and coaches, and on trains.
+- A shared world: townsfolk, animals, enemies and traffic match between players: the same people, the same outfits, the same things they're doing.
+- Fights that count: your shots hit the host's real enemies, and enemies come for all of you. On the beta, NPCs shoot, brawl, lasso and throw dynamite in every game.
+- Guests play in the host's story (chapter, camp, missions) with their own character, money, clothes and horse; their own saves are backed up and come back when they leave.
+- Mission party: the host invites everyone from the co-op menu (or automatically when a mission cutscene starts). You follow them through cutscenes and get a share of the mission money. On the beta, guests can play the mission's companions.
+- Get downed, not killed: in a partner's area you go down instead of dying, and a partner can revive you (F7). Otherwise you get back up once the fight is over.
+- Your own look: partners see your outfit as you wear it.
+- No server to set up: the host's game runs it and opens the router port itself (UPnP); free dedicated rooms in the Discord when nobody can host.
+- Co-op menu and server browser (F10 twice): games on your home network and listed online, mission party, and hosting your own game again.
+- Optional unofficial enRage co-op patch (host only): the host's enRage world is shared. Your partners' kills count, each nemesis remembers which of you wronged him and goes after them, partners get the enRage news and grudge notices meant for them, and see the names of people the host has met.
+
+Keys: F10 shows co-op status, F10 twice opens the co-op menu, F9 teleports to your partner, F7 revives a downed partner, F11 (guests, with the enRage patch on the host) lists your nemeses, Y/N answers a mission invite, Insert reloads the mod.
+
+Limits: story missions run in the host's game; partners take part and share the money. Guests see the host's mission markers on their map. If the host's game closes, the session ends until it's back (unless you use a dedicated server). This is for story mode only: never use it in Red Dead Online.
+
+Requirements
+
+- Red Dead Redemption 2 on PC (Steam, Rockstar Games Launcher or Epic), up to date.
+- Windows 10/11, or Linux with Steam and Proton.
+- ScriptHookRDR2 (dev-c.com). Most script-mod users have it already; the installers set it up if not. No ScriptHookRDR2DotNet and no .NET needed: the mod brings its own.
+- For the optional enRage co-op (host only): exactly enRage 0.9.6 from Nexus (mod 10967).
+
+Shout outs
+
+- Alexander Blade, for ScriptHookRDR2.
+- crosire and Halen84, for ScriptHookRDR2DotNet and its V2 (the mod's script API is a port of it).
+- The author of enRage, for a brilliant living-world mod. The co-op patch is unofficial, not made or supported by them, and needs their mod; all credit for enRage goes to them.
+- The RDR2 modding community, for years of documenting the game's script functions.

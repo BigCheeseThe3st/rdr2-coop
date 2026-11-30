@@ -18,23 +18,33 @@ From [Releases](https://github.com/BigCheeseThe3st/rdr2-coop/releases):
   `RDR2-Coop-Linux-Installer-<version>.zip`: the same, as separate pieces
   (the mod and server are also on Nexus).
 - Optional, host only: `RDR2-Coop-enRage-Patch-<version>.zip`, the unofficial
-  enRage co-op patch (shares the host's enRage world with the party). Unpack it
-  into the same folder, add your own enRage 0.9.5.2 (Nexus mod 10967) and run
-  the installer. Not made or supported by enRage's author.
+  enRage co-op patch (shares the host's enRage world with the party). With the
+  current mod you don't run it: install the official enRage 0.9.6 (Nexus mod
+  10967) the way its own instructions say and the mod applies the co-op patch
+  itself, in memory, when the game starts. Not made or supported by enRage's
+  author.
 
-You also need ScriptHookRDR2 (https://www.dev-c.com/rdr2/scripthookrdr2/) and
-ScriptHookRDR2DotNet V2 (https://github.com/Halen84/ScriptHookRDR2DotNet-V2/releases);
-the Linux installer fetches both if they're missing.
+You also need ScriptHookRDR2 (https://www.dev-c.com/rdr2/scripthookrdr2/) —
+nothing else: the mod brings its own .NET and script host. The installers set
+ScriptHookRDR2 up if it's missing. Don't install ScriptHookRDR2DotNet
+(ScriptHookRDRDotNet.asi): with it there, it runs enRage instead and the
+co-op link is off.
 
 ## Install
 - **Windows:** unpack the Windows zip and double-click `RDR2CoopSetup.exe` (it's
-  unsigned: "More info", then "Run anyway"). Or by hand: "INSTALL" in README-PLAYERS.txt.
+  unsigned: "More info", then "Run anyway").
 - **Linux (Steam + Proton):** unpack the Full zip and run `python3 setup.py` in
   it. It finds the game, sets up the script hooks, asks your name, the server,
   the room password and whether you usually host. Nothing to install in the Proton
   prefix: the mod brings its own .NET (only the enRage option needs .NET 4.8 there). `python3 setup.py --uninstall`
   takes it all out again. Then set the Steam launch options to
   `WINEDLLOVERRIDES="dinput8=n,b" %command%`.
+- **By hand (either):** put ScriptHookRDR2's `dinput8.dll` and `ScriptHookRDR2.dll`
+  in the game folder (the one with RDR2.exe), then `RDR2Coop.asi` and the
+  `RDR2Coop` folder from the mod zip into the same folder, and
+  `scripts/RDR2Coop.ini` into the game's `scripts` folder (make it if it isn't
+  there; keep your old ini if you have one: your settings are in it). Details:
+  "INSTALL" in README-PLAYERS.txt.
 
 Load a story save; a subtitle says when you've joined. Settings live in
 `scripts/RDR2Coop.ini`, the logs in `scripts/` (`RDR2Coop.log` the mod, `RDR2Coop.Host.log` the loader,
