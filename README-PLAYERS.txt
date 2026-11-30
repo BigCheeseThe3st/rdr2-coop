@@ -168,6 +168,9 @@ IN GAME
   RDR2Coop.ini changes the key).
   Next to a partner on their horse, F (the mount button) sits you behind them;
   dismount to get off. RideDouble= under [Keys] gives it a key of its own.
+  AppearAs= in scripts/RDR2Coop.ini lets partners see you as another character
+  model (e.g. CS_charlessmith). Outfits are only copied for your own character
+  model, so setting AppearAs= shows that model's default look instead.
 
 ENRAGE (optional, host only)
   The unofficial enRage co-op patch comes with the mod, and the mod applies it
