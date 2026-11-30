@@ -2370,6 +2370,13 @@ static class NetTests
         for (int i = 0; i < 20; i++) if (gate.Allow(i * 10)) let++;
         Check(let == BlastGate.Max, "a burst is capped");
         Check(!gate.Allow(999) && gate.Allow(1000), "allowed again a second after the first");
+        Check(Blast.FromWeapon(Joaat("WEAPON_THROWN_MOLOTOV")) == 2, "fire bottle weapon fallback");
+        Check(Blast.FromWeapon(Joaat("WEAPON_THROWN_MOLOTOV_VOLATILE")) == 3, "volatile fire bottle weapon fallback");
+        Check(Blast.FromWeapon(Joaat("WEAPON_THROWN_DYNAMITE")) == 25, "dynamite weapon fallback");
+        Check(Blast.FromWeapon(Joaat("WEAPON_THROWN_DYNAMITE_VOLATILE")) == 27, "volatile dynamite weapon fallback");
+        Check(Blast.FromWeapon(Joaat("WEAPON_THROWN_POISONBOTTLE")) == 35, "poison bottle weapon fallback");
+        Check(Blast.FromWeapon(0) == -1, "unknown weapon returns -1");
+        foreach (int k in Blast.Weapons.Values) Check(Blast.Kinds.ContainsKey(k), "weapon fallback maps to a known kind: " + k);
     }
 
     static void ChatRules()

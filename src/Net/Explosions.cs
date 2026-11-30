@@ -18,6 +18,19 @@ namespace RDR2Coop.Net
             { 30, "fire arrow" }, { 31, "dynamite arrow" }, { 32, "phosphorus round" }, { 35, "poison bottle" },
         };
 
+        // Fallback from EVENT_ENTITY_EXPLOSION's weapon hash (joaat of WEAPON_THROWN_...) when
+        // IS_EXPLOSION_IN_SPHERE misses a brief fire-bottle or dynamite tag.
+        public static readonly Dictionary<uint, int> Weapons = new Dictionary<uint, int>
+        {
+            { 0x7067E7A7u /* WEAPON_THROWN_MOLOTOV */, 2 },
+            { 0xB274389Eu /* WEAPON_THROWN_MOLOTOV_VOLATILE */, 3 },
+            { 0xA64DAA5Eu /* WEAPON_THROWN_DYNAMITE */, 25 },
+            { 0xDE1196F6u /* WEAPON_THROWN_DYNAMITE_VOLATILE */, 27 },
+            { 0xDD8E0D05u /* WEAPON_THROWN_POISONBOTTLE */, 35 },
+        };
+
+        public static int FromWeapon(uint weapon) => Weapons.TryGetValue(weapon, out int k) ? k : -1;
+
         public const float MaxFromThrower = 250f;   // a scoped rifle's explosive round can land this far off
         const float WorldLimit = 20000f;            // as Protocol's: nothing on the map is further out
 

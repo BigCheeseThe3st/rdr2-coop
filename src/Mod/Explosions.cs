@@ -83,23 +83,23 @@ namespace RDR2Coop.Mod
                 if (other >= 0) s.Other = other;
                 if (s.Kind < 0 && now - s.Ms < 600) { _ours[i] = s; continue; }   // not showing yet: look again next frame
                 _ours.RemoveAt(i);
-                if (s.Kind < 0 && s.Other < 0)
-                    s.Kind = s.Weapon == MISC.GET_HASH_KEY("WEAPON_THROWN_DYNAMITE") ? 25 : s.Weapon == MISC.GET_HASH_KEY("WEAPON_THROWN_MOLOTOV") ? 2 : -1;
+                // Thrown player weapons fall back by weapon hash even if a secondary tag (e.g. flame) showed up first.
+                if (s.Kind < 0) s.Kind = Blast.FromWeapon(s.Weapon);
                 if (s.Kind < 0) { Note($"explosions: ours (weapon {s.Weapon:X8}, tag {s.Other}) isn't a kind we pass on", now); continue; }
                 if (!_outGate.Allow(now)) continue;
                 _sent.Add(s);
                 link.SendNotice(Protocol.Broadcast, NoticeKind.Explosion, Blast.Write(s.Kind, s.At));
-                Note($"explosions: sent our {Blast.Name(s.Kind)} at {s.At}", now);
+                Note($"explosions: sent our {Blast.Name(s.Kind)} (weapon {s.Weapon:X8}) at {s.At}", now);
             }
         }
 
-        // One of our kinds exploding at `at` (the event's own spot, so 1 m), or -1; other: any other kind there.
+        // One of our kinds exploding at `at` (the event's own spot, within 2 m), or -1; other: any other kind there.
         static int KindAt(Vector3 at, out int other)
         {
             other = -1;
             for (int k = 0; k <= 35; k++)   // EXP_TAG_GRENADE .. EXP_TAG_POISON_BOTTLE
             {
-                if (!FIRE.IS_EXPLOSION_IN_SPHERE(k, at, 1f)) continue;
+                if (!FIRE.IS_EXPLOSION_IN_SPHERE(k, at, 2f)) continue;
                 if (Blast.Kinds.ContainsKey(k)) return k;
                 if (other < 0) other = k;
             }
@@ -125,7 +125,11 @@ namespace RDR2Coop.Mod
             puppets.TryGetValue(b.From, out var thrower);
             bool real = owner == myId;
             // Our game runs our area but they aren't in it: the people there are ours, not copies, and theirs made it already.
-            if (real && (st.Value.Following != myId || thrower == null || !thrower.Exists)) return;
+            if (real && (st.Value.Following != myId || thrower == null || !thrower.Exists))
+            {
+                Note($"explosions: skipped {Blast.Name(b.Kind)} from player {b.From} (following {st.Value.Following}, stand-in {thrower != null && thrower.Exists})", now);
+                return;
+            }
             long until = now + ShieldMs;
             Shield(me.Handle, at, until);
             if (me.IsOnMount && me.CurrentMount != null) Shield(me.CurrentMount.Handle, at, until);
