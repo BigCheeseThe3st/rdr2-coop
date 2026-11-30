@@ -90,24 +90,32 @@ namespace RDR2Coop.Mod
             _mode = Mode.Closed;
         }
 
+        static string SafeLabel(Func<string> get, string what, ref int errors)
+        {
+            try { return get(); }
+            catch (Exception e) { errors++; CoopScript.Log($"menu row ({what}): {e.GetType().Name}: {e.Message}"); return null; }
+        }
+
         void Refresh()
         {
             // The menu rows (decided here, on the game's thread) show at once; servers once found.
             var actions = new List<Room>();
-            if (_updateLabel() != null) actions.Add(new Room { Name = "Update", Version = Protocol.Version, Max = 4, Update = true });
-            if (_partyLabel() != null) actions.Add(new Room { Name = "Mission party", Version = Protocol.Version, Max = 4, Party = true });
-            if (_canHost()) actions.Add(new Room { Name = "Host your own game here", Version = Protocol.Version, Max = 4, HostHere = true });
+            int errors = 0;
+            if (SafeLabel(_updateLabel, "update", ref errors) != null) actions.Add(new Room { Name = "Update", Version = Protocol.Version, Max = 4, Update = true });
+            if (SafeLabel(_partyLabel, "party", ref errors) != null) actions.Add(new Room { Name = "Mission party", Version = Protocol.Version, Max = 4, Party = true });
+            try { if (_canHost()) actions.Add(new Room { Name = "Host your own game here", Version = Protocol.Version, Max = 4, HostHere = true }); }
+            catch (Exception e) { errors++; CoopScript.Log($"menu row (host): {e.GetType().Name}: {e.Message}"); }
             foreach (var section in new[] { MenuExtra.PlayTogether, MenuExtra.Settings, MenuExtra.More })   // grouped under their headings
                 for (int i = 0; i < Extras.Count; i++)
                 {
                     if (Extras[i].Section != section) continue;
-                    string label = null;
-                    try { label = Extras[i].Label(); } catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
+                    string label = SafeLabel(Extras[i].Label, $"extra {i}", ref errors);
                     if (label != null) actions.Add(new Room { Name = label, Version = Protocol.Version, Max = 4, Extra = i });
                 }
             _rooms = actions;
             _message = "Searching for games...";
             _selected = FirstIn(_tab);
+            CoopScript.Log($"menu: opened ({actions.Count} rows, {errors} error(s), filter '{_filter}')");
             new Thread(() =>
             {
                 var rooms = new List<Room>();
@@ -146,15 +154,15 @@ namespace RDR2Coop.Mod
                 case Keys.Enter:
                     if (rooms == null || _selected < 0 || _selected >= rooms.Count || SectionOf(rooms[_selected]) != Tabs[_tab]) return true;
                     var room = rooms[_selected];
-                    if (room.Party) { Close(); _toggleParty(); return true; }
+                    if (room.Party) { Close(); RunAction(_toggleParty, "party"); return true; }
                     if (room.Extra >= 0 && room.Extra < Extras.Count && Extras[room.Extra].KeepOpen)
                     {
                         var x = Extras[room.Extra];
                         try { x.Act(); room.Name = x.Label() ?? room.Name; } catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
                         return true;
                     }
-                    if (room.Extra >= 0) { Close(); if (room.Extra < Extras.Count) Extras[room.Extra].Act(); return true; }
-                    if (room.Update) { _update(); return true; }
+                    if (room.Extra >= 0) { Close(); if (room.Extra < Extras.Count) RunAction(Extras[room.Extra].Act, $"extra {room.Extra}"); return true; }
+                    if (room.Update) { RunAction(_update, "update"); return true; }
                     if (!room.HostHere && room.Version != Protocol.Version) { _message = $"'{room.Name}' runs another co-op version (protocol {room.Version}, yours {Protocol.Version})."; return true; }
                     if (!room.HostHere && room.Players >= room.Max) { _message = $"'{room.Name}' is full."; return true; }
                     _picked = room;
@@ -305,10 +313,18 @@ namespace RDR2Coop.Mod
             if (line != null) Ui.TextAt(line, X0 + Pad, Y0 + 62f, 0.30f, Dim, Ui.BodyFont);
         }
 
+        static void RunAction(Action act, string what)
+        {
+            try { act?.Invoke(); }
+            catch (Exception e) { CoopScript.Log($"menu action ({what}): {e.GetType().Name}: {e.Message}"); }
+        }
+
         void Draw()
         {
             Ui.Centered(true);
-            try { DrawList(); } finally { Ui.Centered(false); }
+            try { DrawList(); }
+            catch (Exception e) { CoopScript.Log($"menu draw: {e.GetType().Name}: {e.Message}"); Close(); }
+            finally { Ui.Centered(false); }
         }
 
         void DrawList()
@@ -386,6 +402,7 @@ namespace RDR2Coop.Mod
         // A row's name as a heading: before any ": state" or "(note)", at most 28 letters.
         static string Short(string name)
         {
+            name = name ?? "";
             int cut = name.IndexOfAny(new[] { ':', '(' });
             string t = (cut > 0 ? name.Substring(0, cut) : name).Trim();
             return t.Length > 28 ? t.Substring(0, 26) + "..." : t;
@@ -406,7 +423,8 @@ namespace RDR2Coop.Mod
             string can = r.Version != Protocol.Version ? $"It runs another co-op version (protocol {r.Version}, yours {Protocol.Version}): you can't join it."
                        : r.Players >= r.Max ? "It's full right now."
                        : "Enter joins it (you'll be asked for the room's password).";
-            return (r.Name.Length > 28 ? r.Name.Substring(0, 26) + "..." : r.Name, $"{r.Players} of {r.Max} players, {where}.\n{can}");
+            string name = r.Name ?? "";
+            return (name.Length > 28 ? name.Substring(0, 26) + "..." : name, $"{r.Players} of {r.Max} players, {where}.\n{can}");
         }
 
         void Row(Room r, bool chosen, float y)
@@ -416,13 +434,15 @@ namespace RDR2Coop.Mod
             if (chosen) { Ui.Box(x, y - 4f, ListW, RowH - 2f, Chosen); Ui.Box(x, y - 4f, 3f, RowH - 2f, Red); }
             var c = off ? Faint : chosen ? Cream : Text;
             x += 14f;
-            if (r.Update) Ui.TextAt(_updateLabel() ?? "Updated: press Insert to load it", x, y, 0.34f, chosen ? Cream : Red, Ui.BodyFont);
-            else if (r.Party) Ui.TextAt(_partyLabel() ?? "Mission party (host only)", x, y, 0.34f, c, Ui.BodyFont);
+            int unused = 0;
+            string name = r.Name ?? "";
+            if (r.Update) Ui.TextAt(SafeLabel(_updateLabel, "update", ref unused) ?? "Updated: press Insert to load it", x, y, 0.34f, chosen ? Cream : Red, Ui.BodyFont);
+            else if (r.Party) Ui.TextAt(SafeLabel(_partyLabel, "party", ref unused) ?? "Mission party (host only)", x, y, 0.34f, c, Ui.BodyFont);
             else if (r.HostHere) Ui.TextAt("Host your own game here", x, y, 0.34f, c, Ui.BodyFont);
-            else if (r.Extra >= 0) Ui.TextAt(r.Name, x, y, 0.34f, c, Ui.BodyFont);
+            else if (r.Extra >= 0) Ui.TextAt(name, x, y, 0.34f, c, Ui.BodyFont);
             else
             {
-                Ui.TextAt(r.Name.Length > 34 ? r.Name.Substring(0, 32) + "..." : r.Name, x, y, 0.34f, c, Ui.BodyFont);
+                Ui.TextAt(name.Length > 34 ? name.Substring(0, 32) + "..." : name, x, y, 0.34f, c, Ui.BodyFont);
                 Ui.TextAt($"{r.Players}/{r.Max}", X0 + Pad + ListW - 150f, y, 0.32f, c, Ui.BodyFont);
                 Ui.TextAt(r.Version != Protocol.Version ? "other version" : r.Players >= r.Max ? "full" : r.Lan ? "home" : "online", X0 + Pad + ListW - 90f, y, 0.30f, Dim, Ui.BodyFont);
             }
