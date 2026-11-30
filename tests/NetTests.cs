@@ -3719,6 +3719,9 @@ static class NetTests
         var changed = new System.Collections.Generic.List<MetaTag>(tags);
         changed[3] = new MetaTag { Drawable = 999 };
         Check(new Appearance { Model = a.Model, Tags = changed }.Signature() != a.Signature(), "a changed piece changes it");
+        var fewer = new System.Collections.Generic.List<MetaTag>(tags);
+        fewer.RemoveAt(0);
+        Check(new Appearance { Model = a.Model, Tags = fewer }.Signature() != a.Signature(), "a removed piece changes it");
     }
 
     // ---- law (crimes count for whoever did them) ----

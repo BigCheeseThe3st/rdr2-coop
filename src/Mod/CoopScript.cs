@@ -114,6 +114,7 @@ namespace RDR2Coop.Mod
         readonly DoorSync _doors = new DoorSync();
         long _lastMountCheck, _lastMountSent;
         uint _mountSig;
+        int _lastMount;
         Vector3 _travelTo;
         string _travelName = "";
         long _lastRevivePrompt;
@@ -579,6 +580,7 @@ namespace RDR2Coop.Mod
             _party.OnRoster(_link);
             _partyList.Show(_clock.ElapsedMilliseconds);
             _lookSender.Resend();   // newcomers need our look
+            _lastMountSent = 0;     // and our horse's look
         }
 
         // ScriptHookRDR2DotNet stops a script for good when its tick throws (F10 then
@@ -781,17 +783,23 @@ namespace RDR2Coop.Mod
                 }
             }
 
-            // Our own horse's look, while we ride it (a horse's look is an EntityLook with id 0).
+            // Our own horse's look, while we ride it and after we get off (removing a saddle happens
+            // on foot and clears ActiveHorse, so keep watching _lastMount; a horse's look is EntityLook id 0).
             if (now - _lastMountCheck > 2000)
             {
                 _lastMountCheck = now;
-                int mount = me.IsOnMount && me.CurrentMount != null && RideDouble.With == 0 ? me.CurrentMount.Handle : 0;   // riding double: not our horse
+                bool mounted = me.IsOnMount && me.CurrentMount != null && RideDouble.With == 0;   // riding double: not our horse
+                int active = Game.Player.ActiveHorse != null && Peds.Exists(Game.Player.ActiveHorse.Handle) ? Game.Player.ActiveHorse.Handle : 0;
+                if (_lastMount != 0 && !Peds.Exists(_lastMount)) _lastMount = 0;
+                int mount = mounted ? me.CurrentMount.Handle : active != 0 ? active : _lastMount;
                 if (mount != 0)
                 {
+                    _lastMount = mount;
                     var look = Looks.Capture(mount);
                     uint sig = look.Signature();
                     if (sig != _mountSig || now - _lastMountSent > 15000)
                     {
+                        if (sig != _mountSig) Log($"our horse look: {look.Tags.Count} pieces ({(mounted ? "mounted" : "on foot")}, model {look.Model:X8})");
                         _mountSig = sig;
                         _lastMountSent = now;
                         _link.SendEntityLook(MountLookId, look);
@@ -851,7 +859,7 @@ namespace RDR2Coop.Mod
                 r.Puppet.Carried.Show(r.Puppet, st, now);   // what they carry (Visuals.Carrying): no order of its own, it rides along whichever of those steered
                 // Their horse's saddle and coat, once their horse is here (same breed only).
                 int horse = r.Puppet.HorseHandle;
-                if (horse != 0 && r.HasMountLook && r.MountLook.Model == r.Puppet.HorseModel
+                if (horse != 0 && Peds.Exists(horse) && r.HasMountLook && r.MountLook.Model == r.Puppet.HorseModel
                     && (r.MountLook.Signature() != r.AppliedMountLook || horse != r.AppliedMountHorse))
                 {
                     Looks.Apply(horse, r.MountLook);
