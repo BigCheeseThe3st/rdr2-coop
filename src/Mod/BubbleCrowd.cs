@@ -52,7 +52,7 @@ namespace RDR2Coop.Mod
                 if (keep.Contains(h) || OwnedWorld.Skip.Contains(h) || MirrorWorld.IsCopyGroup(h) || Peds.Ours.Contains(h) || !Peds.Exists(h)) continue;
                 if (PED.IS_PED_A_PLAYER(h) || ENTITY.IS_ENTITY_A_MISSION_ENTITY(h) || ENTITY.IS_ENTITY_ON_SCREEN(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
                 if (PED.IS_PED_IN_COMBAT(h, 0) || PED.IS_PED_FLEEING(h) || PED.IS_PED_HOGTIED(h) || PED.IS_PED_LASSOED(h) || TableGames.CardPlayer(h)) continue;
-                if (PED._GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(h) != 0 || MissionRoles.Known(h) || Cutscenes.HostParts.Contains(h)) continue;
+                if (PED._GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(h) != 0 || MissionRoles.Known(h) || Cutscenes.HostParts.Contains(h) || Cutscenes.IsSceneEntity(h)) continue;
                 var at = CoopScript.ToNet(Peds.Position(h));
                 if (players.Any(p => Vec3.Distance(p, at) < 50f)) continue;
                 if (!centres.Any(c => Vec3.Distance(c, at) <= (Volumes ? VolumeRadius : Bubbles.SpawnBlock))) continue;   // only where their crowd stands in

@@ -10,7 +10,7 @@
 //   next <list> ...                                                      the playback lists (phases) the mission has
 //                                                                        queued next, up to 4: load them early
 //   end <label>                                                          it's over
-// Pure: format, checks and the playback-rate rule are tested without the game.
+// Pure: format, checks, cast selection and playback-rate rule are tested without the game.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -21,7 +21,7 @@ namespace RDR2Coop.Net
 {
     public sealed class CutsceneMsg
     {
-        public const int MaxParts = 24, SendEveryMs = 1000, StaleMs = 4000;
+        public const int MaxParts = 24, SendEveryMs = 200, StaleMs = 4000;
         public const ushort Host = 0;      // part id meaning the host's own character
 
         public string Label, List = "NormalStart";
@@ -72,12 +72,68 @@ namespace RDR2Coop.Net
 
         static bool Name(string s, int max) => s.Length > 0 && s.Length <= max && s.All(c => c == '_' || c == '-' || c == '^' || c < 128 && char.IsLetterOrDigit(c));   // Horse_01^1
 
-        /// <summary>How fast our copy plays to catch the host's up: a second behind runs 1.5x, ahead runs slower;
-        /// within 0.15 s it's 1. hostTime is the host's time now (its last report plus the time since).</summary>
-        public static float Rate(float hostTime, float ourTime)
+        /// <summary>Playback rate stays at 1x: SET_ANIM_SCENE_RATE scales animation without scaling
+        /// RDR2's dialogue audio, so any catch-up rate desynchronizes lips and voice.</summary>
+        public static float Rate(float hostTime, float ourTime) => 1f;
+    }
+
+    public sealed class CutsceneBind
+    {
+        public string Part;
+        public ushort Id;
+        public int Handle;
+    }
+
+    public sealed class CutscenePlan
+    {
+        public readonly List<CutsceneBind> Bind = new List<CutsceneBind>();
+        public readonly HashSet<ushort> Suppress = new HashSet<ushort>();
+        public bool HostBound;
+        public bool IncompleteCast;
+    }
+
+    public static class CutsceneCast
+    {
+        /// <summary>Selects local entities to bind into a guest anim scene: binds the host stand-in
+        /// when present, and non-host parts only when every non-host part resolves locally (otherwise
+        /// leaves non-host parts to the scene's own native actors and suppresses duplicate copies).</summary>
+        public static CutscenePlan Plan(IReadOnlyList<KeyValuePair<string, ushort>> parts, Func<ushort, int> resolve)
         {
-            float d = hostTime - ourTime;
-            return Math.Abs(d) < 0.15f ? 1f : Math.Max(0.25f, Math.Min(3f, 1f + d * 0.5f));
+            var plan = new CutscenePlan();
+            if (parts == null || parts.Count == 0 || resolve == null) return plan;
+
+            var handles = new Dictionary<ushort, int>();
+            var seenParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var resolved = new List<CutsceneBind>(parts.Count);
+            bool incompleteNonHost = false;
+            foreach (var p in parts)
+            {
+                if (string.IsNullOrEmpty(p.Key) || !seenParts.Add(p.Key)) continue;
+                if (!handles.TryGetValue(p.Value, out int h))
+                {
+                    h = resolve(p.Value);
+                    handles[p.Value] = h;
+                }
+                if (p.Value != CutsceneMsg.Host && h <= 0) incompleteNonHost = true;
+                resolved.Add(new CutsceneBind { Part = p.Key, Id = p.Value, Handle = h });
+            }
+            plan.IncompleteCast = incompleteNonHost;
+
+            foreach (var item in resolved)
+            {
+                if (item.Id == CutsceneMsg.Host)
+                {
+                    if (item.Handle > 0)
+                    {
+                        plan.Bind.Add(item);
+                        plan.HostBound = true;
+                    }
+                    continue;
+                }
+                if (incompleteNonHost) plan.Suppress.Add(item.Id);
+                else plan.Bind.Add(item);
+            }
+            return plan;
         }
     }
 }
