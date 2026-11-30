@@ -195,13 +195,15 @@ namespace RDR2Coop.Mod
                 CoopScript.Log($"ride double: our player {(carrying ? "sits behind" : "left")} a partner's stand-in (steer {CarrySteer}{(CarryGroup ? ", in our group" : "")})");
             }
             if (carrying && CarrySteer == "none") return;
-            if (carrying && CarrySteer == "rider") { _lastTaskMs = Peds.SteerRider(_ped, s.MountPosition, s.Velocity, s.MountHeading, _lastTaskMs, ref _horseStanding, now); return; }
+            if (carrying && CarrySteer == "rider") { _aim.StopMounted(_ped); _lastTaskMs = Peds.SteerRider(_ped, s.MountPosition, s.Velocity, s.MountHeading, _lastTaskMs, ref _horseStanding, now); return; }
             _lastTaskMs = Peds.Steer(_horse, s.MountPosition, s.Velocity, s.MountHeading, true, _lastTaskMs, ref _horseStanding, now);
+            _aim.Mounted(_ped, s, now);
         }
 
         void Dismount()
         {
             _wasMounted = false;
+            _aim.StopMounted(_ped);
             bool waits = Visuals.Horses && Peds.Exists(_horse);   // their horse stays where they left it
             if (waits) WaitingHorses.Leave(_ped, _horse);
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(_ped, false, true);

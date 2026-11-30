@@ -55,13 +55,14 @@ namespace RDR2Coop.Mod
         readonly Gunfire _fire = new Gunfire();   // their shots as real 0-damage bullets (Gunfire.cs)
 
         int _lastShots = -1;
-        bool _aiming, _still;   // it has our aim order; the standing one
-        Vec3 _aimedAt;
-        long _seenMs, _nextMs;
+        bool _aiming, _still, _mountAiming;   // it has our aim order; the standing one; aiming in the saddle
+        Vec3 _aimedAt, _mountAimedAt;
+        long _seenMs, _nextMs, _mountNextMs, _mountRenewMs;
 
         // On foot: true while it aims (its aim order then also walks it, in place of Steer's).
         public bool OnFoot(int ped, PlayerState s, long now, ref long lastTaskMs)
         {
+            _mountAiming = false;
             if (now - _seenMs > 250) Stop(ref lastTaskMs);   // it rode, sat or lay down meanwhile: start afresh
             _seenMs = now;
             if (!Visuals.Aiming || (s.Pose & PoseFlags.Aiming) == 0 || s.Weapon == 0) return Stop(ref lastTaskMs);
@@ -103,7 +104,44 @@ namespace RDR2Coop.Mod
             return true;
         }
 
-        uint _whyLogged, _mismatchLogged;
+        uint _whyLogged, _mismatchLogged, _mountWhyLogged, _mountAimLogged;
+
+        // On horseback: the horse itself is steered by Peds.Steer, leaving the rider free to aim.
+        // Uses a finite task duration renewed while aiming so stopping or dismounting ends it cleanly.
+        public void Mounted(int ped, PlayerState s, long now)
+        {
+            if (!Visuals.Aiming || (s.Pose & PoseFlags.Aiming) == 0 || s.Weapon == 0)
+            {
+                StopMounted(ped);
+                return;
+            }
+            if (now < _mountNextMs) return;
+            _mountNextMs = now + Peds.RetaskEveryMs;
+
+            var from = CoopScript.ToNet(Peds.Position(ped));
+            uint held = Peds.CurrentWeapon(ped);
+            string why = Vec3.Distance(from, s.AimAt) < 1f ? "the aim point is on the stand-in"
+                       : held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held)) ? $"the stand-in holds {held:X8}, not a gun or bow" : null;
+            if (why != null)
+            {
+                if (s.Weapon != _mountWhyLogged) { _mountWhyLogged = s.Weapon; CoopScript.Log($"no mounted aim shown for weapon {s.Weapon:X8}: {why}"); }
+                StopMounted(ped);
+                return;
+            }
+            if (_mountAiming && !Aim.Moved(from, _mountAimedAt, s.AimAt) && now < _mountRenewMs) return;
+            TASK.TASK_AIM_GUN_AT_COORD(ped, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, 1200, false, false);
+            if (!_mountAiming && held != _mountAimLogged) { _mountAimLogged = held; CoopScript.Log($"mounted aim shown for weapon {held:X8}"); }
+            _mountAiming = true;
+            _mountAimedAt = s.AimAt;
+            _mountRenewMs = now + 800;
+        }
+
+        public void StopMounted(int ped)
+        {
+            if (!_mountAiming) return;
+            _mountAiming = false;
+            if (Peds.Exists(ped)) TASK.CLEAR_PED_SECONDARY_TASK(ped);
+        }
 
         bool Stop(ref long lastTaskMs)
         {
