@@ -67,7 +67,7 @@ namespace RDR2Coop.Net
             if ((pose & PoseFlags.Falling) == 0) _fallSince = -1;
             else if (_fallSince < 0) _fallSince = now;
             if ((pose & (PoseFlags.Ragdoll | PoseFlags.Falling)) == 0) _limp = false;
-            else if (!_limp && now >= _holdUntil && ((pose & PoseFlags.Ragdoll) != 0 || now - _fallSince >= FallMs))
+            else if (!_limp && ((pose & PoseFlags.Ragdoll) != 0 || (now >= _holdUntil && now - _fallSince >= FallMs)))
             {
                 _limp = true;
                 if (near) { step |= StanceStep.Ragdoll; _holdUntil = now + RagdollMs; }

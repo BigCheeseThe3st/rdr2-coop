@@ -33,16 +33,28 @@ namespace RDR2Coop.Mod
             int from = 0;
             if (PED.IS_PED_EVASIVE_DIVING(ped, &from)) f |= PoseFlags.Evading;
             LogDive(f);
+            LogRagdoll(f, now);
             return _pose = f;
         }
 
         // What the game called our first dive of each kind this session, for testing (which checks see which dive).
-        static bool _loggedDive, _loggedEvade;
+        static bool _loggedDive, _loggedEvade, _wasRagdoll;
+        static long _lastRagdollLogMs = -2000;
         static void LogDive(PoseFlags f)
         {
             string also = $"(jumping {(f & PoseFlags.Jumping) != 0}, falling {(f & PoseFlags.Falling) != 0}, swimming {(f & PoseFlags.Swimming) != 0})";
             if ((f & PoseFlags.Evading) != 0 && !_loggedEvade) { _loggedEvade = true; CoopScript.Log("our move: diving out of the way " + also); }
             else if ((f & PoseFlags.Diving) != 0 && !_loggedDive) { _loggedDive = true; CoopScript.Log("our move: a dive " + also); }
+        }
+        static void LogRagdoll(PoseFlags f, long now)
+        {
+            bool ragdoll = (f & PoseFlags.Ragdoll) != 0;
+            if (ragdoll && !_wasRagdoll && now - _lastRagdollLogMs > 2000)
+            {
+                _lastRagdollLogMs = now;
+                CoopScript.Log($"our move: ragdoll (falling {(f & PoseFlags.Falling) != 0})");
+            }
+            _wasRagdoll = ragdoll;
         }
 
         // ---- a partner's puppet ----
@@ -87,7 +99,8 @@ namespace RDR2Coop.Mod
                 _crouchMs = now;
             }
             var them = CoopScript.ToGame(s.Position);
-            bool near = (s.Pose & Moves) != 0 && Peds.Position(ped).DistanceTo(them) < 3f;   // only read while they make a move
+            float reach = (s.Pose & PoseFlags.Ragdoll) != 0 ? Peds.TeleportDistance : 3f;   // blasts throw players past 3 m before the pose arrives
+            bool near = (s.Pose & Moves) != 0 && Peds.Position(ped).DistanceTo(them) < reach;   // only read while they make a move
             var step = _moves.Update(s.Pose, near, now);
             if ((step & StanceStep.Jump) != 0) TASK.TASK_JUMP(ped, true);
             if ((step & StanceStep.Dive) != 0) { TASK.TASK_JUMP(ped, true); _diveCheckAt = now + 300; _diveKind = "a dive"; }   // a leap from where it runs: off the edge into the water, or forward
@@ -105,7 +118,12 @@ namespace RDR2Coop.Mod
                     CoopScript.Log($"a stand-in's {_diveKind}: diving {PED.IS_PED_DIVING(ped)}, jumping {PED.IS_PED_JUMPING(ped)}, ragdoll {PED.IS_PED_RAGDOLL(ped)}");
             }
             if ((step & StanceStep.Climb) != 0) TASK.TASK_CLIMB(ped, true);   // climbs or vaults the nearest thing: what they climbed
-            if ((step & StanceStep.Ragdoll) != 0) PED.SET_PED_TO_RAGDOLL(ped, 1000, StanceTracker.RagdollMs, 0, false, false, null);
+            if ((step & StanceStep.Ragdoll) != 0)
+            {
+                PED.SET_PED_TO_RAGDOLL(ped, 1000, StanceTracker.RagdollMs, 0, false, false, null);
+                if (s.Velocity.Length > 2f) ENTITY.SET_ENTITY_VELOCITY(ped, s.Velocity.X, s.Velocity.Y, s.Velocity.Z);
+                CoopScript.Log($"a stand-in went ragdoll (dist {Peds.Position(ped).DistanceTo(them):0.0} m, speed {s.Velocity.Length:0.0} m/s, active {PED.IS_PED_RAGDOLL(ped)})");
+            }
             // Still below the wall they climbed, or up where they jumped or fell from: put it beside them.
             if ((step & StanceStep.CheckLevel) != 0 && StanceTracker.OffLevel(CoopScript.ToNet(Peds.Position(ped)), s.Position))
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, them, s.Heading, false, false, false);
