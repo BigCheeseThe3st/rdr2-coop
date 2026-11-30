@@ -3,6 +3,11 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Partners blown over by an explosion now ragdoll on your screen (ragdolls are
+  no longer skipped when the blast throws them past 3 m or mid-move, and the
+  stand-in takes their launch velocity).
+
 ## 0.9.0-beta.8.7 (beta, 29 Nov 2026) - protocol 14
 - Real bullets for the people you share: a partner's stand-in and a copied NPC
   now fire actual (harmless-to-you) bullets — tracer, crack and impacts where

@@ -2799,6 +2799,11 @@ static class NetTests
         g.Update(PoseFlags.None, false, 0);
         Check(g.Update(PoseFlags.Ragdoll, false, 100) == StanceStep.None && g.Update(PoseFlags.Ragdoll, true, 200) == StanceStep.None,
               "knocked over out of reach: no ragdoll, not even once back in reach");
+
+        var b = new StanceTracker();
+        b.Update(PoseFlags.None, true, 0);
+        Check(b.Update(PoseFlags.Jumping, true, 100) == (StanceStep.Jump | StanceStep.Hold), "jump starts");
+        Check(b.Update(PoseFlags.Ragdoll, true, 200) == (StanceStep.Ragdoll | StanceStep.Hold), "blast ragdoll interrupts a jump");
     }
 
     // ---- protocol v3 + server ----
