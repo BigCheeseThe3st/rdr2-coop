@@ -53,6 +53,7 @@ namespace RDR2Coop.Mod
             public long LastSnapLogMs, LastSnapMs;
             public long FarSinceMs = -1;   // first moment of the current spell more than VehicleBlockedGap off
             public int Blip;
+            public bool Destroyed;
         }
 
         // How copy vehicles follow the owner's: "drive" (an AI driver chases
@@ -470,10 +471,28 @@ namespace RDR2Coop.Mod
                     VEHICLE._SET_DRAFT_VEHICLE_YOKE_CAN_BREAK(veh, false);
                 }
                 mv = new MirrorVehicle { Veh = veh, Model = v.Model };
+                if ((v.Flags & VehicleFlags.Destroyed) != 0)
+                {
+                    mv.Destroyed = true;
+                    ENTITY.SET_ENTITY_INVINCIBLE(veh, false);
+                    VEHICLE.EXPLODE_VEHICLE(veh, false, true, 0, 0);   // already a wreck when we arrived: silent
+                }
                 _vehicles[v.Id] = mv;
             }
             if (Cutscenes.Scripted.Contains(mv.Veh)) return;   // in the host's cutscene here
             Blips.Sync(ref mv.Blip, mv.Veh, (v.Flags & VehicleFlags.Blipped) != 0, "BLIP_STYLE_OBJECTIVE");
+            if ((v.Flags & VehicleFlags.Destroyed) != 0)
+            {
+                if (!mv.Destroyed)
+                {
+                    mv.Destroyed = true;
+                    ENTITY.SET_ENTITY_INVINCIBLE(mv.Veh, false);
+                    ENTITY.SET_ENTITY_CAN_BE_DAMAGED(mv.Veh, true);
+                    if (!ENTITY.IS_ENTITY_DEAD(mv.Veh)) VEHICLE.EXPLODE_VEHICLE(mv.Veh, true, false, 0, 0);
+                    CoopScript.Log($"vehicle {v.Id} (model {v.Model:X8}) destroyed in owner's game: exploded copy");
+                }
+                return;
+            }
 
             // We drive the copy ourselves: leave it to us (the owner's wagon won't follow yet).
             if (VEHICLE.GET_PED_IN_VEHICLE_SEAT(mv.Veh, -1) == PLAYER.PLAYER_PED_ID()) return;
