@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Carrying a corpse on a partner's shoulder: pause steering briefly while
+  TASK_CARRIABLE attaches so the game's own carrying animation isn't
+  interrupted, and attach pinned fallback bodies to the upper spine bone
+  instead of root bone 0.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
