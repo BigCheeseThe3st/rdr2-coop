@@ -4,6 +4,9 @@ Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
 ## Unreleased - protocol 14
+- Partners aiming a gun or bow on horseback now raise and aim their weapon on
+  your screen instead of sitting idle in the saddle. From Erekle2909's fork
+  (#17).
 - Riding double: sitting behind a partner, you should no longer be thrown off
   while they ride around. In your game the horse you sit on is a copy of
   theirs, and that copy now follows the way they actually rode instead of

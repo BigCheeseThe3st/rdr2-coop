@@ -196,8 +196,9 @@ namespace RDR2Coop.Mod
             }
             _trail.Add(s.MountPosition);
             if (_carrying && CarrySteer == "none") return;
-            if (_carrying && CarrySteer == "rider") { RideWithUs(s, now); return; }
+            if (_carrying && CarrySteer == "rider") { _aim.StopMounted(_ped); RideWithUs(s, now); return; }
             _lastTaskMs = Peds.Steer(_horse, s.MountPosition, s.Velocity, s.MountHeading, true, _lastTaskMs, ref _horseStanding, now);
+            _aim.Mounted(_ped, s, now);
         }
 
         // Our player sits behind this stand-in: its horse rides along the way they went (RideTrail), a little faster
@@ -253,6 +254,7 @@ namespace RDR2Coop.Mod
         {
             _wasMounted = false;
             _offSaddleSince = -1;
+            _aim.StopMounted(_ped);
             bool waits = Visuals.Horses && Peds.Exists(_horse);   // their horse stays where they left it
             if (waits) WaitingHorses.Leave(_ped, _horse);
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(_ped, false, true);
