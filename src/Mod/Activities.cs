@@ -95,7 +95,7 @@ namespace RDR2Coop.Mod
         public static void Outgoing(ref PlayerState s)
         {
             if (!Sync.MiniGames) return;
-            Rod.Apply(ref s, _rod != 0 && s.Weapon == _rod);
+            Rod.Apply(ref s, _rod != 0 && s.Weapon == _rod, Visuals.Emotes ? RodShots.FishingScenario : 0u);
             // Into the bath, into a seat: an activity's fades aren't a mission's, so the party isn't blacked out.
             if (Busy) s.Flags &= ~StateFlags.ScreenFaded;
         }

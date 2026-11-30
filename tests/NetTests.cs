@@ -3354,6 +3354,16 @@ static class NetTests
         s = new PlayerState { Shots = 1 };   // 248 shots later, past the wrap
         rod.Apply(ref s, false);
         Check(s.Shots == (byte)(5 + 248), "wraps like the counter");
+        Check(RodShots.FishingScenario == Joaat("WORLD_HUMAN_STAND_FISHING"), "fishing scenario hash matches");
+        var fs = new PlayerState { Shots = 1 };
+        rod.Apply(ref fs, true, RodShots.FishingScenario);
+        Check(fs.Scenario == RodShots.FishingScenario, "standing with rod sets fishing scenario");
+        var moving = new PlayerState { Shots = 1, Velocity = new Vec3(1f, 0f, 0f) };
+        rod.Apply(ref moving, true, RodShots.FishingScenario);
+        Check(moving.Scenario == 0, "moving with rod doesn't set fishing scenario");
+        var existing = new PlayerState { Shots = 1, Scenario = 0x1234 };
+        rod.Apply(ref existing, true, RodShots.FishingScenario);
+        Check(existing.Scenario == 0x1234, "existing scenario is preserved");
     }
 
     static void BrowserQuery()
