@@ -48,6 +48,7 @@ static class NetTests
         Run("notices round trip, long text cut, oversize rejected", NoticeRoundTrip);
         Run("waypoints: text round trip, clear, bad numbers ignored; the host's followed only without your own", WaypointNotices);
         Run("explosion notices: round trip, foreign kinds and bad numbers refused, bursts capped", ExplosionNotices);
+        Run("campfire notices: set and clear round trip, bad input refused", CampfireNotices);
         Run("chat: text cleaned and wrapped, lines shown 10 s, floods capped", ChatRules);
         Run("entity look round trip", EntityLookRoundTrip);
         Run("entity ids stay stable and are forgotten", EntityIdsStable);
@@ -2370,6 +2371,17 @@ static class NetTests
         for (int i = 0; i < 20; i++) if (gate.Allow(i * 10)) let++;
         Check(let == BlastGate.Max, "a burst is capped");
         Check(!gate.Allow(999) && gate.Allow(1000), "allowed again a second after the first");
+    }
+
+    static void CampfireNotices()
+    {
+        var at = new Vec3(-283.12f, 790.45f, 118.3f);
+        Check(CampfireMsg.Read(CampfireMsg.Write(at, -45f), out var m) && !m.Clear && Vec3.Distance(m.Position, at) < 0.01f && Math.Abs(m.Heading - 315f) < 0.2f, "set round trip + heading wrap");
+        Check(CampfireMsg.Read(CampfireMsg.ClearText, out m) && m.Clear, "clear round trip");
+        foreach (var bad in new[] { null, "", "set 1 2", "foo 1 2 3 4", "set NaN 2 3 0", "set 1 2 30000 0", "set 1 2 3 Infinity", "set 1 2 3 NaN" })
+            Check(!CampfireMsg.Read(bad, out _), "refused: " + (bad ?? "null"));
+        Check(CampfireMsg.WithinRange(at, new Vec3(at.X + 20f, at.Y, at.Z)) && !CampfireMsg.WithinRange(at, new Vec3(at.X + 35f, at.Y, at.Z)), "sender proximity check");
+        Check(CampfireMsg.NearEnoughToShow(at, new Vec3(at.X + 200f, at.Y, at.Z)) && !CampfireMsg.NearEnoughToShow(at, new Vec3(at.X + 300f, at.Y, at.Z)), "viewer range check");
     }
 
     static void ChatRules()

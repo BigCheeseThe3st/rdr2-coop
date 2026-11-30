@@ -13,10 +13,17 @@ namespace RDR2Coop.Mod
     static class EntityScan
     {
         // _GET_ENTITIES_IN_VOLUME entity types.
-        public const int PedType = 1, VehicleType = 2;
+        public const int PedType = 1, VehicleType = 2, ObjectType = 3;
 
         public static List<int> Peds(IEnumerable<Vector3> points, float radius) => Scan(points, radius, PedType);
         public static List<int> Vehicles(IEnumerable<Vector3> points, float radius) => Scan(points, radius, VehicleType);
+        public static List<int> Objects(Vector3 centre, float radius)
+        {
+            var found = new HashSet<int>();
+            InVolume(centre, radius, ObjectType, found);
+            found.Remove(0);
+            return new List<int>(found);
+        }
 
         static List<int> Scan(IEnumerable<Vector3> points, float radius, int type)
         {
