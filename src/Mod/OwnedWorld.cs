@@ -16,6 +16,7 @@ namespace RDR2Coop.Mod
         readonly int _intervalMs;
         uint _seq;
         long _lastSendMs;
+        bool _forceNext;
         int _myHorse, _lastMount;
         HashSet<int> _vehicles = new HashSet<int>();
         long _lastCountLogMs;
@@ -45,6 +46,8 @@ namespace RDR2Coop.Mod
         /// set each tick. Never ours to send (it would echo back to its owner), never deleted as a stray copy.</summary>
         public static readonly HashSet<int> Skip = new HashSet<int>();
 
+        public void ForceNext() => _forceNext = true;
+
         // followers: the players showing our area, with their puppets here; everyone: every player's puppet here.
         public void Tick(ServerLink link, IDictionary<byte, Puppet> followers, IEnumerable<Puppet> everyone, IList<Vec3> followerPositions, long now)
         {
@@ -55,7 +58,8 @@ namespace RDR2Coop.Mod
             CoopScript.Trace("owned: stealth");
             if (MissionProbe.StoryMission) WatchForGuests(followers.Values, now);
             CoopScript.Trace("owned: scan");
-            if (now - _lastSendMs < _intervalMs || followers.Count == 0) return;
+            if (followers.Count == 0 || (!_forceNext && now - _lastSendMs < _intervalMs)) return;
+            _forceNext = false;
             _lastSendMs = now;
 
             var me = Game.Player.Character;
@@ -115,7 +119,7 @@ namespace RDR2Coop.Mod
                     Handle = vh,
                     Position = CoopScript.ToNet(Peds.Position(vh)),
                     HasPlayer = playerVehicles.Contains(vh),
-                    HasPickedPed = carriers.Contains(vh),
+                    HasPickedPed = carriers.Contains(vh) || Cutscenes.HostParts.Contains(vh),
                 });
             }
             var pickedVehicles = VehicleSelector.Pick(vehicleCandidates, points, WorldSnapshot.MaxVehicles);

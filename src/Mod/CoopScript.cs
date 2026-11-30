@@ -45,6 +45,7 @@ namespace RDR2Coop.Mod
             public bool HasMountLook;
             public uint AppliedMountLook;
             public int AppliedMountHorse;
+            public bool CutsceneHid;
         }
 
         const int StaleWorldMs = 3000;    // bubbles: a linked game's world older than this is dropped
@@ -479,6 +480,7 @@ namespace RDR2Coop.Mod
             AppDomain.CurrentDomain.SetData("rdr2coop.copies", null);
             AppDomain.CurrentDomain.SetData("rdr2coop.puppetNames", null);
             _sharedPuppets = new int[0]; _sharedCopies = new int[0]; _sharedNames = new string[0];
+            _cutscenes.Stop("session ended");
             _mirror.Clear();
             ClearBubbleMirrors();
             _owned.Clear();   // migration loans: the mirrors' Clear already handed the peds back
@@ -702,7 +704,7 @@ namespace RDR2Coop.Mod
             {
                 Log(bubble ? "bubbles: on (our own world runs, linked players' worlds show alongside)"
                     : !Sync.Bubbles ? "bubbles: off" : !everyone ? "bubbles: off for now (not everyone in the session has [Gameplay] Bubbles=Yes)" : "bubbles: off for now (strict follow: the host's story mission)");
-                if (bubble) _mirror.Clear(); else ClearBubbleMirrors();
+                if (bubble) { if (Cutscenes.Active) _cutscenes.Stop("bubbles switched on"); _mirror.Clear(); } else ClearBubbleMirrors();
                 _bubbleMode = bubble;
                 MirrorWorld.Bubbles = bubble;
             }
@@ -716,7 +718,7 @@ namespace RDR2Coop.Mod
             }
             if (owner != _owner)
             {
-                if (!bubble) _mirror.Clear();
+                if (!bubble) { if (Cutscenes.Active) _cutscenes.Stop("area owner changed"); _mirror.Clear(); }
                 if (_owner != 0 && !bubble) Say(owner == myId ? "Co-op: your game runs this area" : $"Co-op: sharing {_link.NameOf(owner)}'s world");
                 string why = owner != myId || _link.IAmHost ? ""
                     : Activities.Busy && !Tables.Seated ? " (we're busy with an activity: our game runs it)"
@@ -804,6 +806,29 @@ namespace RDR2Coop.Mod
             foreach (var kv in _remotes)
             {
                 var r = kv.Value;
+                bool scripted = r.Puppet != null && r.Puppet.Exists && Cutscenes.Scripted.Contains(r.Puppet.Handle);
+                if (scripted)
+                {
+                    Blips.Remove(ref r.FarBlip);
+                    puppets[kv.Key] = r.Puppet;
+                    continue;
+                }
+                bool hideUnboundHost = Cutscenes.Active && !_link.IAmHost && kv.Key == _link.HostId && !Cutscenes.HostBound;
+                if (hideUnboundHost)
+                {
+                    if (r.Puppet != null && r.Puppet.Exists)
+                    {
+                        SetPuppetHidden(r.Puppet, true);
+                        r.CutsceneHid = true;
+                        puppets[kv.Key] = r.Puppet;
+                    }
+                    continue;
+                }
+                if (r.CutsceneHid)
+                {
+                    r.CutsceneHid = false;
+                    if (r.Puppet != null && r.Puppet.Exists) SetPuppetHidden(r.Puppet, false);
+                }
                 if (!r.HasLast || Vec3.Distance(r.Last.Position, myPos) > PuppetRange)
                 {
                     r.Puppet?.Delete();
@@ -886,13 +911,14 @@ namespace RDR2Coop.Mod
 
             Melee.Tick(Sync.Brawling && !bubble && owner != myId);
 
+            if (_link.IAmHost) _cutscenes.PrepareHostParts(_missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, _link.Roster.Count, _owned);
             if (bubble)
             {
                 BubbleTick(me, myId, myPos, owner, puppets, others, now);
             }
             else if (owner == myId)
             {
-                if (!_mirror.Empty) _mirror.Clear();   // copies belong to a follower only, whatever path made us the owner
+                if (!_mirror.Empty) { if (Cutscenes.Active) _cutscenes.Stop("area owner changed"); _mirror.Clear(); }   // copies belong to a follower only, whatever path made us the owner
                 var followers = new Dictionary<byte, Puppet>();
                 var positions = new List<Vec3>();
                 foreach (var kv in puppets)
@@ -1282,6 +1308,7 @@ namespace RDR2Coop.Mod
             PickList.Close();
             _logs?.OnStop();
             foreach (var r in _remotes.Values) { r.Puppet?.Delete(); Blips.Remove(ref r.FarBlip); }
+            _cutscenes?.Stop("script aborted");
             _mirror?.Clear();
             ClearBubbleMirrors();
             _waypoints.Clear();
@@ -1338,6 +1365,17 @@ namespace RDR2Coop.Mod
                 ENTITY.SET_ENTITY_COORDS(mover, new Vector3(at.X, at.Y, z + 0.5f), false, false, false, false);
             CAM.DO_SCREEN_FADE_IN(600);
             Say("Co-op: travelled to " + name);
+        }
+
+        static void SetPuppetHidden(Puppet p, bool hidden)
+        {
+            ENTITY.SET_ENTITY_VISIBLE(p.Handle, !hidden);
+            ENTITY.SET_ENTITY_COLLISION(p.Handle, !hidden, !hidden);
+            if (Peds.Exists(p.HorseHandle))
+            {
+                ENTITY.SET_ENTITY_VISIBLE(p.HorseHandle, !hidden);
+                ENTITY.SET_ENTITY_COLLISION(p.HorseHandle, !hidden, !hidden);
+            }
         }
 
         static int Clamp(int v, int lo, int hi) => Math.Max(lo, Math.Min(hi, v));

@@ -142,7 +142,8 @@ namespace RDR2Coop.Mod
                 vseen.Add(v.Id);
                 UpdateVehicle(v, drivenByCopy.Contains(v.Id), now);
             }
-            foreach (var id in _vehicles.Keys.Where(id => !vseen.Contains(id)).ToList()) RemoveVehicle(id);
+            foreach (var id in _vehicles.Keys.Where(id => !vseen.Contains(id)).ToList())
+                if (!_vehicles.TryGetValue(id, out var sv) || !Cutscenes.Scripted.Contains(sv.Veh)) RemoveVehicle(id);
             LogStats(now);
 
             // Trains: none of our own while we show someone else's area.
@@ -169,7 +170,8 @@ namespace RDR2Coop.Mod
                 seen.Add(e.Id);
                 Update(e, puppets, now);
             }
-            foreach (var id in _mirrors.Keys.Where(id => !seen.Contains(id)).ToList()) Remove(id);
+            foreach (var id in _mirrors.Keys.Where(id => !seen.Contains(id)).ToList())
+                if (!_mirrors.TryGetValue(id, out var sm) || !Cutscenes.Scripted.Contains(sm.Ped)) Remove(id);
             _released.RemoveWhere(id => !seen.Contains(id));   // the handback's stream entries stopped coming
             SimTick(now);
             TalkScan(now);
@@ -177,7 +179,7 @@ namespace RDR2Coop.Mod
             int me = PLAYER.PLAYER_PED_ID();
             foreach (var kv in _mirrors)
             {
-                if (!Peds.Exists(kv.Value.Ped)) continue;
+                if (!Peds.Exists(kv.Value.Ped) || Cutscenes.Scripted.Contains(kv.Value.Ped)) continue;
                 // We killed our copy outright (a punch, a finishing move): the owner's NPC dies too (bug #9: it got back up).
                 if (kv.Value.KillPending)
                 {
@@ -258,6 +260,16 @@ namespace RDR2Coop.Mod
 
         void Update(EntityState e, IDictionary<byte, Puppet> puppets, long now)
         {
+            if (Cutscenes.Active && Cutscenes.SuppressedMirrorIds.Contains(e.Id))
+            {
+                if (_mirrors.ContainsKey(e.Id)) Remove(e.Id);
+                return;
+            }
+            if (_mirrors.TryGetValue(e.Id, out var existing) && Cutscenes.Scripted.Contains(existing.Ped))
+            {
+                if (Peds.Exists(existing.Ped)) return;   // playing the host's cutscene here
+                Cutscenes.Scripted.Remove(existing.Ped);
+            }
             // The owner's own horse while they're on foot: their stand-in's horse already
             // waits where they got off (0.8.0), so a copy would be a second horse.
             if ((e.Flags & EntityFlags.PlayerHorse) != 0 && puppets.TryGetValue(_ownerId, out var op) && op.HasWaitingHorse)
@@ -447,6 +459,20 @@ namespace RDR2Coop.Mod
 
         void UpdateVehicle(VehicleState v, bool copyDrives, long now)
         {
+            if (Cutscenes.Active && Cutscenes.SuppressedMirrorIds.Contains(v.Id))
+            {
+                if (_vehicles.ContainsKey(v.Id)) RemoveVehicle(v.Id);
+                return;
+            }
+            if (_vehicles.TryGetValue(v.Id, out var existing) && Cutscenes.Scripted.Contains(existing.Veh))
+            {
+                if (Peds.Exists(existing.Veh))
+                {
+                    if (existing.StandIn != 0) { Peds.Delete(existing.StandIn); existing.StandIn = 0; }
+                    return;   // in the host's cutscene here
+                }
+                Cutscenes.Scripted.Remove(existing.Veh);
+            }
             if (!_vehicles.TryGetValue(v.Id, out var mv) || mv.Model != v.Model || !Peds.Exists(mv.Veh))
             {
                 if (mv != null) RemoveVehicle(v.Id);
@@ -833,7 +859,7 @@ namespace RDR2Coop.Mod
             foreach (var kv in _mirrors)
             {
                 var m = kv.Value;
-                if (!Peds.Exists(m.Ped) || ENTITY.IS_ENTITY_DEAD(m.Ped) || !PED.IS_PED_HUMAN(m.Ped)) continue;
+                if (!Peds.Exists(m.Ped) || Cutscenes.Scripted.Contains(m.Ped) || ENTITY.IS_ENTITY_DEAD(m.Ped) || !PED.IS_PED_HUMAN(m.Ped)) continue;
                 if (Peds.Position(m.Ped).DistanceTo(mePos) > 5f) continue;
                 ActionKind kind;
                 if (PED.GET_IS_PED_RESPONDING_TO_NEGATIVE_INTERACTION(m.Ped, me)) kind = ActionKind.Antagonize;
@@ -918,6 +944,7 @@ namespace RDR2Coop.Mod
         {
             var me = Game.Player.Character;
             var keep = new HashSet<int>(_mirrors.Values.Select(m => m.Ped)) { me.Handle };
+            keep.UnionWith(Cutscenes.Scripted);
             foreach (var p in puppets) { keep.Add(p.Handle); keep.Add(p.HorseHandle); }
             if (me.IsOnMount && me.CurrentMount != null) keep.Add(me.CurrentMount.Handle);
             var horse = Game.Player.ActiveHorse;
@@ -927,11 +954,14 @@ namespace RDR2Coop.Mod
             keep.Add(PLAYER._GET_ACTIVE_HORSE_FOR_PLAYER(PLAYER.PLAYER_ID()));
             keep.Add(PED._GET_LAST_MOUNT(me.Handle));
 
+            bool inCutscene = Cutscenes.Active;
             var mePos = me.Position;
             int orphans = 0, hid = 0, removedHostile = 0;
             foreach (int h in EntityScan.Peds(new[] { mePos }, ClearRadius))
             {
-                if (keep.Contains(h) || !Peds.Exists(h) || PED.IS_PED_A_PLAYER(h)) continue;
+                if (keep.Contains(h) || !Peds.Exists(h) || PED.IS_PED_A_PLAYER(h) || Cutscenes.IsSceneEntity(h)) continue;
+                // Keep previously-hidden camp/script peds hidden, but never hide or delete scene-spawned actors during a cutscene.
+                if (inCutscene) { if (_hidden.Contains(h)) Hide(h); continue; }
                 if (IsCopyGroup(h)) orphans++;   // a copy we lost track of: a mission entity, but ours to delete
                 else
                 {
@@ -985,10 +1015,12 @@ namespace RDR2Coop.Mod
                                         (_reshown > 0 ? $", {_reshown} of them again (their script had shown them)" : ""));
             _reshown = 0;
 
+            if (inCutscene) return;
             var keepVehicles = new HashSet<int>(_vehicles.Values.Select(v => v.Veh)) { Peds.VehicleOf(me.Handle) };
+            keepVehicles.UnionWith(Cutscenes.Scripted);
             foreach (int h in EntityScan.Vehicles(new[] { mePos }, ClearRadius))
             {
-                if (keepVehicles.Contains(h) || !Peds.Exists(h) || ENTITY.IS_ENTITY_A_MISSION_ENTITY(h)) continue;
+                if (keepVehicles.Contains(h) || !Peds.Exists(h) || ENTITY.IS_ENTITY_A_MISSION_ENTITY(h) || Cutscenes.IsSceneEntity(h)) continue;
                 if (Peds.Position(h).DistanceTo(mePos) > ClearRadius) continue;
                 ENTITY.SET_ENTITY_AS_MISSION_ENTITY(h, true, true);
                 Peds.Delete(h);
@@ -1211,6 +1243,25 @@ namespace RDR2Coop.Mod
             // shortcut: it keeps the copy's big health pool (Peds.TrapHealth), so it's hard to kill; set a real horse's health if players notice
             Peds.Ours.Add(m.Ped);   // never hidden or cleared as one of our own script-made people
             CoopScript.Log($"copy horse {id} ({m.Model:X8}) taken: we rode off on it, it's ours now");
+        }
+
+        public void RemoveSuppressed(ICollection<ushort> ids)
+        {
+            if (ids == null || ids.Count == 0) return;
+            foreach (ushort id in ids)
+            {
+                if (_mirrors.TryGetValue(id, out var m) && !Cutscenes.Scripted.Contains(m.Ped)) Remove(id);
+                if (_vehicles.TryGetValue(id, out var mv) && !Cutscenes.Scripted.Contains(mv.Veh)) RemoveVehicle(id);
+            }
+        }
+
+        public void ClearStandInFor(ushort id)
+        {
+            if (_vehicles.TryGetValue(id, out var mv) && mv.StandIn != 0)
+            {
+                Peds.Delete(mv.StandIn);
+                mv.StandIn = 0;
+            }
         }
 
         public void Clear()

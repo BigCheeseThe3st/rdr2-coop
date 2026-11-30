@@ -82,7 +82,8 @@ static class NetTests
         Run("hits: a gun's damage and the kill marker pass the owner's check, nothing else", HitDamageChecked);
         Run("mission recordings: first read, changes, busy slots muted, a growing stack, the size cap", MissionTapeRecords);
         Run("entity pick: key NPCs (mission cast, cutscene parts) first and from further away", KeyNpcsFirst);
-        Run("cutscene notice: round trip, the host as @, odd lines and names dropped, end, catch-up rate", CutsceneNotice);
+        Run("cutscene notice: round trip, the host as @, odd lines and names dropped, end, 1x rate and fast send", CutsceneNotice);
+        Run("cutscene cast: complete cast bound, incomplete non-host cast falls back to native actors and suppresses copies", CutsceneCastPlan);
         Run("mission map: entries, ranges, roles and cutscene names parsed, odd entries dropped; the table has mudtown3", MissionMapParsed);
         Run("relay: a dropped host who prefers hosting gets the role back on rejoin, not on a first join", RelayPreferHostRejoin);
         Run("tables: our game goes out at the start, every 5 s, and as \"\" once at the end", TableNotices);
@@ -2920,7 +2921,45 @@ static class NetTests
         Check(e != null && e.End && e.Label == "MUD3_MCS2", "end");
         Check(CutsceneMsg.Read("scene MUD3 NormalStart 5000 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene MU D3 NormalStart 1 0 0 0 0 0 0") == null
               && CutsceneMsg.Read("scene MUD3 NormalStart NaN 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene a~b NormalStart 1 0 0 0 0 0 0") == null, "odd scene lines refused");
-        Check(CutsceneMsg.Rate(10f, 10.1f) == 1f && CutsceneMsg.Rate(11f, 10f) == 1.5f && CutsceneMsg.Rate(20f, 10f) == 3f && CutsceneMsg.Rate(10f, 12f) == 0.25f, "rate: in step 1, a second behind 1.5, far behind 3, ahead slower");
+        Check(CutsceneMsg.SendEveryMs == 200, "send interval 200 ms: " + CutsceneMsg.SendEveryMs);
+        Check(CutsceneMsg.Rate(10f, 10.1f) == 1f && CutsceneMsg.Rate(11f, 10f) == 1f && CutsceneMsg.Rate(20f, 10f) == 1f && CutsceneMsg.Rate(10f, 12f) == 1f, "rate stays 1x so dialogue audio and lips stay in sync");
+    }
+
+    static void CutsceneCastPlan()
+    {
+        var parts = new[]
+        {
+            new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", CutsceneMsg.Host),
+            new System.Collections.Generic.KeyValuePair<string, ushort>("player_zero", CutsceneMsg.Host),
+            new System.Collections.Generic.KeyValuePair<string, ushort>("CS_Uncle", 11),
+            new System.Collections.Generic.KeyValuePair<string, ushort>("WAGON03X", 12),
+        };
+        int resolveCalls = 0;
+        var complete = CutsceneCast.Plan(parts, id => { resolveCalls++; return id == CutsceneMsg.Host ? 100 : id == 11 ? 201 : id == 12 ? 301 : 0; });
+        Check(complete.HostBound && !complete.IncompleteCast && complete.Suppress.Count == 0
+              && complete.Bind.Count == 4 && complete.Bind[0].Handle == 100 && complete.Bind[2].Handle == 201 && complete.Bind[3].Handle == 301
+              && resolveCalls == 3, "complete cast binds host aliases once each and all non-host parts");
+
+        var incomplete = CutsceneCast.Plan(parts, id => id == CutsceneMsg.Host ? 100 : id == 11 ? 201 : 0);
+        Check(incomplete.HostBound && incomplete.IncompleteCast
+              && incomplete.Bind.Count == 2 && incomplete.Bind.All(b => b.Id == CutsceneMsg.Host)
+              && incomplete.Suppress.SetEquals(new ushort[] { 11, 12 }), "incomplete non-host cast binds host only and suppresses all non-host copies");
+
+        var missingHost = CutsceneCast.Plan(parts, id => id == 11 ? 201 : id == 12 ? 301 : 0);
+        Check(!missingHost.HostBound && !missingHost.IncompleteCast && missingHost.Suppress.Count == 0
+              && missingHost.Bind.Count == 2 && missingHost.Bind[0].Part == "CS_Uncle" && missingHost.Bind[1].Part == "WAGON03X",
+              "missing host stand-in leaves host to native scene while keeping complete non-host cast");
+
+        var duplicateNames = new[]
+        {
+            new System.Collections.Generic.KeyValuePair<string, ushort>("CS_Uncle", 11),
+            new System.Collections.Generic.KeyValuePair<string, ushort>("cs_uncle", 11),
+        };
+        var dedup = CutsceneCast.Plan(duplicateNames, id => 201);
+        Check(dedup.Bind.Count == 1 && !dedup.HostBound, "duplicate part names bound once");
+
+        var empty = CutsceneCast.Plan(null, id => 100);
+        Check(empty.Bind.Count == 0 && !empty.HostBound && !empty.IncompleteCast && empty.Suppress.Count == 0, "null parts gives empty plan");
     }
 
     static void DoublesRules()
