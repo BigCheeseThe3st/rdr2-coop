@@ -117,9 +117,14 @@ namespace RDR2Coop.Mod
         int _copy;            // our copy: a ped (body, carcass) or an object (pelt)
         bool _pelt;           // a pelt laid on the horse instead of a copy
         bool _asked, _held, _pinned, _stop, _requested;
+        uint _config;
         int _made;
         long _sinceMs, _nextMs;
         static readonly HashSet<string> Logged = new HashSet<string>();
+
+        // True while TASK_CARRIABLE is attaching a shoulder load: Puppet.Follow pauses steering briefly so
+        // a fresh walk/stand task doesn't cancel the carry task before the game attaches the body.
+        public bool PickingUp => _on == Carry.Shoulder && _asked && !_held && !_pinned && _copy != 0;
 
         // From the puppet loop, every tick; the work itself at most every 250 ms.
         public void Show(Puppet p, PlayerState s, long now)
@@ -232,23 +237,30 @@ namespace RDR2Coop.Mod
             {
                 _asked = true;
                 _sinceMs = now;
-                uint config = ENTITY._GET_OPTIMAL_CARRY_CONFIG(_copy, 0);
-                if (config != 0) { TASK.TASK_CARRIABLE(_copy, config, _carrier, 0, 0); return; }
+                _config = ENTITY._GET_OPTIMAL_CARRY_CONFIG(_copy, 0);
+                if (_config != 0) { TASK.TASK_CARRIABLE(_copy, _config, _carrier, 0, 0); return; }
             }
             else if (!_held && !_pinned && now - _sinceMs < TakeMs) return;
             Pin();
         }
 
-        // shortcut: the pin (across the shoulders, behind the saddle) is a guess, used only when the game won't carry the copy; tune it from a screenshot if the log says "pinned".
+        // Fallback when TASK_CARRIABLE won't take the copy: attach human bodies to the upper spine
+        // (SKEL_Spine3 = 14411) at shoulder height instead of root bone 0.
+        const int Spine3Bone = 14411;
+
         void Pin()
         {
             bool ped = ENTITY.IS_ENTITY_A_PED(_copy), human = ped && PED.IS_PED_HUMAN(_copy);
+            int bone = human && _on == Carry.Shoulder ? Math.Max(0, PED.GET_PED_BONE_INDEX(_carrier, Spine3Bone)) : 0;
             // Lying across: people stand along z, animals run along y.
-            float roll = human ? 90f : 0f, yaw = ped && !human ? 90f : 0f, back = _on == Carry.Horse ? -0.45f : 0f;
-            ENTITY.ATTACH_ENTITY_TO_ENTITY(_copy, _carrier, 0, 0f, back, 0.5f, 0f, roll, yaw, false, false, false, ped, 2, true, false, false);
+            float x = human && _on == Carry.Shoulder ? 0.15f : 0f;
+            float back = _on == Carry.Horse ? -0.45f : (human ? -0.05f : 0f);
+            float z = human && _on == Carry.Shoulder && bone != 0 ? 0.18f : 0.5f;
+            float roll = human ? 90f : 0f, yaw = ped && !human ? 90f : (human && _on == Carry.Shoulder ? 90f : 0f);
+            ENTITY.ATTACH_ENTITY_TO_ENTITY(_copy, _carrier, bone, x, back, z, 0f, roll, yaw, false, false, false, ped, 2, true, false, false);
             ENTITY.SET_ENTITY_COLLISION(_copy, false, false);   // ours to hold: it touches nothing
             ENTITY.SET_ENTITY_VISIBLE(_copy, true);
-            if (!_pinned) Note($"{_show:X8} pinned on a partner's {Place} (the game didn't carry it{(_held ? " for long" : "")})");
+            if (!_pinned) Note($"{_show:X8} pinned on a partner's {Place} (human {human}, config {_config:X8}, bone {bone}; the game didn't carry it{(_held ? " for long" : "")})");
             _pinned = true;
             _held = false;
         }
