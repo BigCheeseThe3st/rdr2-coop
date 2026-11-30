@@ -2317,6 +2317,13 @@ static class NetTests
         var p = Protocol.Read(bytes, bytes.Length);
         var h = p.Hit;
         Check(p.To == 3 && h.Seq == 5 && h.EntityId == 12 && h.Damage == 37 && h.Bone == Hit.HeadBone && h.Weapon == 0xDEADBEEF, "hit fields + addressee");
+        long last = -2000;
+        Check(HitReaction.Decide(10, 100, false, 0, ref last) == HitReactionKind.None, "small graze: no stagger");
+        Check(HitReaction.Decide(20, 100, false, 0, ref last) == HitReactionKind.Stagger, "medium hit: stagger");
+        Check(HitReaction.Decide(20, 100, false, 400, ref last) == HitReactionKind.None, "cooldown prevents stun-lock");
+        Check(HitReaction.Decide(20, 100, false, 800, ref last) == HitReactionKind.Stagger, "stagger allowed after cooldown");
+        Check(HitReaction.Decide(10, 100, true, 2400, ref last) == HitReactionKind.Ragdoll, "stand-in ragdoll flag relays ragdoll");
+        Check(HitReaction.Decide(50, 100, false, 4000, ref last) == HitReactionKind.Ragdoll, "heavy hit: ragdoll");
     }
 
     static void EntityLookRoundTrip()

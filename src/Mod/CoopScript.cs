@@ -909,7 +909,7 @@ namespace RDR2Coop.Mod
                 foreach (var kv in followers)
                 {
                     int damage = kv.Value.TakeHits(me.Handle, out int bone);
-                    if (damage > 0) _link.SendHit(kv.Key, 0, (short)Math.Min(damage, short.MaxValue), bone);
+                    if (damage > 0) _link.SendHit(kv.Key, 0, (short)Math.Min(damage, short.MaxValue), bone, PED.IS_PED_RAGDOLL(kv.Value.Handle) ? Hit.RagdollFlag : 0u);
                 }
             }
             else
@@ -1045,7 +1045,7 @@ namespace RDR2Coop.Mod
             foreach (var kv in linkedPuppets)
             {
                 int damage = kv.Value.TakeHits(me.Handle, out int bone, OwnedWorld.Skip);   // our NPCs hurting their stand-in: theirs to feel (copies' hits are their own games')
-                if (damage > 0) _link.SendHit(kv.Key, 0, (short)Math.Min(damage, short.MaxValue), bone);
+                if (damage > 0) _link.SendHit(kv.Key, 0, (short)Math.Min(damage, short.MaxValue), bone, PED.IS_PED_RAGDOLL(kv.Value.Handle) ? Hit.RagdollFlag : 0u);
             }
             if (lead == myId) { _law.OwnerTick(_link, linkedPuppets, now); _doors.Tick(_link, lead, positions, now); }
             else _doors.Tick(_link, lead, null, now);
@@ -1075,7 +1075,7 @@ namespace RDR2Coop.Mod
 
         // A hit on one of our NPCs (when our game runs the area), or an NPC in
         // someone else's game hitting our character (EntityId 0).
-        long _hitLogMs;
+        long _hitLogMs, _hitReactMs = -2000;
         void OnHit(byte from, Hit hit)
         {
             if (!Hit.Sane(hit.Damage)) return;
@@ -1100,6 +1100,14 @@ namespace RDR2Coop.Mod
             if (me == null || !me.Exists() || me.IsDead) return;
             if (_down.WouldFinish(hit.Damage)) { _down.GoDown($"hit by an NPC in {_link.NameOf(from)}'s game"); return; }
             PED.APPLY_DAMAGE_TO_PED(me.Handle, hit.Damage, 0, hit.Bone, 0);
+            bool ragdollFlag = (hit.Weapon & Hit.RagdollFlag) != 0;
+            var react = HitReaction.Decide(hit.Damage, me.MaxHealth, ragdollFlag, nowMs, ref _hitReactMs);
+            if (react != HitReactionKind.None && !me.IsOnMount && !PED.IS_PED_IN_ANY_VEHICLE(me.Handle, false) && !PED.IS_PED_RAGDOLL(me.Handle))
+            {
+                if (react == HitReactionKind.Ragdoll) PED.SET_PED_TO_RAGDOLL(me.Handle, 600, 1200, 0, false, false, null);
+                else { PED.SET_PED_TO_RAGDOLL(me.Handle, 250, 450, 3, false, false, null); CAM.SHAKE_GAMEPLAY_CAM("SMALL_EXPLOSION_SHAKE", 0.25f); }
+                Log($"hit reaction: {react} (damage {hit.Damage}/{me.MaxHealth}, standInRagdoll {ragdollFlag})");
+            }
         }
 
         PlayerState Capture(Ped me, long now)

@@ -3,6 +3,11 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Heavy NPC hits in a partner's world now stagger or ragdoll your character on
+  your own screen (with a short cooldown to prevent stun-lock), and stand-in
+  ragdolls from NPC hits are relayed as well.
+
 ## 0.9.0-beta.8.7 (beta, 29 Nov 2026) - protocol 14
 - Real bullets for the people you share: a partner's stand-in and a copied NPC
   now fire actual (harmless-to-you) bullets — tracer, crack and impacts where
