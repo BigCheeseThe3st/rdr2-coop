@@ -54,14 +54,17 @@ namespace RDR2Coop.Net
     // keep its "shots" out of the counter (it carries on from there with real ones).
     public sealed class RodShots
     {
+        public const uint FishingScenario = 0xEC83E23Fu;   // joaat("WORLD_HUMAN_STAND_FISHING")
         byte _last, _hidden;   // the counter as last read; how many of those the rod made
 
-        public void Apply(ref PlayerState s, bool rod)
+        public void Apply(ref PlayerState s, bool rod, uint fishingScenario = 0)
         {
             if (rod)
             {
                 s.Pose &= ~PoseFlags.Aiming;
                 _hidden += (byte)(s.Shots - _last);
+                if (fishingScenario != 0 && s.Scenario == 0 && !s.Mounted && s.Velocity.Length < 0.3f)
+                    s.Scenario = fishingScenario;
             }
             _last = s.Shots;
             s.Shots -= _hidden;   // wraps like the counter does
