@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Optional friendly fire ([Gameplay] FriendlyFire, off by default; also in the
+  F10 co-op menu): partners can shoot and hurt each other. It only applies
+  between two players who both have it on; the shooter's game decides the hit,
+  the target's game plays the real impact, and a headshot always hurts. A
+  partner who has it on shows as hostile on the map, and their shots near you
+  flash the threat arc. No protocol change: older versions ignore it.
+- Tests: relay.py tests fall back to `python` where `python3` is missing
+  (Windows).
+
 ## 0.9.0-beta.8.7 (beta, 29 Nov 2026) - protocol 14
 - Real bullets for the people you share: a partner's stand-in and a copied NPC
   now fire actual (harmless-to-you) bullets — tracer, crack and impacts where

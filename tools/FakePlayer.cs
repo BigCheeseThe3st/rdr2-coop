@@ -342,7 +342,13 @@ static class FakePlayer
         };
         link.HitReceived += (from, h) =>
         {
-            if (h.EntityId == 0) { Console.WriteLine($"an NPC in player {from}'s game hit me: {h.Damage}"); return; }
+            if (h.EntityId == 0)
+            {
+                Console.WriteLine(h.Weapon != 0
+                    ? $"friendly fire from player {from}: damage {h.Damage}, bone {h.Bone}, weapon {h.Weapon:X8}"
+                    : $"an NPC in player {from}'s game hit me: {h.Damage}");
+                return;
+            }
             if (!owner) return;
             damage.TryGetValue(h.EntityId, out int d);
             damage[h.EntityId] = d + (h.Bone == Hit.HeadBone ? 1000 : h.Damage);
@@ -379,6 +385,7 @@ static class FakePlayer
         long lastScore = 0; int scoreRounds = 0;
         string tableSent = null, lastTable = ""; long tableSentMs = 0;
         int carryLoad = -1;
+        long lastFfShot = -1; byte ffShots = 0; Vec3? ffAt = null;
         long pausedAt = -1, lastPauseEnd = -30000;
         bool justResumed = false;
 
@@ -697,6 +704,28 @@ static class FakePlayer
                             s.MountModel = horseModel;
                             s.MountPosition = s.Position;
                             s.MountHeading = s.Heading;
+                        }
+                    }
+                    else if (mode == "ff" && otherState != null)
+                    {
+                        var o = otherState.Value.Position;
+                        if (args.Length <= 5) s.PedModel = otherState.Value.PedModel;   // real player model (Arthur/John) has full revolver aim animations
+                        if (ffAt == null) ffAt = new Vec3(o.X + 5f, o.Y, o.Z);
+                        s.Position = ffAt.Value;
+                        s.Velocity = new Vec3(0, 0, 0);
+                        s.Heading = (float)((Math.Atan2(o.Y - s.Position.Y, o.X - s.Position.X) * 180 / Math.PI - 90 + 360) % 360);
+                        uint revolver = ToolUtil.Joaat("weapon_revolver_cattleman");
+                        s.Weapon = revolver;
+                        s.Pose |= PoseFlags.Aiming | PoseFlags.FriendlyFire;   // the game only takes it when both sides have friendly fire on
+                        s.AimAt = o;
+                        s.Shots = ffShots;
+                        if (lastFfShot < 0) lastFfShot = now;
+                        if (ffShots < 2 && now - lastFfShot >= 6000)
+                        {
+                            lastFfShot = now;
+                            s.Shots = ++ffShots;
+                            link.SendHit(other, 0, 35, 0, revolver);
+                            Console.WriteLine($"{DateTime.Now:HH:mm:ss} ff: shot player {other} for 35 (shot {ffShots}/2, weapon {revolver:X8})");
                         }
                     }
                 }

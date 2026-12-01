@@ -189,5 +189,30 @@ namespace RDR2Coop.Mod
             PED.CLEAR_PED_LAST_DAMAGE_BONE(ped);
             return byPed ? TrapHealth - health : 0;
         }
+
+        // Same damage trap, split into damage dealt by `myPed` (friendly fire) vs any other ped (NPCs).
+        public static unsafe void TakeTrappedSplit(int ped, int myPed, out int npcDamage, out int myDamage, out int bone, ICollection<int> ignoreAlso = null)
+        {
+            npcDamage = 0; myDamage = 0; bone = 0;
+            int health = ENTITY.GET_ENTITY_HEALTH(ped);
+            if (health >= TrapHealth) return;
+
+            bool byMe = myPed != 0 && ENTITY.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, myPed, true, true);
+            bool byNpc = !byMe && ENTITY.HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(ped);
+            if (byNpc && ignoreAlso != null)
+                foreach (int h in ignoreAlso)
+                    if (ENTITY.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, h, true, true)) { byNpc = false; break; }
+
+            int b = 0;
+            if (PED.GET_PED_LAST_DAMAGE_BONE(ped, &b)) bone = b;
+
+            ENTITY.SET_ENTITY_HEALTH(ped, TrapHealth, 0);
+            ENTITY.CLEAR_ENTITY_LAST_DAMAGE_ENTITY(ped);
+            PED.CLEAR_PED_LAST_DAMAGE_BONE(ped);
+
+            int lost = TrapHealth - health;
+            if (byMe) myDamage = lost;
+            else if (byNpc) npcDamage = lost;
+        }
     }
 }

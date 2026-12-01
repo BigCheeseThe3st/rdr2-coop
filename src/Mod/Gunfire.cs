@@ -42,8 +42,13 @@ namespace RDR2Coop.Mod
             _nextMs = now + IntervalMs;
             int gun = WEAPON.GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ped, 0);
             int muzzle = Peds.Exists(gun) ? ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(gun, "Gun_Muzzle") : -1;
-            var from = muzzle >= 0 ? ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(gun, muzzle)
-                                   : Peds.Position(ped) + new Vector3(0f, 0f, 1.4f);
+            Vector3 from;
+            if (muzzle >= 0) from = ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(gun, muzzle);
+            else
+            {
+                var hand = PED.GET_PED_BONE_COORDS(ped, 7966, 0f, 0f, 0f);   // ID_PH_R_HAND
+                from = hand.LengthSquared() > 1f ? hand : Peds.Position(ped) + new Vector3(0f, 0f, 0.4f);
+            }
             if (spread > 0f)
                 target += new Vector3((float)(_rng.NextDouble() * 2 - 1) * spread,
                                       (float)(_rng.NextDouble() * 2 - 1) * spread,

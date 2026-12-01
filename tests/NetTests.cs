@@ -26,6 +26,7 @@ static class NetTests
         Run("ride double: passengers are sent on foot, only riders carry", RideDoubleRules);
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
+        Run("friendly fire: guards, range, and headshot damage scaling", FriendlyFireTests);
         Run("ini reader handles the shipped settings file", IniShippedFile);
         Run("world snapshot round trip, compact encoding precision", WorldRoundTrip);
         Run("oversized world snapshot is cut to 48", WorldCapped);
@@ -169,6 +170,7 @@ static class NetTests
                 string s = builtIn ? "built-in server" : "relay.py";
                 Run(s + ": join, roster, first in hosts", () => ServerJoin(server.Port));
                 Run(s + ": positions, NPC updates and hits reach the right game", () => ServerRouting(server.Port));
+                Run(s + ": friendly fire: the setting and a partner's shot reach the target with weapon and bone", () => ServerFriendlyFire(server.Port));
                 Run(s + ": wrong password refused", () => ServerWrongPassword(server.Port));
                 Run(s + ": alone you stay connected (keepalive); a server that forgot you is rejoined cleanly", () => ServerKeepalive(server));
                 Run(s + ": host leaves, a guest becomes host", () => ServerHandover(server.Port));
@@ -2186,6 +2188,34 @@ static class NetTests
         Check(Carry.Biggest(new[] { float.NaN }) == 0, "a bad size alone still counts");
     }
 
+    static void FriendlyFireTests()
+    {
+        var a = new Vec3(0, 0, 0);
+        var near = new Vec3(40, 0, 0);
+        var far = new Vec3(200, 0, 0);
+        Check(FriendlyFireRules.CanAccept(true, false, false, a, near), "accepted when enabled and in range");
+        Check(!FriendlyFireRules.CanAccept(false, false, false, a, near), "refused when disabled");
+        Check(!FriendlyFireRules.CanAccept(true, true, false, a, near), "refused when down/dead");
+        Check(!FriendlyFireRules.CanAccept(true, false, true, a, near), "refused when busy/cutscene");
+        Check(!FriendlyFireRules.CanAccept(true, false, false, a, far), "refused when out of range");
+        Check(FriendlyFireRules.EffectiveDamage(35, 0) == 35, "body shot passes through");
+        Check(FriendlyFireRules.EffectiveDamage(35, Hit.HeadBone) == FriendlyFireRules.HeadshotMinDamage, "headshot scales up");
+        Check(FriendlyFireRules.EffectiveDamage(50000, 0) == Hit.MaxDamage, "clamped to Hit.MaxDamage");
+        Check(FriendlyFireRules.EffectiveDamage(0, 0) == 0, "zero damage stays zero");
+        Check(FriendlyFireRules.EffectiveDamage(Hit.Kill, 0) == Hit.MaxDamage, "a kill marker is never an instant kill");
+        Check(FriendlyFireRules.Mutual(true, PoseFlags.FriendlyFire | PoseFlags.Aiming), "both on");
+        Check(!FriendlyFireRules.Mutual(true, PoseFlags.Aiming), "partner has it off (or an older version)");
+        Check(!FriendlyFireRules.Mutual(false, PoseFlags.FriendlyFire), "we have it off");
+        Check(FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 0x169F59F7 }), "a weapon hash marks a partner's hit");
+        Check(FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = FriendlyFireRules.Unarmed }), "fists too");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 0 }), "an NPC hit is not");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 1 }), "nor one carrying a flag");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 7, Damage = 35, Weapon = 0x169F59F7 }), "a hit on an NPC is not");
+        var st = new PlayerState { Pose = PoseFlags.FriendlyFire | PoseFlags.Crouching };
+        var bytes = Protocol.State(st); var back = Protocol.Read(bytes, bytes.Length);
+        Check(back != null && back.State.Pose == st.Pose, "the flag survives the state packet");
+    }
+
     // ---- sessions over loopback ----
 
     static readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -3435,6 +3465,21 @@ static class NetTests
         Check(doors.Count == Doors.MaxLines, "line count capped: " + doors.Count);
     }
 
+    // python3 where it exists; Windows usually only has python (python3 there may be the Store stub).
+    static readonly string Python = PythonCommand();
+    static string PythonCommand()
+    {
+        foreach (var exe in new[] { "python3", "python" })
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(exe, "-c \"import sys; print(sys.version_info[0])\"")
+                    { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true }))
+                    if (p.WaitForExit(5000) && p.ExitCode == 0 && p.StandardOutput.ReadToEnd().Trim() == "3") return exe;
+            }
+            catch (Exception) { }
+        return "python3";
+    }
+
     sealed class RelayServer : IDisposable
     {
         public int Port;
@@ -3446,7 +3491,7 @@ static class NetTests
             if (port == 0) port = new Random().Next(28000, 29000);
             var s = new RelayServer { Port = port, _builtIn = builtIn };
             if (builtIn) { s._host = new RelayHost(port, "pw", _ => { }); s.Port = s._host.Port; return s; }
-            var psi = new ProcessStartInfo("python3", $"-u server/relay.py --port {port} --password pw")
+            var psi = new ProcessStartInfo(Python, $"-u server/relay.py --port {port} --password pw")
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             s._p = Process.Start(psi);
             s._p.StandardOutput.ReadLine();   // "relay on udp/..."
@@ -3503,6 +3548,27 @@ static class NetTests
         Check(hits.Exists(x => x.Item1 == "c" && x.Item2 == b.MyId && x.Item3.EntityId == 1), "b's hit reached c");
         Check(hits.Exists(x => x.Item1 == "b" && x.Item2 == a.MyId && x.Item3.Damage == 10), "a's hit reached b");
         Bye(a, b, c);
+    }
+
+    static void ServerFriendlyFire(int port)
+    {
+        var a = Link(port, "Shooter"); var b = Link(port, "Target");
+        Check(PumpUntil(() => a.Roster.Count == 2 && b.State == LinkState.Connected, a, b), "both in");
+        PlayerState? seen = null;
+        var hits = new System.Collections.Generic.List<Hit>();
+        b.StateReceived += (from, st, t) => seen = st;
+        b.HitReceived += (from, h) => hits.Add(h);
+        var s = At(1, 5);
+        s.Pose |= PoseFlags.FriendlyFire | PoseFlags.Aiming;
+        a.SendState(s);
+        const uint revolver = 0x169F59F7;
+        a.SendHit(b.MyId, 0, 35, Hit.HeadBone, revolver);   // a partner's shot: EntityId 0, weapon set
+        a.SendHit(b.MyId, 0, 10, 0);                        // an NPC in a's world: weapon 0
+        Check(PumpUntil(() => seen != null && hits.Count >= 2, a, b), "delivered");
+        Check(FriendlyFireRules.Mutual(true, seen.Value.Pose) && !FriendlyFireRules.Mutual(false, seen.Value.Pose), "the setting travels with the state");
+        Check(hits.Exists(h => h.EntityId == 0 && h.Weapon == revolver && h.Bone == Hit.HeadBone && h.Damage == 35), "the shot keeps weapon and bone");
+        Check(hits.Exists(h => h.EntityId == 0 && h.Weapon == 0 && h.Damage == 10), "an NPC hit still has no weapon");
+        Bye(a, b);
     }
 
     static void ServerWrongPassword(int port)
