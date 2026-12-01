@@ -318,6 +318,10 @@ static class FakePlayer
             snapshots++;
             foreach (var pk in Protocol.World(w)) Record(recorder, t, pk);
         };
+        link.ActionReceived += (from, a) =>
+        {
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss} action from player {from}: {a.Kind} entity={a.EntityId}");
+        };
         link.PartyReceived += (from, m) =>
         {
             Console.WriteLine($"{DateTime.Now:HH:mm:ss} party from player {from}: {m.Kind}");
@@ -379,6 +383,7 @@ static class FakePlayer
         long lastScore = 0; int scoreRounds = 0;
         string tableSent = null, lastTable = ""; long tableSentMs = 0;
         int carryLoad = -1;
+        long lastTackleSent = -1;
         long pausedAt = -1, lastPauseEnd = -30000;
         bool justResumed = false;
 
@@ -697,6 +702,20 @@ static class FakePlayer
                             s.MountModel = horseModel;
                             s.MountPosition = s.Position;
                             s.MountHeading = s.Heading;
+                        }
+                    }
+                    else if (mode == "tackle" && otherState != null)
+                    {
+                        var o = otherState.Value.Position;
+                        s.Position = new Vec3(o.X + 2.5f, o.Y, o.Z);
+                        s.Velocity = new Vec3(0, 0, 0);
+                        s.Heading = 90f;
+                        if (lastTackleSent < 0) lastTackleSent = now;
+                        if (lastTackleSent > 0 && now - lastTackleSent >= 6000)
+                        {
+                            lastTackleSent = 0;   // once, so the player can break free and tackle back
+                            link.SendAction(other, ActionKind.Tackle, 0);
+                            Console.WriteLine($"{DateTime.Now:HH:mm:ss} tackle: sent ActionKind.Tackle to player {other}");
                         }
                     }
                 }

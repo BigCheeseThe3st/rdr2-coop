@@ -99,9 +99,12 @@ namespace RDR2Coop.Mod
             }
         }
 
-        long _lastRagdollMs;
+        long _lastRagdollMs, _grappleHoldUntil;
         readonly Stance _stance = new Stance();   // their crouch, jumps, climbs and falls ([Visuals] Stance)
         readonly Emotes.Act _act = new Emotes.Act();   // the scenario it plays for its player
+
+        // Keeps Follow from overwriting a TASK_GRAPPLE lunge with Peds.Steer before contact.
+        public void HoldForGrapple(int ms) { _grappleHoldUntil = System.DateTime.UtcNow.Ticks + ms * System.TimeSpan.TicksPerMillisecond; _lastTaskMs = 0; }
 
         // Seated behind a rider (ride double): no orders, only the flash and bang of their shots.
         public void ShowShots(PlayerState s, long now) { if (Exists) _aim.ShowShots(_ped, s, now); }
@@ -119,6 +122,7 @@ namespace RDR2Coop.Mod
         public void Follow(PlayerState s, long now, int vehicle)
         {
             if (!Exists || Cutscenes.Scripted.Contains(_ped)) return;   // playing the host in a cutscene here
+            if (System.DateTime.UtcNow.Ticks < _grappleHoldUntil || PED.GET_PED_IS_BEING_GRAPPLED(_ped) || PED.GET_PED_GRAPPLE_STATE(_ped) > 0) { _lastTaskMs = 0; return; }
             if (WaitingHorses.TimeUp(_horse)) DeleteHorse();   // their horse waited ten minutes unridden
             _aim.ShowShots(_ped, s, now);
             if ((s.Flags & StateFlags.Downed) != 0)
@@ -151,6 +155,7 @@ namespace RDR2Coop.Mod
             if (Visuals.Emotes && Emotes.Play(_ped, s, now, _act)) { _lastTaskMs = 0; return; }   // sitting, leaning...: not steered meanwhile
             if (_stance.Show(_ped, s, now)) { _lastTaskMs = now; _standing = false; }   // a move plays: Steer only snaps it if it falls far behind
             else if (_aim.OnFoot(_ped, s, now, ref _lastTaskMs)) return;   // aiming: its order walks it (a move that started plays out first)
+            if (PED.IS_PED_RAGDOLL(_ped)) { _lastTaskMs = 0; return; }
             _lastTaskMs = Peds.Steer(_ped, s.Position, s.Velocity, s.Heading, false, _lastTaskMs, ref _standing, now);
         }
 
