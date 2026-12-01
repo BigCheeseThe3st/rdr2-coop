@@ -26,6 +26,7 @@ static class NetTests
         Run("ride double: passengers are sent on foot, only riders carry", RideDoubleRules);
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
+        Run("horse stow notices: round trip, range, bad input refused", HorseStowNotices);
         Run("ini reader handles the shipped settings file", IniShippedFile);
         Run("world snapshot round trip, compact encoding precision", WorldRoundTrip);
         Run("oversized world snapshot is cut to 48", WorldCapped);
@@ -2184,6 +2185,29 @@ static class NetTests
         Check(Carry.Biggest(new[] { 2f, 2f }) == 0, "a tie keeps the first");
         Check(Carry.Biggest(new[] { float.NaN, 1f }) == 1, "a bad size loses");
         Check(Carry.Biggest(new[] { float.NaN }) == 0, "a bad size alone still counts");
+    }
+
+    static void HorseStowNotices()
+    {
+        foreach (var kind in new[] { HorseStowKind.Pelt, HorseStowKind.Dead, HorseStowKind.Hogtied, HorseStowKind.Object })
+        {
+            string line = HorseStowMsg.Write(7, 0xA1B2C3D4, kind);
+            Check(HorseStowMsg.Read(line, out var msg) && msg.Seq == 7 && msg.Hash == 0xA1B2C3D4 && msg.Kind == kind,
+                  "round trip " + kind);
+        }
+        var pkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.HorseStow, Text = HorseStowMsg.Write(1, 0x12345678, HorseStowKind.Pelt) }, 2);
+        var back = Protocol.Read(pkt, pkt.Length);
+        Check(back != null && back.Notice.Kind == NoticeKind.HorseStow && HorseStowMsg.Read(back.Notice.Text, out var w)
+              && w.Seq == 1 && w.Hash == 0x12345678 && w.Kind == HorseStowKind.Pelt, "notice wire round trip");
+        Check(HorseStowMsg.WithinRange(new Vec3(0, 0, 0), new Vec3(20, 0, 0)), "within range");
+        Check(!HorseStowMsg.WithinRange(new Vec3(0, 0, 0), new Vec3(30, 0, 0)), "too far from horse");
+        Check(!HorseStowMsg.Read("", out _), "empty refused");
+        Check(!HorseStowMsg.Read("stow 0 12345678 1", out _), "zero seq refused");
+        Check(!HorseStowMsg.Read("stow 1 00000000 1", out _), "zero hash refused");
+        Check(!HorseStowMsg.Read("stow 1 12345678 0", out _), "zero kind refused");
+        Check(!HorseStowMsg.Read("stow 1 12345678 5", out _), "unknown kind refused");
+        Check(!HorseStowMsg.Read("stow 1 ZZZZZZZZ 1", out _), "bad hex refused");
+        Check(!HorseStowMsg.Read("drop 1 12345678 1", out _), "wrong verb refused");
     }
 
     // ---- sessions over loopback ----

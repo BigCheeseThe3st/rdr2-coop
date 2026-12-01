@@ -129,7 +129,9 @@ namespace RDR2Coop.Net
         // Which companion each sent person is, for one of each where bubbles overlap (0.9.0-beta.9, src/Net/Doubles.cs).
         EntityKeys = 25,
         // A guest plays the story mission's companion through the host's game (0.9.0-beta.8.6, src/Mod/MissionCompanion.cs).
-        Companion = 26 }
+        Companion = 26,
+        // A player put a pelt, carcass, or NPC onto a partner's stand-in horse (#15, src/Mod/HorseStow.cs).
+        HorseStow = 27 }
 
     public struct NoticeMsg
     {

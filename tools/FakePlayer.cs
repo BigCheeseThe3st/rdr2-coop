@@ -379,6 +379,7 @@ static class FakePlayer
         long lastScore = 0; int scoreRounds = 0;
         string tableSent = null, lastTable = ""; long tableSentMs = 0;
         int carryLoad = -1;
+        long stowStart = -1; int stowStage = 0; uint stowSeq = 0;
         long pausedAt = -1, lastPauseEnd = -30000;
         bool justResumed = false;
 
@@ -697,6 +698,36 @@ static class FakePlayer
                             s.MountModel = horseModel;
                             s.MountPosition = s.Position;
                             s.MountHeading = s.Heading;
+                        }
+                    }
+                    else if (mode == "stow" && otherState != null)
+                    {
+                        if (stowStart < 0) stowStart = now;
+                        long st = now - stowStart;
+                        var o = otherState.Value.Position;
+                        s.Position = new Vec3(o.X + 3f, o.Y, o.Z);
+                        s.Velocity = new Vec3(0, 0, 0);
+                        s.Heading = 90f;
+                        if (st < 4000)
+                        {
+                            s.Flags |= StateFlags.Mounted;
+                            s.MountModel = horseModel;
+                            s.MountPosition = s.Position;
+                            s.MountHeading = s.Heading;
+                        }
+                        if (stowStage == 0 && st >= 6000)
+                        {
+                            stowStage = 1;
+                            uint pelt = ToolUtil.Joaat("provision_wolf_fur_pristine");
+                            link.SendNotice(other, NoticeKind.HorseStow, HorseStowMsg.Write(++stowSeq, pelt, HorseStowKind.Pelt));
+                            Console.WriteLine($"{DateTime.Now:HH:mm:ss} stow: put wolf pelt ({pelt:X8}) on player {other}'s horse");
+                        }
+                        else if (stowStage == 1 && st >= 14000)
+                        {
+                            stowStage = 2;
+                            uint deer = ToolUtil.Joaat("a_c_deer_01");
+                            link.SendNotice(other, NoticeKind.HorseStow, HorseStowMsg.Write(++stowSeq, deer, HorseStowKind.Dead));
+                            Console.WriteLine($"{DateTime.Now:HH:mm:ss} stow: put deer carcass ({deer:X8}) on player {other}'s horse");
                         }
                     }
                 }
