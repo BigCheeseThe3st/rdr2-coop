@@ -1,6 +1,6 @@
 // Pure rules for optional player-to-player friendly fire ([Gameplay] FriendlyFire=Yes, #2).
-// Friendly-fire hits travel as standard Hit packets with EntityId == 0 and Weapon != 0
-// (NPC hits on a player always send Weapon == 0), so older clients/relays need no wire changes.
+// Friendly-fire hits travel as standard Hit packets with EntityId == 0 and a weapon hash in Weapon
+// (NPC hits on a player send 0 there; 1 stays free for a flag), so older clients/relays need no wire changes.
 // Each game advertises its setting with PoseFlags.FriendlyFire; it only applies between two
 // players who both have it on, so neither side sees a hostile stand-in the other can't hurt.
 using System;
@@ -11,6 +11,9 @@ namespace RDR2Coop.Net
     {
         public const float MaxRange = 150f;
         public const int HeadshotMinDamage = 250;
+        public const uint Unarmed = 0xA2719263;   // weapon_unarmed: fists still mark the hit as a partner's
+
+        public static bool IsPartnerHit(Hit hit) => hit.EntityId == 0 && hit.Weapon > 1u;
 
         public static bool Mutual(bool mine, PoseFlags theirs) => mine && (theirs & PoseFlags.FriendlyFire) != 0;
 

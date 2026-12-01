@@ -1104,13 +1104,12 @@ namespace RDR2Coop.Mod
         // Whose world a player's vehicle id is in, in either mode (older versions send no owner: their area owner's).
         static byte VehicleWorld(PlayerState st, byte remoteId) => st.VehicleOwner != 0 ? st.VehicleOwner : st.Following != 0 ? st.Following : remoteId;
 
-        // A hit on one of our NPCs (when our game runs the area), or an NPC in
         // Our shot on a partner's stand-in: theirs to feel, only when both of us have friendly fire on.
         void SendFriendlyFireHit(byte targetId, int damage, int bone, int meHandle)
         {
             if (!_remotes.TryGetValue(targetId, out var tr) || !tr.HasLast || !FriendlyFireRules.Mutual(Sync.FriendlyFire, tr.Last.Pose)) return;
             uint weapon = Peds.CurrentWeapon(meHandle);
-            if (weapon == 0) weapon = 1u;   // non-zero marks a player-to-player friendly-fire hit
+            if (weapon == 0) weapon = FriendlyFireRules.Unarmed;   // a weapon hash marks a player-to-player hit
             short capped = (short)Math.Min(damage, Hit.MaxDamage);
             _link.SendHit(targetId, 0, capped, bone, weapon);
             Log($"friendly fire: hit {_link.NameOf(targetId)} for {capped} (weapon {weapon:X8}, bone {bone})");
@@ -1158,7 +1157,7 @@ namespace RDR2Coop.Mod
             }
             var me = Game.Player.Character;
             if (me == null || !me.Exists() || me.IsDead) return;
-            if (hit.Weapon != 0)
+            if (FriendlyFireRules.IsPartnerHit(hit))
             {
                 // Friendly fire from a partner: requires FriendlyFire=Yes on our side too.
                 bool hasShooter = _remotes.TryGetValue(from, out var sr) && sr.HasLast;

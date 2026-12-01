@@ -2206,6 +2206,11 @@ static class NetTests
         Check(FriendlyFireRules.Mutual(true, PoseFlags.FriendlyFire | PoseFlags.Aiming), "both on");
         Check(!FriendlyFireRules.Mutual(true, PoseFlags.Aiming), "partner has it off (or an older version)");
         Check(!FriendlyFireRules.Mutual(false, PoseFlags.FriendlyFire), "we have it off");
+        Check(FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 0x169F59F7 }), "a weapon hash marks a partner's hit");
+        Check(FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = FriendlyFireRules.Unarmed }), "fists too");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 0 }), "an NPC hit is not");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 0, Damage = 35, Weapon = 1 }), "nor one carrying a flag");
+        Check(!FriendlyFireRules.IsPartnerHit(new Hit { EntityId = 7, Damage = 35, Weapon = 0x169F59F7 }), "a hit on an NPC is not");
         var st = new PlayerState { Pose = PoseFlags.FriendlyFire | PoseFlags.Crouching };
         var bytes = Protocol.State(st); var back = Protocol.Read(bytes, bytes.Length);
         Check(back != null && back.State.Pose == st.Pose, "the flag survives the state packet");
