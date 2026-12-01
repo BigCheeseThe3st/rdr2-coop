@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.8 (beta, 1 Dec 2026) - protocol 14
+- Story missions sync better: Companion play (a guest playing one of the mission's
+  companions on the host's screen, new in beta.8.6) is now OFF unless you switch it
+  on ([Gameplay] CompanionPlay=Yes). If your RDR2Coop.ini already says
+  CompanionPlay=Yes from an earlier beta, set it to No.
+- Fixed an error in the host's cutscene read ("IndexOutOfRange" in the log) that
+  skipped the rest of that tick during some story cutscenes.
+
 ## 0.9.0-beta.8.7 (beta, 29 Nov 2026) - protocol 14
 - Real bullets for the people you share: a partner's stand-in and a copied NPC
   now fire actual (harmless-to-you) bullets — tracer, crack and impacts where
