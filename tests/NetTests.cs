@@ -26,6 +26,7 @@ static class NetTests
         Run("ride double: passengers are sent on foot, only riders carry", RideDoubleRules);
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
+        Run("tackle: range, cooldown, guards, and action wire round trip", TackleRulesTest);
         Run("ini reader handles the shipped settings file", IniShippedFile);
         Run("world snapshot round trip, compact encoding precision", WorldRoundTrip);
         Run("oversized world snapshot is cut to 48", WorldCapped);
@@ -2184,6 +2185,31 @@ static class NetTests
         Check(Carry.Biggest(new[] { 2f, 2f }) == 0, "a tie keeps the first");
         Check(Carry.Biggest(new[] { float.NaN, 1f }) == 1, "a bad size loses");
         Check(Carry.Biggest(new[] { float.NaN }) == 0, "a bad size alone still counts");
+    }
+
+    static void TackleRulesTest()
+    {
+        var a = new Vec3(0, 0, 0);
+        var near = new Vec3(4, 0, 0);
+        var far = new Vec3(12, 0, 0);
+        Check(TackleRules.WithinRange(a, near), "within range");
+        Check(!TackleRules.WithinRange(a, far), "out of range");
+        Check(TackleRules.CanAccept(false, false, false, a, near, -5000, 1000), "accepted when clear and close");
+        Check(!TackleRules.CanAccept(true, false, false, a, near, -5000, 1000), "refused when target down/dead");
+        Check(!TackleRules.CanAccept(false, true, false, a, near, -5000, 1000), "refused when mounted/in vehicle");
+        Check(!TackleRules.CanAccept(false, false, true, a, near, -5000, 1000), "refused during activity/cutscene");
+        Check(!TackleRules.CanAccept(false, false, false, a, far, -5000, 1000), "refused when too far");
+        Check(!TackleRules.CanAccept(false, false, false, a, near, 500, 1000), "refused within cooldown");
+        Check(TackleRules.CanAccept(false, false, false, a, near, 500, 2600), "accepted after cooldown");
+
+        var pkt = Protocol.ActionPacket(new GuestAction { Seq = 42, Kind = ActionKind.Tackle, EntityId = 0 }, 2);
+        var back = Protocol.Read(pkt, pkt.Length);
+        Check(back != null && back.Type == PacketType.Action && back.Action.Kind == ActionKind.Tackle
+              && back.Action.Seq == 42 && back.Action.EntityId == 0, "partner tackle wire round trip");
+        var npcPkt = Protocol.ActionPacket(new GuestAction { Seq = 43, Kind = ActionKind.Tackle, EntityId = 19 }, 1);
+        var npcBack = Protocol.Read(npcPkt, npcPkt.Length);
+        Check(npcBack != null && npcBack.Action.Kind == ActionKind.Tackle && npcBack.Action.EntityId == 19,
+              "NPC tackle wire round trip");
     }
 
     // ---- sessions over loopback ----

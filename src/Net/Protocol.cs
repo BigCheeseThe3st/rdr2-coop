@@ -111,6 +111,7 @@ namespace RDR2Coop.Net
         Greet = 8,      // follower -> owner: I greeted my copy; Antagonize / Defuse the same (0.9.0-beta.8.7)
         Antagonize = 9,
         Defuse = 10,
+        Tackle = 11,    // tackled/grappled a partner (EntityId 0) or a mirrored NPC copy (EntityId > 0) (#21)
     }
 
     // Clock: the host's time and weather (older versions ignore kinds they don't know).

@@ -28,6 +28,7 @@ namespace RDR2Coop.Mod
             public bool Standing;
             public int Blip;
             public bool HogtieSent;
+            public bool TackleSent;
             public uint LookSig;
             public bool? Guarded;        // can't be hurt here (the owner's horse, a mission ally); null: not set yet
             public EntityAction Action;
@@ -376,6 +377,20 @@ namespace RDR2Coop.Mod
                 _link?.SendAction(_ownerId, ropedByUs ? ActionKind.Lasso : ActionKind.Unlasso, e.Id);
                 CoopScript.Log(ropedByUs ? $"lassoed copy {e.Id}: told the owner" : $"let go of copy {e.Id}: told the owner");
             }
+
+            // We tackled or grappled this copy: tell the owner and leave the copy alone while the grapple runs.
+            bool grappledByUs = PED.GET_PED_IS_BEING_GRAPPLED(m.Ped) && PED._GET_PED_GRAPPLER(m.Ped) == PLAYER.PLAYER_PED_ID();
+            if (grappledByUs)
+            {
+                if (!m.TackleSent)
+                {
+                    m.TackleSent = true;
+                    _link?.SendAction(_ownerId, ActionKind.Tackle, e.Id);
+                    CoopScript.Log($"tackle: grappled copy {e.Id} ({m.Model:X8}): told {_ownerId}'s game");
+                }
+                return;
+            }
+            m.TackleSent = false;
 
             // The weapon and its shots go on before the mount and seat checks, so a rider
             // or passenger shows them too (before v15 only foot soldiers were ever armed).

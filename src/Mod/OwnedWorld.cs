@@ -363,7 +363,7 @@ namespace RDR2Coop.Mod
         {
             scenario = 0;
             if (PED.IS_PED_HOGTIED(h)) return EntityAction.Hogtied;
-            if (PED.IS_PED_RAGDOLL(h)) return EntityAction.Ragdoll;
+            if (PED.IS_PED_RAGDOLL(h) || PED.GET_PED_IS_BEING_GRAPPLED(h)) return EntityAction.Ragdoll;
             if (PED._IS_PED_COWERING(h)) return EntityAction.Cower;
             if (TASK.GET_IS_TASK_ACTIVE(h, HandsUpTask)) return EntityAction.HandsUp;
             if (!PED.IS_PED_USING_ANY_SCENARIO(h)) return EntityAction.None;
@@ -547,6 +547,7 @@ namespace RDR2Coop.Mod
             if (a.Kind == ActionKind.Lasso) { ApplyLasso(a, actor, true); return; }
             if (a.Kind == ActionKind.Unlasso) { ApplyLasso(a, actor, false); return; }
             if (a.Kind == ActionKind.Greet || a.Kind == ActionKind.Antagonize || a.Kind == ActionKind.Defuse) { ApplyTalk(a, actor); return; }
+            if (a.Kind == ActionKind.Tackle) { ApplyTackle(a, actor); return; }
         }
 
         // A guest threw their rope on a copy of one of our NPCs (v15): their stand-in lassoes
@@ -633,6 +634,26 @@ namespace RDR2Coop.Mod
             }
             TASK.TASK_KNOCKED_OUT(ped, 0f, false);
             CoopScript.Log($"knocked out {ENTITY.GET_ENTITY_MODEL(ped):X8} for a guest");
+        }
+
+        // A guest tackled or grappled their copy of one of our NPCs (#21): put their stand-in into
+        // a real grapple with the real NPC.
+        void ApplyTackle(GuestAction a, Puppet actor)
+        {
+            if (actor == null || !actor.Exists) return;
+            int ped = _ids.HandleFor(a.EntityId);
+            if (!Peds.Exists(ped) || ENTITY.IS_ENTITY_DEAD(ped) || !PED.IS_PED_HUMAN(ped)
+                || PED.IS_PED_HOGTIED(ped) || PED.GET_PED_IS_BEING_GRAPPLED(ped)) return;
+            if (MissionProbe.StoryMission && !PED.IS_PED_FLEEING(ped)
+                && !IsHostile(ped, Game.Player.Character.Handle, new[] { actor }))
+            {
+                CoopScript.Log($"mission: ignored a guest tackle on non-hostile {ENTITY.GET_ENTITY_MODEL(ped):X8}");
+                return;
+            }
+            if (!TackleRules.WithinRange(CoopScript.ToNet(actor.Position), CoopScript.ToNet(Peds.Position(ped)))) return;
+            actor.HoldForGrapple(1500);
+            TackleSync.StartGrapple(actor.Handle, ped);
+            CoopScript.Log($"tackle: grappled {ENTITY.GET_ENTITY_MODEL(ped):X8} for a guest");
         }
 
         // Stealth: our mission's scripts only watch for us, so when one of our
