@@ -60,6 +60,7 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (mount == 0) mount = PED._GET_LAST_MOUNT(me);
+            if (mount == 0) mount = PLAYER.GET_MOUNT_OWNED_BY_PLAYER(PLAYER.PLAYER_ID());
             if (mount == 0 || !ENTITY.DOES_ENTITY_EXIST(mount)) return;
             // A horse can carry a few things (carcasses, a body, a big pelt): the partners see the biggest.
             var models = new List<uint>();
@@ -102,15 +103,19 @@ namespace RDR2Coop.Mod
             return new Vector3(Math.Abs(hi[0] - lo[0]), Math.Abs(hi[2] - lo[2]), Math.Abs(hi[4] - lo[4]));
         }
 
+        internal static Vector3 ExtentOf(uint model) => Extent(model);
+
         // Keeps what we carry, and our copies of what the partners carry, out of the NPCs our area
         // sends: the partners see those on the stand-ins already.
         public static void Skip(HashSet<int> skip)
         {
             skip.UnionWith(_mine);
             skip.UnionWith(Copies);
+            HorseStow.Skip(skip);
         }
 
         // ---- what a partner carries, on their puppet ----
+        public uint ShownPelt => _pelt ? _show : 0;
         uint _show;           // a model, or (on a horse) a pelt's item hash; 0 = nothing
         byte _on;             // Carry.Shoulder or Carry.Horse
         int _carrier;         // the puppet, or its horse
@@ -156,7 +161,8 @@ namespace RDR2Coop.Mod
                 // butcher's own check: a valid item key, then a pelt).
                 if (_on == Carry.Horse && ITEMDATABASE._ITEMDATABASE_IS_KEY_VALID(m, 0) && INVENTORY._INVENTORY_GET_INVENTORY_ITEM_IS_ANIMAL_PELT(m))
                 {
-                    PED._SET_PELT_FOR_HORSE(_carrier, (int)m);
+                    if (!HorseStow.ConsumeSentPelt(_carrier, m))
+                        PED._SET_PELT_FOR_HORSE(_carrier, (int)m);
                     PeltHorses.Add(_carrier);
                     _pelt = true;
                     Note($"pelt {m:X8} put on a partner's horse");
@@ -184,6 +190,7 @@ namespace RDR2Coop.Mod
                 if (Math.Max(x.X, Math.Max(x.Y, x.Z)) > 4f) { Stop($"{m:X8} is too big to carry; not shown"); return; }
             }
             if (++_made > 3) { Stop($"copies of {m:X8} keep vanishing"); return; }
+            if (_on == Carry.Horse) HorseStow.ConsumeSentEntity(_carrier, m);
             var at = Peds.Position(_carrier);
             _copy = ped ? Peds.Spawn(m, at, 0f) : OBJECT.CREATE_OBJECT(m, at, false, false, true, false, true);
             if (!ped) STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(m);
