@@ -44,10 +44,12 @@ Load a story save; a subtitle says when you've joined. Settings live in
 `RDR2Coop.Core.log` the script host) in the game folder.
 
 Everyone plays their own save, and the host's story is the one you share: the player whose
-story you want to play hosts, and the others come along (their own saves don't change). A save
-still in Chapter 1 keeps you in the snowy mountains with the map locked, so to join someone, be
-past Chapter 1 (finish it, or load a save from the start of Chapter 2). A host in Chapter 1 is
-fine: the mission party (F10 twice) brings friends to them.
+story you want to play hosts, and the others come along (their own saves don't change). Whatever
+chapter each player is in, a guest is pulled into the host's story and put next to the host behind
+a black screen; a guest in Chapter 1 or in a mission of their own has that mission stopped first
+(`src/Net/StoryPull.cs`, `src/Mod/HostWorld.cs`). Not yet tried in game: if a guest in Chapter 1
+still stays in the snow, load a save from the start of Chapter 2 and rejoin. A host in Chapter 1 is fine.
+`[Gameplay] StoryPull=No` turns it off.
 
 ## Server
 The host's game runs it: `RunServer=Yes` in their RDR2Coop.ini (`src/Net/Relay.cs`,

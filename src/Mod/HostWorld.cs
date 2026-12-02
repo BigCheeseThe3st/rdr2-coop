@@ -7,6 +7,11 @@
 // into its live globals. Its own saves are guarded the whole time (_guard set = we're in someone else's story). Leaving
 // the session, losing the connection or the host changing takes our own story back the same way; the guard only ends
 // after that restore really finished. Ticked every frame whatever the connection or role (CoopScript.HostWorldTick).
+// Whatever stage each player is at, the guest is pulled in (the rules: src/Net/StoryPull.cs): a guest in one of its own
+// story missions (a save in Chapter 1 always is) has it ended behind the fade before the restore, the restore spawns
+// it where the host is and it's put next to the host before the fade lifts; the party's prompt waits meanwhile. The
+// host sends nothing while its own game is restarting a checkpoint or loading, and a guest back from a link blip in
+// the same camp catches up live, then is put next to the host.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,6 +25,10 @@ namespace RDR2Coop.Mod
     sealed class HostWorld
     {
         public static bool On = true;
+        // [Gameplay] StoryPull (src/Net/StoryPull.cs): a guest in a story mission of its own is pulled in anyway, spawns and
+        // is put next to the host, catches up live after a link blip; the host holds its story while restarting or loading.
+        // No: the 0.9.1 behaviour (a guest waits until its own mission is over).
+        public static bool Pull = true;
         public static bool Swapping { get; private set; }   // the restore is running: the screen is ours (black); others keep off
 
         const int Flags = 1572864 + 3, Restart = 43889, MissionRunning = 1572887 + 12, Camp = 4324, Model = 79, Spawned = 21;
@@ -44,6 +53,20 @@ namespace RDR2Coop.Mod
         // before then (the loader starts it twice when a save loads, 30 Oct: the second start only ended the guard and
         // left a guest in the host's story with saving unguarded) finishes the job.
         static readonly string LeaveFile = Path.Combine(Root, "leave.pending");
+        // Written when a join ended one of our own story missions (its name): own-world.bin was taken mid-mission, so
+        // the way back doesn't autosave it (a save made mid-mission could leave the story stuck); the player is told
+        // to load their last save instead. Their saves are as they were (guarded the whole time).
+        static readonly string OwnMissionFile = Path.Combine(Root, "own-mission.txt");
+
+        /// <summary>The mission party holds its "going to the host" prompt and moves: the host's world is on its way
+        /// and we're placed next to the host by it (set every tick).</summary>
+        public static bool HoldsParty { get; private set; }
+        /// <summary>A join ends our own story mission (CoopScript's "load a save outside a mission" warning isn't needed).</summary>
+#if NET48
+        public static bool EndsOwnMissions => false;   // no thread list in the SHDN build: a guest's own mission still blocks the join
+#else
+        public static bool EndsOwnMissions => On && Pull && !Sync.OwnMissionsAsGuest;
+#endif
 
         // host
         readonly Dictionary<byte, Queue<string>> _outgoing = new Dictionary<byte, Queue<string>>();
@@ -52,6 +75,11 @@ namespace RDR2Coop.Mod
         ulong[] _sent, _scratch;
         uint _seq, _transfer;
         long _lastDiffMs, _lastSumsMs, _lastPieceMs;
+        // Our game mid checkpoint restart, loading, faded out or dead: its story globals are half restored. They were
+        // streamed as they were and written into the guests' live globals (the user's guest dropped 20 s after the
+        // host's mission restart, 2 Dec). Held until settled; the next diff carries everything.
+        readonly SettleGate _settle = new SettleGate();
+        bool _restartSeen, _wantHeldSaid;
 
         // guest
         enum G { Off, Asking, Swapping, Joined, LeavePending, Leaving }
@@ -59,6 +87,11 @@ namespace RDR2Coop.Mod
         readonly WorldStateAssembler _asm = new WorldStateAssembler();
         ulong[] _world, _pending;      // our view of the host's world; a world waiting to be swapped in
         bool _pendingOwn, _reasking;   // the pending world is our own (leaving); asking again while already in the host's story
+        bool _reaskLive;               // ... and it may be written live when the camp is the same (a link blip, not a camp move)
+        string _endOwn;                // this join ends our own story mission (its name), else null
+        bool _ownEnded;                // ... ended (the swap's step 0)
+        bool _placePending;            // in the host's story, to be put next to the host once its position is known
+        long _waitingSinceMs = -1;     // when we started waiting for the host's world (the party holds meanwhile)
         SaveGuard _guard;              // set = we're (or may be) in someone else's story: saves guarded
         long _connectedMs = -1, _lastAskMs, _lastMissMs, _lastGuardMs, _lastChunkAskMs, _leaveFailedMs = -RetryLeaveMs;
         uint _lastSumsSeq = uint.MaxValue, _lastDiffSeq;
@@ -74,21 +107,37 @@ namespace RDR2Coop.Mod
         /// <summary>Every frame, connected or not, host or guest.</summary>
         public void Tick(ServerLink link, long now)
         {
-            if (_g == G.Swapping || _g == G.Leaving) { SwapTick(link, now); return; }
+            if (_g == G.Swapping || _g == G.Leaving) { HoldsParty = Pull && _g == G.Swapping; SwapTick(link, now); return; }
             GuardTick(now);
             CheckpointTick(now);
             AutosaveTick(now);
             if (_askRecoverMs >= 0) AskRecover(now);
             bool connected = link != null && link.State == LinkState.Connected;
             if (connected && _leftRepeats > 0 && now - _lastAskMs >= 1000) { _leftRepeats--; _lastAskMs = now; link.SendNotice(_host, NoticeKind.WorldShare, "left"); }
-            if (connected && link.IAmHost && !InHostStory && _g == G.Off) { HostTick(link, now); return; }
-            GuestTick(link, connected && !link.IAmHost && link.Roster.Count > 1, now);
+            if (connected && link.IAmHost && !InHostStory && _g == G.Off) { HoldsParty = false; _waitingSinceMs = -1; HostTick(link, now); return; }
+            bool inSession = connected && !link.IAmHost && link.Roster.Count > 1;
+            GuestTick(link, inSession, now);
+            // The party waits while the host's world is on its way (we're placed by it, not asked to ride over).
+            bool waiting = On && inSession && (!InHostStory || _reasking) && (_g == G.Off || _g == G.Asking);
+            if (!waiting) _waitingSinceMs = -1; else if (_waitingSinceMs < 0) _waitingSinceMs = now;
+            HoldsParty = Pull && StoryPull.HoldParty(Swapping, _placePending && InHostStory && inSession, waiting, _waitingSinceMs, now);
         }
 
         // ---- host ----------------------------------------------------------------------------------------------
 
         void HostTick(ServerLink link, long now)
         {
+            bool restarting = (MissionProbe.GInt(Flags) & 32) != 0;
+            if (restarting) _restartSeen = true;
+            if (_settle.Tick(Pull && (restarting || HostBusy()), now))
+            {
+                if (_settle.IsOpen) _wantHeldSaid = false;
+                // Logged for restarts only: fades come and go all the time.
+                if (_restartSeen && _guests.Count > 0)
+                    CoopScript.Log(_settle.IsOpen ? "host world: our game is settled after its restart: guests get its story again"
+                                                  : "host world: our game is restarting (a checkpoint or a death): guests' copy of our story waits");
+                if (_settle.IsOpen) _restartSeen = false;
+            }
             if (_guests.Count == 0 && _outgoing.Count == 0) { _sent = null; return; }
             if (now - _lastPieceMs >= 100)   // full transfers, paced
             {
@@ -99,7 +148,7 @@ namespace RDR2Coop.Mod
                     if (kv.Value.Count == 0) _outgoing.Remove(kv.Key);
                 }
             }
-            if (_guests.Count == 0 || !Ready()) return;
+            if (_guests.Count == 0 || !Ready() || !_settle.IsOpen) return;   // _sent stays what the guests have: the next diff is from it
             if (now - _lastDiffMs >= WorldShare.SendEveryMs)
             {
                 _lastDiffMs = now;
@@ -129,6 +178,11 @@ namespace RDR2Coop.Mod
             {
                 case "want":
                     if (!Ready()) { CoopScript.Log($"host world: {link.NameOf(from)} asked, but this game's globals don't match the 1491.50 layout"); return; }
+                    if (!_settle.IsOpen)   // they ask again every 4 s: answered once our game is settled
+                    {
+                        if (!_wantHeldSaid) { _wantHeldSaid = true; CoopScript.Log($"host world: {link.NameOf(from)} asked while our game is restarting or loading: sending once it's settled"); }
+                        return;
+                    }
                     var live = new ulong[WorldLayout.Total];
                     ReadLive(live);
                     var pieces = WorldShare.Pieces(++_transfer, WorldShare.Pack(live), (uint)MissionProbe.GInt(Model));
@@ -184,7 +238,9 @@ namespace RDR2Coop.Mod
             if (_outSinceMs >= 0)
             {
                 _outSinceMs = -1;
-                if (InHostStory && link.HostId == _host) { Reask(link, "back in the host's session"); return; }   // whatever changed meanwhile, in one catch-up
+                // Whatever changed meanwhile, in one catch-up: live when the camp is the same, else a restore. Then next
+                // to the host (the user: "we should both start in the same place").
+                if (InHostStory && link.HostId == _host) { Reask(link, "back in the host's session", true); return; }
             }
             if (InHostStory && link.HostId != _host) { BeginLeave("the host changed"); return; }
             if (!want)
@@ -194,7 +250,8 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (_connectedMs < 0) _connectedMs = now;
-            if (_g == G.Off && !InHostStory && now - _connectedMs > JoinAfterMs && Idle())
+            if (_g == G.Joined && _placePending && Pull) PlaceTick(link);
+            if (_g == G.Off && !InHostStory && now - _connectedMs > JoinAfterMs && CanJoin())
             {
                 if (!Ready()) { CoopScript.Log("host world: this game's globals don't match the 1491.50 layout: staying in our own world"); On = false; return; }
                 StartAsking(link.HostId);
@@ -214,14 +271,46 @@ namespace RDR2Coop.Mod
                 // (a guest pressed Y a minute after joining and got the join-time snapshot instead, 30 Oct; the same
                 // again, 31 Oct). Nor before our own story's autosave: a guest rejoined 1 s after taking it back, so the game
                 // saved the host's story instead and the guard threw that away.
-                if (_pending != null && Idle() && _askRecoverMs < 0 && _autosaveAt < 0) BeginSwap(link, now);
+                if (_pending != null && _reasking && StoryPull.CatchUpLive(_reaskLive, _world, _pending)) { CatchUp(link); return; }
+                if (_pending != null && (_reasking ? Idle() : CanJoin()) && _askRecoverMs < 0 && _autosaveAt < 0) BeginSwap(link, now);
             }
         }
 
-        void StartAsking(byte host)
+        void StartAsking(byte host, bool live = false)
         {
             _host = host; _asm.Reset(); _pending = null; _lastAskMs = 0; _lastDiffSeq = 0; _lastSumsSeq = uint.MaxValue;
-            _reasking = InHostStory; _g = G.Asking;
+            _reasking = InHostStory; _reaskLive = live && _reasking && Pull; _g = G.Asking;
+        }
+
+        // Back from a link blip in the same camp: the host's world written into our live globals, as the diffs we missed
+        // would have been (they're written live all the time; only a camp move needs the restore). No black screen.
+        void CatchUp(ServerLink link)
+        {
+            var changed = WorldLayout.CatchUp(_world, _pending);
+            WriteLive(changed);
+            CoopScript.Log($"host world: caught up live with {link.NameOf(_host)}'s story ({changed.Count} values changed, same camp: no restore)");
+            CoopScript.Say("Co-op: caught up with the host's story");
+            _pending = null; _reasking = false; _reaskLive = false;
+            _placePending = true;
+            _g = G.Joined;
+        }
+
+        // Joined (a restore before the host's position was known, or a live catch-up): next to the host, behind a fade,
+        // once we can be moved. Never mid mini-game or while the party has us hidden for the host's cutscene.
+        void PlaceTick(ServerLink link)
+        {
+            if (!(_stateOf(_host) is PlayerState host)) return;
+            var me = Game.Player.Character;
+            if (me == null || !me.Exists() || ENTITY.IS_ENTITY_DEAD(me.Handle) || Activities.Busy || Cutscenes.Playing
+                || CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT() || MissionProbe.InMissionScene) return;
+            _placePending = false;
+            float d = me.Position.DistanceTo(CoopScript.ToGame(host.Position));
+            if (!StoryPull.NeedsPlacing(d)) return;
+            CAM.DO_SCREEN_FADE_OUT(300);
+            for (int i = 0; i < 20 && !CAM.IS_SCREEN_FADED_OUT(); i++) Script.Yield();
+            MissionParty.MoveTo(host);
+            CAM.DO_SCREEN_FADE_IN(800);
+            CoopScript.Log($"host world: put next to {link.NameOf(_host)} ({d:0} m away)");
         }
 
         void GuestNotice(byte from, string text, ServerLink link, long now)
@@ -270,11 +359,12 @@ namespace RDR2Coop.Mod
             else if (text == "reswap") Reask(link, "the host's camp moved");
         }
 
-        void Reask(ServerLink link, string why)
+        // live: the world may be written live if the camp is the same (a blip); a camp move always restores.
+        void Reask(ServerLink link, string why, bool live = false)
         {
             if (_g != G.Joined) return;
             CoopScript.Log($"host world: {why}: taking their world again");
-            StartAsking(_host);
+            StartAsking(_host, live);
         }
 
         public void OnNotice(byte from, string text, ServerLink link, long now)
@@ -385,7 +475,12 @@ namespace RDR2Coop.Mod
                 CoopScript.Log("host world: no answer about the last session's checkpoint: left as it is (kept aside in RDR2Coop\\backup)");
                 return;
             }
-            if (now - _lastRecoverSay > 3000) { _lastRecoverSay = now; CoopScript.Say("Co-op: you left the host's story without saving. Bring back your money, horse and items from it? Y / N"); }
+            if (now - _lastRecoverSay > 3000)
+            {
+                _lastRecoverSay = now;
+                CoopScript.Say("Co-op: you left the host's story without saving. Bring back your money, horse and items from it? Y / N"
+                               + (_pending != null && !_pendingOwn ? " (joining the host waits for your answer)" : ""));
+            }
         }
 
         /// <summary>Y or N while the checkpoint question is up. True when the key was ours.</summary>
@@ -420,7 +515,7 @@ namespace RDR2Coop.Mod
         void BeginLeave(string why)
         {
             if (why != null) CoopScript.Log($"host world: {why}: taking our own story back");
-            _world = null; _reasking = false; _asm.Reset();
+            _world = null; _reasking = false; _reaskLive = false; _placePending = false; _asm.Reset();
             try
             {
                 var bytes = File.ReadAllBytes(OwnFile);
@@ -464,16 +559,28 @@ namespace RDR2Coop.Mod
                     var bytes = new byte[own.Length * 8];
                     Buffer.BlockCopy(own, 0, bytes, 0, bytes.Length);
                     File.WriteAllBytes(OwnFile, bytes);
+                    // Our own story mission (Chapter 1, or mid-mission) ends for the join, after the guard is on (step 0).
+                    // Noted before the guard starts: a failure here leaves nothing guarded half way.
+                    _endOwn = EndsOwnMissions ? OwnStoryMission() : null;
+                    if (_endOwn != null) File.WriteAllText(OwnMissionFile, _endOwn); else File.Delete(OwnMissionFile);
                     _guard = SaveGuard.Begin(profile, Root, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"));
                     CoopScript.Log($"host world: saves in {profile} backed up to {_guard.Backup}; own story kept in {OwnFile}");
                 }
-                catch (Exception e) { CoopScript.Log("host world: backup failed (" + e.Message + "): not joining"); _pending = null; _g = G.Off; On = false; return; }
+                catch (Exception e) { CoopScript.Log("host world: backup failed (" + e.Message + "): not joining"); _pending = null; _endOwn = null; _g = G.Off; On = false; return; }
             }
+            else _endOwn = null;
             CoopScript.Say(_pendingOwn ? "Co-op: back to your own story..." : $"Co-op: joining {link?.NameOf(_host)}'s story...");
             CAM.DO_SCREEN_FADE_OUT(500);
-            MISC._QUEUE_SAVEGAME_OPERATION(1);
-            _swapStep = 1; _swapMs = now; Swapping = true;
+            _swapMs = now; Swapping = true;
             _g = _pendingOwn ? G.Leaving : G.Swapping;
+            if (_endOwn != null)
+            {
+                CoopScript.Log($"host world: our own story mission {_endOwn} is running: ending it behind the fade so {link?.NameOf(_host)}'s story can come in");
+                _ownEnded = false; _swapStep = 0;
+                return;
+            }
+            MISC._QUEUE_SAVEGAME_OPERATION(1);
+            _swapStep = 1;
         }
 
         unsafe void SwapTick(ServerLink link, long now)
@@ -482,6 +589,20 @@ namespace RDR2Coop.Mod
             long t = now - _swapMs;
             switch (_swapStep)
             {
+                case 0:   // joining from one of our own story missions: it ends once the screen is black, then the snapshot
+                    if (!_ownEnded)
+                    {
+                        if (!CAM.IS_SCREEN_FADED_OUT() && t < 1500) return;
+                        int n = EndOwnMissions();
+                        CoopScript.Log($"host world: ended our own story mission {_endOwn} ({n} script thread(s))");
+                        _ownEnded = true; _swapMs = now;
+                        return;
+                    }
+                    if (OwnStoryMission() != null && t < 3000) return;   // the engine lets go of it within a frame or two
+                    if (OwnStoryMission() is string still) CoopScript.Log($"host world: {still} still runs after 3 s: taking the host's story anyway");
+                    MISC._QUEUE_SAVEGAME_OPERATION(1);
+                    _swapStep = 1; _swapMs = now;
+                    return;
                 case 1:   // the fresh slot-1 snapshot, then the world into slot 1 (always our own player in it), then the restart
                     int st = MISC._GET_STATUS_OF_SAVEGAME_OPERATION(1);
                     if (st == 1 && t < 10000) return;
@@ -489,6 +610,14 @@ namespace RDR2Coop.Mod
                     ReadLive(mine);
                     var world = _ownFromFile ? _pending : WorldLayout.Merge(_pending, mine);   // the checkpoint's own player as it is
                     _ownFromFile = false;
+                    // The restore spawns us where the host is, not at our own spawn point (the snow, for a save in Chapter 1):
+                    // the host's world is in before we're placed. MoveTo below still makes sure.
+                    if (Pull && !_pendingOwn && _stateOf(_host) is PlayerState hostNow)
+                    {
+                        var spot = NextTo(hostNow);
+                        WorldLayout.SetSpawn(world, spot.X, spot.Y, spot.Z);
+                        CoopScript.Log($"host world: the restore spawns us next to {link?.NameOf(_host)} at {spot}");
+                    }
                     int at = 0;
                     for (int k = 0; k < WorldLayout.Blocks.GetLength(0); k++)
                     {
@@ -519,7 +648,12 @@ namespace RDR2Coop.Mod
                     *(int*)Ptr(Flags) &= ~4096;
                     CopyFlowToLive();
                     CoopScript.Log($"host world: restore finished in {t} ms (camp {MissionProbe.GInt(Camp)})");
-                    if (!_pendingOwn && _stateOf(_host) is PlayerState host) MissionParty.MoveTo(host);
+                    if (_endOwn != null) { ClearEndedMission(); _endOwn = null; }
+                    if (!_pendingOwn)
+                    {
+                        // Next to the host before the fade lifts; with no position yet, as soon as there is one.
+                        if (_stateOf(_host) is PlayerState host) MissionParty.MoveTo(host); else _placePending = true;
+                    }
                     CAM.DO_SCREEN_FADE_IN(800);
                     Swapping = false;
                     _pending = null;
@@ -528,8 +662,19 @@ namespace RDR2Coop.Mod
                         _leftRepeats = 3;   // tell the host a few times (UDP)
                         try { File.Delete(LeaveFile); } catch (Exception) { }
                         if (_guard != null) EndGuard(null);
-                        _autosaveAt = now + AutosaveAfterMs;   // the game saves our own story, with what we had in the host's
-                        CoopScript.Say("Co-op: back in your own story");
+                        string ownMission = null;
+                        try { if (File.Exists(OwnMissionFile)) { ownMission = File.ReadAllText(OwnMissionFile).Trim(); File.Delete(OwnMissionFile); } }
+                        catch (Exception e) { CoopScript.Log("host world: couldn't read " + OwnMissionFile + ": " + e.Message); ownMission = ownMission ?? "?"; }
+                        if (ownMission == null)
+                        {
+                            _autosaveAt = now + AutosaveAfterMs;   // the game saves our own story, with what we had in the host's
+                            CoopScript.Say("Co-op: back in your own story");
+                        }
+                        else
+                        {
+                            CoopScript.Log($"host world: our own story was in a mission ({ownMission}) when we joined: not saving it now (a save made mid-mission could leave the story stuck); the saves are as they were");
+                            CoopScript.Say($"Co-op: back in your own story. You were in a mission ({ownMission}) when you joined: load your last save to carry on with it");
+                        }
                         _g = G.Off;
                     }
                     else
@@ -553,16 +698,83 @@ namespace RDR2Coop.Mod
             SCRIPTS._0x11B0A0B282FA9B10(true);
             CAM.DO_SCREEN_FADE_IN(500);
             Swapping = false;
+            if (_endOwn != null && _ownEnded)
+            {
+                // Our own mission was ended for a join that didn't happen: our own story runs without it now. The saves
+                // were guarded throughout; the last one has the mission as it was. Not tried again by itself.
+                ClearEndedMission();
+                try { File.Delete(OwnMissionFile); } catch (Exception) { }
+                On = false;
+                CoopScript.Say($"Co-op: couldn't take the host's story, and your own mission ({_endOwn}) was stopped for it: load your last save to carry on");
+            }
+            _endOwn = null;
             if (_pendingOwn) { _g = G.LeavePending; _leaveFailedMs = now; CoopScript.Log("host world: will try taking our own story back again"); }
             else { _g = InHostStory && _reasking ? G.Joined : G.Off; _pending = null; if (_g == G.Off && InHostStory && !_reasking) EndGuard(null); }
         }
 
         // ---- helpers -------------------------------------------------------------------------------------------
 
-        static bool Idle() =>
-            MissionProbe.GInt(MissionRunning) == -1 && !MissionProbe.InMissionScene && !CAM.IS_SCREEN_FADED_OUT() && !CAM.IS_SCREEN_FADING_OUT()
+        static bool Idle() => MissionProbe.GInt(MissionRunning) == -1 && Calm();
+
+        // No cutscene, fade, death or save running.
+        static bool Calm() =>
+            !MissionProbe.InMissionScene && !CAM.IS_SCREEN_FADED_OUT() && !CAM.IS_SCREEN_FADING_OUT()
             && Game.Player.Character.Exists() && !ENTITY.IS_ENTITY_DEAD(Game.Player.Character.Handle)
             && MISC._GET_STATUS_OF_SAVEGAME_OPERATION(0) != 1 && MISC._GET_STATUS_OF_SAVEGAME_OPERATION(1) != 1;
+
+        // Idle, or in one of our own story missions the join ends (a save in Chapter 1 is always in one: it never joined).
+        static bool CanJoin() => StoryPull.CanJoin(Calm(), MissionProbe.GInt(MissionRunning) == -1, !EndsOwnMissions, OwnStoryMission);
+
+        // The host's own game mid-change: its story globals aren't worth sending (the restart bit is checked by the caller).
+        static bool HostBusy()
+        {
+            var me = Game.Player.Character;
+            return me == null || !me.Exists() || ENTITY.IS_ENTITY_DEAD(me.Handle) || CAM.IS_SCREEN_FADED_OUT();
+        }
+
+        static uint[] _missionHashes;
+        static uint[] MissionHashes() => _missionHashes ?? (_missionHashes = MissionProbe.Names.Select(n => MISC.GET_HASH_KEY(n)).ToArray());
+
+        /// <summary>The story mission of our own running in this game, or null.</summary>
+        static string OwnStoryMission()
+        {
+            var h = MissionHashes();
+            for (int i = 0; i < h.Length; i++) if (SCRIPTS.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(h[i]) > 0) return MissionProbe.Names[i];
+            return null;
+        }
+
+        // Ends our own story mission's script threads (the engine lets go of what they made, as when a mission ends).
+        // Listed first, ended after: never while walking the game's thread list.
+        static int EndOwnMissions()
+        {
+#if NET48
+            return 0;
+#else
+            var mission = new HashSet<uint>(MissionHashes());
+            var ids = new List<int>();
+            SCRIPTS.SCRIPT_THREAD_ITERATOR_RESET();
+            for (int id, k = 0; (id = SCRIPTS.SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID()) != 0 && k < 1024; k++)
+                if (mission.Contains(SCRIPTS._GET_HASH_OF_THREAD(id))) ids.Add(id);
+            foreach (int id in ids) SCRIPTS.TERMINATE_THREAD(id);
+            return ids.Count;
+#endif
+        }
+
+        // An ended mission can't clear its own "a mission is running" mark: once none runs, cleared as its end would
+        // (else Idle never holds again, and leaving or a camp move would wait for good).
+        unsafe void ClearEndedMission()
+        {
+            if (MissionProbe.GInt(MissionRunning) == -1 || OwnStoryMission() != null) return;
+            *(int*)Ptr(MissionRunning) = -1;
+            CoopScript.Log($"host world: cleared the running-mission mark {_endOwn} left behind");
+        }
+
+        // A couple of metres behind the host, as MissionParty.MoveTo puts us.
+        static RDR2.Math.Vector3 NextTo(PlayerState host)
+        {
+            double r = host.Heading * Math.PI / 180.0;
+            return CoopScript.ToGame(host.Position) + new RDR2.Math.Vector3((float)Math.Sin(r) * 2.5f, (float)-Math.Cos(r) * 2.5f, 0f);
+        }
 
         static unsafe bool Ready() => MissionProbe.GlobalsOk && Ptr(2633507) != null && Ptr(40) + 12066 == Ptr(12106) && Ptr(FlowLive) != null;
 

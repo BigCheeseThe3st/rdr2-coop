@@ -3,6 +3,25 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Guests are pulled into the host's story and next to the host whatever
+  chapter each of you is in. A guest whose own save is in one of its story
+  missions (every save in Chapter 1 is) never joined before and stayed in the
+  snow; that mission is now stopped behind the black screen and the host's
+  story taken. Going back to their own story such a guest is told to load
+  their last save (it isn't autosaved, so a mid-mission state never reaches a
+  save). The guest spawns where the host is and is put next to them before
+  the screen comes back; the mission party's "going to <host> in 30 s"
+  question waits meanwhile. After a dropped link (under 30 s) a guest in the
+  same camp catches up without a second black screen, then is put next to the
+  host. The host's game no longer sends its story while it restarts a
+  mission checkpoint, loads or is faded out (half-restored values were
+  written into guests' games). Saves stay guarded exactly as before. No
+  protocol change. [Gameplay] StoryPull=No turns it off. Not tested in game
+  yet: check a Chapter 1 guest joining a Chapter 2+ host, and a host's
+  mission fail with a guest along. From the community build
+  (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

@@ -61,6 +61,30 @@ namespace RDR2Coop.Net
             return m;
         }
 
+        // The story's camp, and the restore slot's spawn point (Global_40.f_9.f_7, a vector: x, y, z in three slots,
+        // each float in a slot's lower half; Mod/SoftsaveProbe.cs). The spawn is in the guest's own range.
+        public const int Camp = 4324, Spawn = 56;
+        public static int CampOf(ulong[] world) => (int)(uint)world[Camp - First];
+
+        /// <summary>Puts a spawn point into a world (the guest restores into the host's story where the host is).</summary>
+        public static void SetSpawn(ulong[] world, float x, float y, float z) { PutFloat(world, Spawn, x); PutFloat(world, Spawn + 1, y); PutFloat(world, Spawn + 2, z); }
+        public static float FloatAt(ulong[] world, int global) => BitConverter.ToSingle(BitConverter.GetBytes((uint)world[global - First]), 0);
+        static void PutFloat(ulong[] world, int global, float f)
+        {
+            int i = global - First;
+            world[i] = (world[i] & 0xFFFFFFFF00000000UL) | BitConverter.ToUInt32(BitConverter.GetBytes(f), 0);
+        }
+
+        /// <summary>The host's world written over ours, our own slots kept (a catch-up with no restore). Returns the
+        /// absolute globals that changed.</summary>
+        public static List<int> CatchUp(ulong[] mine, ulong[] host)
+        {
+            var changed = new List<int>();
+            for (int i = 0; i < Total; i++)
+                if (mine[i] != host[i] && !IsOwn(First + i)) { mine[i] = host[i]; changed.Add(First + i); }
+            return changed;
+        }
+
         public static uint ChunkSum(ulong[] world, int chunk)
         {
             uint crc = 0xFFFFFFFF;

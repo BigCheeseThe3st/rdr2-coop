@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("story pull: joins from an own story mission, host holds while restarting, live catch-up in the same camp, spawn next to the host, party waits", StoryPullRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3046,6 +3047,59 @@ static class NetTests
         Check(bad.Count == 1 && bad[0] == chunk, "sums point at the one chunk with the lost change: " + string.Join(",", bad));
         foreach (var l in WorldShare.Chunk(4, host, chunk)) WorldShare.Apply(l, guest);
         Check(sums.SelectMany(l => WorldShare.Mismatches(l, guest)).Count() == 0 && guest[17504 - WorldLayout.First + 3] == 4242, "after the chunk resend every sum matches");
+    }
+
+    static void StoryPullRules()
+    {
+        // When a guest may take the host's story.
+        int asked = 0;
+        Func<string> chapter1 = () => { asked++; return "winter2"; }, none = () => { asked++; return null; };
+        Check(StoryPull.CanJoin(true, true, false, chapter1) && asked == 0, "idle: joins, no thread scan needed");
+        Check(StoryPull.CanJoin(true, false, false, chapter1) && asked == 1, "a save in Chapter 1 (its mission always running): joins, the mission is ended");
+        Check(!StoryPull.CanJoin(true, false, false, none), "a mission that isn't a story one (a stranger's): waits for it as before");
+        Check(!StoryPull.CanJoin(true, false, true, chapter1), "OwnMissionsAsGuest=Yes (or a build that can't end it): waits for the mission to end");
+        asked = 0;
+        Check(!StoryPull.CanJoin(false, true, false, chapter1) && !StoryPull.CanJoin(false, false, false, chapter1) && asked == 0, "never mid cutscene, fade, death or save");
+
+        // The host's story goes out only once its game is settled.
+        var gate = new SettleGate();
+        Check(gate.IsOpen && !gate.Tick(false, 0) && gate.IsOpen, "open from the start");
+        Check(gate.Tick(true, 1000) && !gate.IsOpen, "a checkpoint restart closes it");
+        Check(!gate.Tick(false, 2000) && !gate.IsOpen && !gate.Tick(false, 4999) && !gate.IsOpen, "still closed until settled for 3 s");
+        Check(gate.Tick(false, 5000) && gate.IsOpen, "open 3 s after the restart ended");
+        gate.Tick(true, 6000); gate.Tick(false, 7000); gate.Tick(true, 9000);
+        Check(!gate.Tick(false, 10500) && !gate.IsOpen && !gate.Tick(false, 13499) && gate.Tick(false, 13500) && gate.IsOpen, "busy again starts the 3 s over");
+
+        // Back from a link blip: the same camp is caught up live, own slots kept.
+        var mine = TestWorld(5);
+        var host = (ulong[])mine.Clone();
+        host[12106 - WorldLayout.First + 4] ^= 1;   // a mission the host finished meanwhile
+        host[11135 - WorldLayout.First] = 12345;    // the host's honor: never ours
+        Check(StoryPull.CatchUpLive(true, mine, host) && !StoryPull.CatchUpLive(false, mine, host) && !StoryPull.CatchUpLive(true, null, host), "same camp after a blip: live; a camp move or nothing to compare: restore");
+        var moved = (ulong[])host.Clone();
+        moved[WorldLayout.Camp - WorldLayout.First] = (ulong)(WorldLayout.CampOf(host) + 1);
+        Check(!StoryPull.CatchUpLive(true, mine, moved), "another camp: a restore, not a live write");
+        ulong honor = mine[11135 - WorldLayout.First];
+        var changed = WorldLayout.CatchUp(mine, host);
+        Check(changed.Count == 1 && changed[0] == 12106 + 4 && mine[12106 - WorldLayout.First + 4] == host[12106 - WorldLayout.First + 4], "the host's change written, listed for the live write");
+        Check(mine[11135 - WorldLayout.First] == honor, "our own honor kept");
+        Check(WorldLayout.CatchUp(mine, host).Count == 0, "caught up: nothing more");
+
+        // The restore spawns us where the host is; the spawn is ours (never streamed, kept by a merge).
+        var w = TestWorld(6);
+        ulong upper = w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL;
+        WorldLayout.SetSpawn(w, -1916.6f, 1337.1f, 201.1f);
+        Check(WorldLayout.FloatAt(w, WorldLayout.Spawn) == -1916.6f && WorldLayout.FloatAt(w, WorldLayout.Spawn + 1) == 1337.1f && WorldLayout.FloatAt(w, WorldLayout.Spawn + 2) == 201.1f,
+              "x, y, z in the spawn's three slots");
+        Check((w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL) == upper, "a slot's upper half left as it was");
+        Check(WorldLayout.IsOwn(WorldLayout.Spawn) && WorldLayout.IsOwn(WorldLayout.Spawn + 2) && !WorldLayout.IsOwn(WorldLayout.Camp), "the spawn is the guest's own slot, the camp the host's");
+
+        // The party's "going to the host" prompt waits while the host's world is on its way.
+        Check(StoryPull.HoldParty(true, false, false, -1, 0) && StoryPull.HoldParty(false, true, false, -1, 0), "swapping or about to be placed: held");
+        Check(StoryPull.HoldParty(false, false, true, 1000, 1000 + StoryPull.HoldPartyMs - 1) && !StoryPull.HoldParty(false, false, true, 1000, 1000 + StoryPull.HoldPartyMs),
+              "waiting for the world: held, until the party's own prompt takes over");
+        Check(!StoryPull.HoldParty(false, false, false, 1000, 2000), "joined and placed: the party as before");
+        Check(StoryPull.NeedsPlacing(StoryPull.NextToM + 1) && !StoryPull.NeedsPlacing(5f), "far: put next to the host; close by: left alone");
     }
 
     static void SaveGuardFiles()

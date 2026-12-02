@@ -1161,7 +1161,8 @@ namespace RDR2Coop.Mod
         long _ownMissionSaid;
         void OwnMissionWarning(long now)
         {
-            string running = _link != null && _link.State == LinkState.Connected && !_link.IAmHost && !Sync.OwnMissionsAsGuest ? _missionProbe.Running : null;
+            // Joining the host's story ends it (HostWorld.EndsOwnMissions): no warning then.
+            string running = _link != null && _link.State == LinkState.Connected && !_link.IAmHost && !Sync.OwnMissionsAsGuest && !HostWorld.EndsOwnMissions ? _missionProbe.Running : null;
             if (running == null) { _ownMissionWarned = null; return; }
             if (running != _ownMissionWarned)
             {

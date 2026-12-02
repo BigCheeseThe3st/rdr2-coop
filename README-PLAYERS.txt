@@ -86,10 +86,15 @@ IN GAME
   Everyone plays their own save, and the host's story is the one you share
   (as a guest your own story missions don't start; the host's do):
   the player whose story you want to play hosts, and the others come along
-  (their own saves don't change). A save still in Chapter 1 keeps you in the
-  snowy mountains with the map locked, so to join someone, be past Chapter 1
-  (finish it, or load a save from the start of Chapter 2). A host in Chapter 1
-  is fine: the mission party (F10 twice) brings friends to them.
+  (their own saves don't change). Whatever chapter each of you is in, a guest
+  is pulled into the host's story and put next to the host behind a black
+  screen, with no question asked: a guest in Chapter 1, or in a mission of
+  their own, has that mission stopped first (their saves are untouched; when
+  they go back to their own story they're told to load their last save to
+  carry on with it). New and not yet tried in game: if a guest in Chapter 1
+  still ends up stuck in the snow, load a save from the start of Chapter 2
+  and rejoin. A host in Chapter 1 is fine. StoryPull=No in RDR2Coop.ini
+  turns this off (a guest in a mission of their own waits until it is over).
   The mission party is on by default: as soon as someone else is on the
   server, everyone follows the host into missions. Members are faded out
   while the host is in a cutscene and put next to the host afterwards, or when

@@ -158,6 +158,10 @@ namespace RDR2Coop.Mod
 
             if (_mode != Mode.Member || hostState == null) return;
             if (link.HostId != _host) { Leave(); _mode = Mode.None; return; }
+            // The host's world is on its way (HostWorld): it puts us next to the host behind a fade once it's in. No
+            // "going to the host" question meanwhile: a move now would land us in our own story's world (the snow, for
+            // a save in Chapter 1) at the host's spot.
+            if (HostWorld.HoldsParty) { _prompt.Tick(false, now); return; }
             if (Activities.Busy) { Show(); _prompt.Tick(false, now); return; }   // in a mini-game or activity: no fades or moves till it's over
 
             var host = hostState.Value;
