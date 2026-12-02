@@ -194,6 +194,14 @@ static class NetTests
         Check(tv.location == "http://10.0.0.20:8080/desc.xml" && !tv.gateway, "another device's answer");
         Check(Upnp.ParseReply("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nLOCATION: file:///etc/passwd\r\n\r\n").location == null, "only http locations");
         Check(Upnp.ParseReply("garbage").location == null, "garbage");
+        Check(Upnp.ExternalAddress(null, "<NewExternalIPAddress>185.193.212.247</NewExternalIPAddress>") == "185.193.212.247", "the router's address");
+        Check(Upnp.ExternalAddress(null, "<NewExternalIPAddress></NewExternalIPAddress>") == null, "an empty address is no address");
+        Check(Upnp.ExternalAddress(null, "<somethingElse>1.2.3.4</somethingElse>") == null, "a reply with no address in it");
+        Check(Upnp.ExternalAddress(null, null) == null && Upnp.ExternalAddress(null, "garbage") == null, "no reply");
+        Check(Upnp.ExternalAddress("UPnP error 501 ActionFailed", "<NewExternalIPAddress>1.2.3.4</NewExternalIPAddress>") == null, "a failed call gives no address, even if the reply names one");
+        Check(Upnp.ExternalAddress(null, "<NewExternalIPAddress>0.0.0.0</NewExternalIPAddress>") == null, "0.0.0.0 is no address (the router's WAN is down)");
+        Check(Upnp.ExternalAddress(null, "<NewExternalIPAddress>not-an-ip</NewExternalIPAddress>") == null, "junk text is no address");
+        Check(Upnp.ExternalAddress(null, "<NewExternalIPAddress>::1</NewExternalIPAddress>") == null, "an IPv6 answer is no IPv4 join address");
     }
 
     static void BrowserSearch()
