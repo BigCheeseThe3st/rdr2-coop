@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("dialogue: notice round trip and checks, roots table, speaker table found by its shape, guest timing", DialogueChecks);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -2281,6 +2282,77 @@ static class NetTests
         Check(d.Action == EntityAction.Lassoed && d.Lassoer == 199, "lassoed + holder");
         Check(w.Entities[5].Action == EntityAction.Fighting && w.Entities[5].Aim == 3, "fighting + target");
         Check(Protocol.Read(packets[0], packets[0].Length - 5) == null, "truncated world ignored");
+    }
+
+    static void DialogueChecks()
+    {
+        // The notice.
+        var m = new DialogueMsg { Seq = 41, Root = "DST1_RIDE", Line = 3, Paused = true };
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", DialogueMsg.Host));
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("dutch", 17));
+        var r = DialogueMsg.Read(m.Write());
+        Check(r != null && !r.End && r.Seq == 41 && r.Root == "DST1_RIDE" && r.Line == 3 && r.Paused, "say round trip");
+        Check(r.Speakers.Count == 2 && r.Speakers[0].Key == "ARTHUR" && r.Speakers[0].Value == DialogueMsg.Host && r.Speakers[1].Key == "dutch" && r.Speakers[1].Value == 17, "speakers round trip, the host as @");
+        m.Paused = false;
+        Check(!DialogueMsg.Read(m.Write()).Paused, "running");
+        var e = DialogueMsg.Read(new DialogueMsg { Seq = 41, Root = "DST1_RIDE", Line = 5, End = true }.Write());
+        Check(e != null && e.End && e.Seq == 41 && e.Line == 5 && e.Speakers.Count == 0, "end round trip");
+        Check(DialogueMsg.Read("end 41 DST1_RIDE -1") != null, "an end before any line");
+        foreach (var bad in new[] { "", "say", "say 0 DST1_RIDE 0 run", "say -1 DST1_RIDE 0 run", "say 1 DST1 RIDE 0 run", "say 1 DST1-RIDE 0 run",
+                                    "say 1 DS 0 run", "say 1 DST1_RIDE -1 run", "say 1 DST1_RIDE 1000 run", "say 1 DST1_RIDE 0 walk", "say 1 DST1_RIDE x run",
+                                    "talk 1 DST1_RIDE 0 run", "end 1 DST1_RIDE", "say 1 " + new string('A', 33) + " 0 run" })
+            Check(DialogueMsg.Read(bad) == null, "refused: '" + bad + "'");
+        var odd = DialogueMsg.Read("say 2 DST1_RIDE 0 run\nwho ARTHUR @\nwho arthur 5\nwho dutch 0\nwho bill x\nwho " + new string('n', 24) + " 3\nwho micah_bell 9\njunk");
+        Check(odd != null && odd.Speakers.Count == 2 && odd.Speakers[1].Key == "micah_bell", "a name twice, id 0, bad ids and long names skipped");
+        var many = new DialogueMsg { Seq = 1, Root = "DST1_IG2", Line = 0 };
+        for (int i = 0; i < 40; i++) many.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("SPEAKER_" + i + new string('X', 12), (ushort)(i + 1)));
+        string big = many.Write();
+        Check(System.Text.Encoding.UTF8.GetByteCount(big) <= NoticeMsg.MaxBytes && DialogueMsg.Read(big).Speakers.Count <= DialogueMsg.MaxSpeakers, "fits a notice");
+        var pkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Dialogue, Text = m.Write() }, Protocol.Broadcast);
+        var back = Protocol.Read(pkt, pkt.Length);
+        Check((byte)NoticeKind.Dialogue == 40 && back != null && back.Notice.Kind == NoticeKind.Dialogue && DialogueMsg.Read(back.Notice.Text).Root == "DST1_RIDE", "kind 40 on the wire");
+
+        // The roots table.
+        var t = DialogueRoots.Parse(new[] { "odriscolls1|DST1_:RIDE,SETOFF,;DTS1_:STEEP", "bad", "x|nocolon", "y|:LONE_ROOT,a b" });
+        Check(t["odriscolls1"].SequenceEqual(new[] { "DST1_RIDE", "DST1_SETOFF", "DTS1_STEEP" }), "prefix groups");
+        Check(t.ContainsKey("y") && t["y"].SequenceEqual(new[] { "LONE_ROOT" }) && !t.ContainsKey("x") && !t.ContainsKey("bad"), "no prefix; nothing usable, no entry");
+        var odr = DialogueRoots.For("odriscolls1");
+        Check(odr != null && odr.Contains("DST1_RIDE") && odr.Contains("DST1_HURRY") && odr.Contains("DST1_IG2") && odr.Contains("DST1_BRAWLER"), "Old Friends' conversations, subtitled or not");
+        Check(DialogueRoots.For("ODRISCOLLS1") != null && DialogueRoots.For("nope") == null && DialogueRoots.For(null) == null, "by script name, any case");
+        Check(DialogueRoots.Scripts().Count() >= 70 && DialogueRoots.Scripts().All(s => DialogueRoots.For(s).All(DialogueMsg.IsRoot)), "the table: most story missions, every root usable");
+
+        // The speaker table, found by its shape among other statics.
+        var mem = new ulong[400];
+        var rng = new Random(3);
+        for (int i = 0; i < mem.Length; i++) mem[i] = (ulong)rng.Next(0, 40);
+        void Label(int at, string s) { for (int k = 0; k < 3; k++) mem[at + k] = 0; for (int i = 0; i < s.Length; i++) mem[at + i / 8] |= (ulong)(byte)s[i] << (8 * (i % 8)); }
+        int tAt = 150;
+        mem[tAt] = 24;
+        mem[tAt + 1] = 1234; Label(tAt + 2, "ARTHUR");
+        mem[tAt + 5] = 0xFFFFFFFF00005678; Label(tAt + 6, "micah_bell");   // a slot whose upper half the script left set
+        mem[tAt + 9] = 99; Label(tAt + 10, "COLM_ODRISCOLL");
+        mem[tAt + SpeakerTable.Size - 1] = 3;
+        var found = SpeakerTable.Find(mem, mem.Length);
+        Check(found.SequenceEqual(new[] { tAt }), "found where it is, nowhere else");
+        var entries = SpeakerTable.Read(mem, tAt, mem.Length);
+        Check(entries.Select(x => x.Key).SequenceEqual(new[] { 1234, 0x5678, 99 }) && entries.Select(x => x.Value).SequenceEqual(new[] { "ARTHUR", "micah_bell", "COLM_ODRISCOLL" }), "peds and names");
+        Check(SpeakerTable.Find(mem, tAt + SpeakerTable.Size - 1).Count == 0 && SpeakerTable.Read(mem, tAt, tAt + 10) == null, "cut short by count: not a table");
+        mem[tAt + SpeakerTable.Size - 1] = 0;
+        Check(SpeakerTable.Find(mem, mem.Length).Count == 0, "no speakers yet: not counted");
+        mem[tAt + SpeakerTable.Size - 1] = 25;
+        Check(SpeakerTable.Find(mem, mem.Length).Count == 0, "more than it holds");
+        mem[tAt + SpeakerTable.Size - 1] = 3; Label(tAt + 6, "micah bell");
+        Check(SpeakerTable.Find(mem, mem.Length).Count == 0, "a name that isn't a label");
+        Label(tAt + 6, "micah_bell"); mem[tAt + SpeakerTable.Size - 1] = 0xFFFFFFFF00000003;
+        Check(SpeakerTable.Read(mem, tAt, mem.Length)?.Count == 3, "the number in use read from the lower half");
+        mem[tAt] = 23;
+        Check(SpeakerTable.Find(mem, mem.Length).Count == 0, "another array length");
+        Check(SpeakerTable.Read(null, 0, 10) == null && SpeakerTable.Find(new ulong[5], 5).Count == 0 && SpeakerTable.Read(mem, -1, mem.Length) == null, "nothing there");
+
+        // The guest's timing.
+        Check(DialogueRules.Skip(2, 3, -1) && !DialogueRules.Skip(2, 3, 3) && !DialogueRules.Skip(3, 3, -1) && !DialogueRules.Skip(4, 3, -1) && !DialogueRules.Skip(-1, 3, -1), "skip once when behind, never when level, ahead or not started");
+        Check(!DialogueRules.StopAfterEnd(5, 5, 1000) && !DialogueRules.StopAfterEnd(4, 5, 1000) && DialogueRules.StopAfterEnd(6, 5, 0) && DialogueRules.StopAfterEnd(5, 5, DialogueRules.EndGraceMs), "after the host's end: finish its last line, nothing past it");
+        Check(DialogueRules.TextBlock("DST1_RIDE") == "DST1AUD" && DialogueRules.TextBlock("dst1_ride") == "DST1AUD" && DialogueRules.TextBlock("RIDE") == null && DialogueRules.TextBlock("_RIDE") == null && DialogueRules.TextBlock(null) == null, "subtitle block");
     }
 
     static void WorldCapped()

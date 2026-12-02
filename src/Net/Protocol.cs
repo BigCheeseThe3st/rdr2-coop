@@ -133,7 +133,10 @@ namespace RDR2Coop.Net
         // Shared slow motion: one player's Dead Eye or weapon wheel slows every game (2 Dec 2026, src/Net/SlowMoShare.cs).
         SlowMo = 27,
         // The host's pause menu pauses every game: "1" every second while open, "0" when closed (Takeo, 2 Dec 2026).
-        Pause = 28 }
+        Pause = 28,
+        // The host's story conversations, played by guests' copies (src/Net/Dialogue.cs). The community build's number
+        // (IceMunkz/rdr2-coop): it uses 27-48 for its own notices, so 40 matches it and is free here.
+        Dialogue = 40 }
 
     public struct NoticeMsg
     {

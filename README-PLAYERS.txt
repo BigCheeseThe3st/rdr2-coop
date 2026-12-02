@@ -115,6 +115,9 @@ IN GAME
   your game alone until you're done (no fades or moves, your own world around
   you) and tells your partners what you're doing. MiniGames=No in RDR2Coop.ini
   turns that off.
+  Guests hear the host's story mission conversations (riding out with Dutch,
+  the gang's orders), spoken by the people saying them in the guest's game.
+  Dialogue=No in RDR2Coop.ini turns that off.
   Insert reloads the mod, F10 shows co-op status,
   F7 revives a downed partner, F9 teleports to your partner, F11 (guests) lists the host's enRage nemeses who have a grudge against you.
   F10 also shows the party list for a few seconds (top right: everyone's

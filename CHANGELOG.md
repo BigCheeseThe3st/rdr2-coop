@@ -3,6 +3,25 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Guests hear the story. A story mission's conversations in the host's game
+  (riding out with Dutch, the gang's orders and nags, the O'Driscolls' talk in
+  Old Friends) now play in each guest's game too: the guest's game starts the
+  same conversation with its copies of the people speaking, and the host's
+  stand-in for the host's Arthur, so the words come from where they're said.
+  It keeps to the host's line, pauses and stops with it, and joins one already
+  under way at the host's line. These are the game's own lines; a conversation
+  the host can't name isn't played (nothing is made up). The host's game asks
+  about each conversation its mission can start (a table made from the game's
+  scripts and subtitle keys for 75 story missions) and reads who speaks from
+  the mission's memory, so the host needs the .NET 9 build. Not covered: town
+  chatter and other one-off lines NPCs say outside conversations, and story
+  cutscenes (they already play with their own sound). A new notice (kind 40);
+  older games ignore it (no protocol change). [Gameplay] Dialogue=No turns it
+  off. Not tested in game yet: the natives' behaviour is taken from how the
+  game's own mission scripts use them. From the community build
+  (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
