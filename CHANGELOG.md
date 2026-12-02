@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.13 (beta, 2 Dec 2026) - protocol 14
+- F10 > Settings: a new tab for the everyday settings. Enter flips an on/off setting
+  (shared slow motion, host pause, name tags, chat, waypoints...) and it works at
+  once; your name and your game's name are typed in, and they and the hosting
+  options (list online, router port, prefer to host) apply when you next join or
+  host. Everything is saved to scripts\RDR2Coop.ini as before.
+- One download: RDR2-Coop-<version>.zip now holds everything (Windows
+  RDR2CoopSetup.exe, Linux setup.py, the server, the enRage patch). The separate
+  Windows/Full/Server/Linux-Installer/enRage-Patch/ScriptHookDotNet zips are gone.
+- Settings file writes stay inside their own section: turning off Chat or Ping no
+  longer risks changing the Chat or Ping key under [Keys].
+
 ## 0.9.0-beta.8.12 (beta, 2 Dec 2026) - protocol 14
 - F10 menu: "Support the mod" now just points to the Ko-fi page.
 

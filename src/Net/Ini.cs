@@ -50,10 +50,18 @@ namespace RDR2Coop.Net
         {
             foreach (var kv in values)
             {
-                var line = new Regex("^" + Regex.Escape(kv.Key) + "=[^\\r\\n]*", RegexOptions.Multiline);
-                var head = new Regex(@"^\[" + Regex.Escape(section) + @"\][ \t]*\r?$", RegexOptions.Multiline);
-                if (line.IsMatch(text)) text = line.Replace(text, m => kv.Key + "=" + kv.Value, 1);
-                else if (head.IsMatch(text)) text = head.Replace(text, m => m.Value.TrimEnd('\r') + "\r\n" + kv.Key + "=" + kv.Value + (m.Value.EndsWith("\r") ? "\r" : ""), 1);   // keep the header's own line ending whole
+                // Only inside the section: Chat=, Ping=, PartyList= ... are under both [Convenience] (on/off) and [Keys] (a key).
+                var head = new Regex(@"^\[" + Regex.Escape(section) + @"\][ \t]*\r?$", RegexOptions.Multiline).Match(text);
+                if (head.Success)
+                {
+                    int start = head.Index + head.Value.TrimEnd('\r').Length;
+                    var next = new Regex(@"^[ \t]*\[", RegexOptions.Multiline).Match(text, start);
+                    int end = next.Success ? next.Index : text.Length;
+                    var line = new Regex("^" + Regex.Escape(kv.Key) + "[ \t]*=[^\\r\\n]*", RegexOptions.Multiline).Match(text.Substring(start, end - start));
+                    text = line.Success
+                        ? text.Substring(0, start + line.Index) + kv.Key + "=" + kv.Value + text.Substring(start + line.Index + line.Length)
+                        : text.Insert(start, "\r\n" + kv.Key + "=" + kv.Value);   // right under the header, keeping its line ending
+                }
                 else if (section == "Coop") text = "[Coop]\r\n" + kv.Key + "=" + kv.Value + "\r\n" + text;
                 else text = text.TrimEnd('\r', '\n') + "\r\n\r\n[" + section + "]\r\n" + kv.Key + "=" + kv.Value + "\r\n";
             }

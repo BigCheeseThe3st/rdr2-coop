@@ -1943,6 +1943,10 @@ static class NetTests
         string v = Ini.Apply("[Coop]\r\nName=Arthur\r\n", "Testing", new System.Collections.Generic.Dictionary<string, string> { { "SendLogs", "No" } });
         Check(v.EndsWith("[Testing]\r\nSendLogs=No\r\n") && v.StartsWith("[Coop]"), "a missing section is added at the end: " + v.Replace("\r\n", "|"));
         Check(Ini.Parse(v).Get("Testing", "SendLogs", "") == "No", "and reads back");
+        string k = "[Convenience]\r\nPing=Yes\r\n\r\n[Keys]\r\nChat=T\r\nPing=P\r\n";
+        string w = Ini.Apply(k, "Convenience", new System.Collections.Generic.Dictionary<string, string> { { "Chat", "No" }, { "Ping", "No" } });
+        Check(Ini.Parse(w).Get("Keys", "Chat", "") == "T" && Ini.Parse(w).Get("Keys", "Ping", "") == "P", "a [Keys] line of the same name stays: " + w.Replace("\r\n", "|"));
+        Check(Ini.Parse(w).Get("Convenience", "Chat", "") == "No" && Ini.Parse(w).Get("Convenience", "Ping", "") == "No", "both set in [Convenience]");
     }
 
     static void UpdateSignature()

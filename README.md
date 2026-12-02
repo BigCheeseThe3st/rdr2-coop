@@ -9,20 +9,13 @@ Source (GPL-3.0): this repository, the released version only (the downloads are 
 
 ## Download
 From [Releases](https://github.com/BigCheeseThe3st/rdr2-coop/releases):
-- **Windows:** `RDR2-Coop-Windows-<version>.zip`: the mod, the server, the
-  unofficial enRage co-op patch and `RDR2CoopSetup.exe`, which installs everything
-  (see README-WINDOWS.txt inside).
-- **Linux:** `RDR2-Coop-Full-<version>.zip`: the mod, the server, the Linux
-  installer (`python3 setup.py`) and the unofficial enRage co-op patch.
-- `RDR2-Coop-<version>.zip`, `RDR2-Coop-Server-<version>.zip`,
-  `RDR2-Coop-Linux-Installer-<version>.zip`: the same, as separate pieces
-  (the mod and server are also on Nexus).
-- Optional, host only: `RDR2-Coop-enRage-Patch-<version>.zip`, the unofficial
-  enRage co-op patch (shares the host's enRage world with the party). With the
-  current mod you don't run it: install the official enRage 0.9.6 (Nexus mod
-  10967) the way its own instructions say and the mod applies the co-op patch
-  itself, in memory, when the game starts. Not made or supported by enRage's
-  author.
+One file: `RDR2-Coop-<version>.zip`. Unpack it anywhere (not in the game folder), then:
+- **Windows:** double-click `RDR2CoopSetup.exe` (see README-WINDOWS.txt inside).
+- **Linux (Steam + Proton):** `python3 setup.py`.
+- Settings can be changed in game afterwards: F10 > Settings.
+The zip also holds the optional server (`server/`) and the unofficial enRage co-op patch. With enRage, install
+the official enRage 0.9.6 (Nexus mod 10967) as its own instructions say: the mod applies the co-op patch itself,
+in memory, when the game starts. Not made or supported by enRage's author.
 
 You also need ScriptHookRDR2 (https://www.dev-c.com/rdr2/scripthookrdr2/) —
 nothing else: the mod brings its own .NET and script host. The installers set
