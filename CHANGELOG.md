@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.12 (beta, 2 Dec 2026) - protocol 14
+- F10 menu: "Support the mod" now just points to the Ko-fi page.
+
 ## 0.9.0-beta.8.11 (beta, 2 Dec 2026) - protocol 14
 - The host's pause menu pauses everyone: while the host has the pause menu
   open, every player's game pauses too and says "The host paused the game", so

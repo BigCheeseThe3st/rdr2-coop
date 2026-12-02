@@ -31,7 +31,7 @@ test('a month is posted once, after it ends, only if money came in', () => {
 })
 test('the posts say the amount and where it goes', () => {
   const m = { totals: { GBP: 1250 }, count: 4, reported: false }
-  assert.match(announcement('2026-10', m), /October 2026: £12\.50 from 4 tips\.\*\* All of it.*Wildlife Conservation Society/)
-  assert.match(reminder('2026-10', m), /£12\.50 \(4 tips\).*wcs\.org/)
+  assert.match(announcement('2026-10', m), /October 2026: £12\.50 from 4 tips\.\*\* Thank you/)
+  assert.match(reminder('2026-10', m), /£12\.50 \(4 tips\), posted in #announcements\.$/)
   assert.match(announcement('2026-11', { totals: { GBP: 300 }, count: 1 }), /from 1 tip\./)
 })

@@ -97,9 +97,7 @@ Bugs: a private thread in the Discord's #bug-reports (each report is copied here
 
 ## Support
 RDR2 Co-op is free and stays free: tips don't buy features or early access. If you'd like to chip in:
-[ko-fi.com/rdr2_coop](https://ko-fi.com/rdr2_coop). Every tip goes to the
-[Wildlife Conservation Society](https://www.wcs.org) (all of it, after the card payment fee); each month's total is posted in the Discord. The mod's Nexus
-Donation Points go there too, apart from 10% to enRage's author.
+[ko-fi.com/rdr2_coop](https://ko-fi.com/rdr2_coop).
 
 ## Licence
 GPL-3.0 (see LICENSE; third-party notes in NOTICE). Building it yourself: BUILDING.md.

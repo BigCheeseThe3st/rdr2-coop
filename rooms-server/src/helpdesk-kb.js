@@ -92,7 +92,7 @@ J2. When a log is attached, read it: lines saying "no UPnP router", "refused", "
 
 ## K. The community
 K1. Help: a private ticket in #help (Threads > Create, tick Private), however small the problem. Bugs: press the Report a bug button on the pinned post in #bug-reports: a short form (what goes wrong, what you did, mod version, your setup, what kind of bug) opens your own private ticket (you, anyone you add, the moderators); then attach scripts\\RDR2Coop.log there. One bug per ticket. Within a few minutes the bot copies the report to the public GitHub issues and replies with the link; when it's fixed the ticket gets a ✅ and a reply. Five of your reports fixed earns the Bug Zapper role; five of your #suggestions built earns Ideas Machine. Ideas: #suggestions. What's next: #roadmap. DMs to the developer or moderators aren't answered.
-K2. The mod is free. Optional tips: <https://ko-fi.com/rdr2_coop>; all of it (after card fees) goes to the Wildlife Conservation Society; supporters get the Supporter role and #supporters, no paid features or votes.
+K2. The mod is free. Optional tips: <https://ko-fi.com/rdr2_coop>; supporters get the Supporter role and #supporters, no paid features or votes.
 K3. Players looking for a group: a post in #find-a-partner.
 K4. Screenshots and clips from co-op sessions: #show-and-tell.
 K5. The mod's source is open (GPL-3): <https://github.com/BigCheeseThe3st/rdr2-coop>. Coders can fork it and send pull requests (CONTRIBUTING.md there); the developer reviews and merges them. The downloads stay on the rdr2-coop releases page.

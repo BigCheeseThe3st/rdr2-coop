@@ -1,7 +1,6 @@
-// Ko-fi tips, counted for the Wildlife Conservation Society (the author: every tip goes to WCS, after the
-// card payment fee). Ko-fi tells the worker about each payment; each month's total is posted in
-// #announcements on the 1st and the author is reminded to make the donation. Only the amount, currency
-// and Ko-fi's id are kept: no names, emails or messages.
+// Ko-fi tips. Ko-fi tells the worker about each payment; each month's total is posted in #announcements on
+// the 1st and the author gets the same total privately. Only the amount, currency and Ko-fi's id are kept:
+// no names, emails or messages.
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const SYMBOL = { GBP: '£', USD: '$', EUR: '€' }
@@ -43,11 +42,10 @@ const monthName = key => `${MONTHS[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 
 /** The public post in #announcements. */
 export function announcement(key, m) {
   return `**Ko-fi tips in ${monthName(key)}: ${money(m.totals)} from ${m.count} tip${m.count === 1 ? '' : 's'}.** ` +
-    'All of it, after the card payment fees, goes to the Wildlife Conservation Society. Thank you! The donation confirmation will be posted for supporters.'
+    'Thank you for supporting RDR2 Co-op!'
 }
 
 /** The private reminder to the author. */
 export function reminder(key, m) {
-  return `Ko-fi tips for ${monthName(key)}: ${money(m.totals)} (${m.count} tip${m.count === 1 ? '' : 's'}), posted in #announcements. ` +
-    'Time to donate it (less the PayPal/Stripe fees) to WCS: <https://secure.wcs.org/donate/individual-giving>, then post the confirmation in #supporters with your personal details blacked out.'
+  return `Ko-fi tips for ${monthName(key)}: ${money(m.totals)} (${m.count} tip${m.count === 1 ? '' : 's'}), posted in #announcements.`
 }
