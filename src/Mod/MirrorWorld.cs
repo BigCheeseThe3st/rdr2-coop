@@ -42,6 +42,9 @@ namespace RDR2Coop.Mod
             public bool SeenDead;                           // the owner said it's dead
             public int AliveReadings;                       // ... and "alive" this many readings in a row since
             public long TalkSentMs;                         // our last greeting or taunt to it went out then
+            public bool Speaking;                           // talking in the owner's game: TalkGestures face and hands
+            public long NextGestureMs;
+            public int LastGesture = -1;
         }
 
         sealed class MirrorVehicle
@@ -400,6 +403,7 @@ namespace RDR2Coop.Mod
             if (newShots > 0 && m.Weapon != 0 && (WEAPON.IS_WEAPON_A_GUN(m.Weapon) || WEAPON.IS_WEAPON_BOW(m.Weapon)))
                 m.Fire.Add(newShots);
             m.Fire.Tick(m.Ped, m.Weapon, TargetOf(e, puppets), 0.25f, now);   // real 0-damage bullets; the damage comes from the owner
+            Speak(m, e, now);
 
             if (e.MountId != 0 && _mirrors.TryGetValue(e.MountId, out var horse) && Peds.Exists(horse.Ped))
             {
@@ -743,6 +747,38 @@ namespace RDR2Coop.Mod
             foreach (var kv in _vehicles) if (kv.Value.Veh == handle) return kv.Key;
             if (Sync.Trains) foreach (var kv in _trains) if (kv.Value.Train == handle) return kv.Key;
             return 0;
+        }
+
+        // Talking in the owner's game (src/Net/TalkGestures.cs): the game's talking face (men), and every few seconds a
+        // speaker's gesture as a secondary upper-body task, so the copy's steering, walking and riding carry on under it.
+        readonly Random _talkRng = new Random();
+        void Speak(Mirror m, EntityState e, long now)
+        {
+            bool talking = Sync.TalkGestures && TalkGestures.IsTalking(e) && PED.IS_PED_HUMAN(m.Ped);
+            bool male = talking && PED.IS_PED_MALE(m.Ped);
+            if (talking != m.Speaking)
+            {
+                m.Speaking = talking;
+                if (talking)
+                {
+                    if (male) PED.SET_FACIAL_IDLE_ANIM_OVERRIDE(m.Ped, TalkGestures.FaceClip, TalkGestures.FaceDictMale);
+                    m.NextGestureMs = now + 300 + _talkRng.Next(700);
+                }
+                else PED.CLEAR_FACIAL_IDLE_ANIM_OVERRIDE(m.Ped);
+            }
+            if (!talking || now < m.NextGestureMs) return;
+            // Not while it lies limp, sits in a wagon, shoots or runs: try again in a second.
+            if (PED.IS_PED_RAGDOLL(m.Ped) || PED.IS_PED_IN_ANY_VEHICLE(m.Ped, false) || (e.Flags & EntityFlags.Shooting) != 0 || e.Velocity.Length > 2.5f)
+            {
+                m.NextGestureMs = now + 1000;
+                return;
+            }
+            string dict = male ? TalkGestures.DictMale : TalkGestures.DictFemale;
+            STREAMING.REQUEST_ANIM_DICT(dict);
+            if (!STREAMING.HAS_ANIM_DICT_LOADED(dict)) { m.NextGestureMs = now + 250; return; }
+            m.LastGesture = TalkGestures.Pick(_talkRng, m.LastGesture);
+            TASK.TASK_PLAY_ANIM(m.Ped, dict, TalkGestures.Clips[m.LastGesture], 4f, -4f, -1, EmoteList.Flags, 0f, false, 0, false, "", false);
+            m.NextGestureMs = now + TalkGestures.GapMs(_talkRng);
         }
 
         // Does what the NPC is busy with in the owner's game (sitting, leaning,
@@ -1136,6 +1172,7 @@ namespace RDR2Coop.Mod
                 {
                     _bound.Remove(id);
                     _released.Add(id);
+                    if (m.Speaking && Peds.Exists(m.Ped)) PED.CLEAR_FACIAL_IDLE_ANIM_OVERRIDE(m.Ped);
                     if (Peds.Exists(m.Ped)) HandBack(id, m.Ped, m.OldMaxHealth);
                 }
                 else Peds.Delete(m.Ped);

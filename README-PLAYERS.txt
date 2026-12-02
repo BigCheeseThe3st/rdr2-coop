@@ -115,6 +115,8 @@ IN GAME
   your game alone until you're done (no fades or moves, your own world around
   you) and tells your partners what you're doing. MiniGames=No in RDR2Coop.ini
   turns that off.
+  NPCs talking in a partner's game (mission dialogue, town chatter) move their
+  face and hands in yours. TalkGestures=No in RDR2Coop.ini turns that off.
   Insert reloads the mod, F10 shows co-op status,
   F7 revives a downed partner, F9 teleports to your partner, F11 (guests) lists the host's enRage nemeses who have a grudge against you.
   F10 also shows the party list for a few seconds (top right: everyone's

@@ -335,6 +335,7 @@ namespace RDR2Coop.Mod
                     && (e.Weapon == 0 || e.Weapon == MISC.GET_HASH_KEY("WEAPON_UNARMED")
                         || WEAPON.IS_WEAPON_MELEE_WEAPON(e.Weapon) || WEAPON._IS_WEAPON_KNIFE(e.Weapon)))
                     e.Action = EntityAction.Fighting;
+                if (Sync.TalkGestures && Talking(h, now)) TalkGestures.Mark(ref e);   // copies talk with their face and hands
             }
 
             int veh = Peds.VehicleOf(h);
@@ -355,6 +356,21 @@ namespace RDR2Coop.Mod
             foreach (var kv in followers)
                 if (kv.Value.Handle == holder || kv.Value.HorseHandle == holder) return kv.Key;
             return 255;
+        }
+
+        // Speaking (mission dialogue, ambient chatter), or was a moment ago: the pauses between lines don't count.
+        readonly Dictionary<int, long> _spokeMs = new Dictionary<int, long>();
+        bool Talking(int h, long now)
+        {
+            if (!PED.IS_PED_HUMAN(h)) return false;
+            if (AUDIO.IS_ANY_SPEECH_PLAYING(h) || AUDIO.IS_AMBIENT_SPEECH_PLAYING(h))
+            {
+                if (_spokeMs.Count > 256)
+                    foreach (var old in _spokeMs.Where(kv => !TalkGestures.Still(kv.Value, now)).Select(kv => kv.Key).ToList()) _spokeMs.Remove(old);
+                _spokeMs[h] = now;
+                return true;
+            }
+            return _spokeMs.TryGetValue(h, out long last) && TalkGestures.Still(last, now);
         }
 
         const int HandsUpTask = 0;   // CTaskHandsUp in the game's task list

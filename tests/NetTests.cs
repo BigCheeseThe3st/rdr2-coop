@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("talk gestures: the marker round trips, only on idle living NPCs, older reads ignore it", TalkGestureRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -2281,6 +2282,37 @@ static class NetTests
         Check(d.Action == EntityAction.Lassoed && d.Lassoer == 199, "lassoed + holder");
         Check(w.Entities[5].Action == EntityAction.Fighting && w.Entities[5].Aim == 3, "fighting + target");
         Check(Protocol.Read(packets[0], packets[0].Length - 5) == null, "truncated world ignored");
+    }
+
+    static void TalkGestureRules()
+    {
+        var talker = Ent(1, 1); talker.Action = EntityAction.None; talker.Scenario = 0;
+        TalkGestures.Mark(ref talker);
+        var sitter = Ent(2, 2);   // Ent gives a scenario (sitting): that wins, the copy keeps sitting
+        TalkGestures.Mark(ref sitter);
+        var corpse = Ent(3, 3); corpse.Action = EntityAction.None; corpse.Scenario = 0; corpse.Flags |= EntityFlags.Dead;
+        TalkGestures.Mark(ref corpse);
+        var w = Wire(new WorldSnapshot { Seq = 9, Entities = new System.Collections.Generic.List<EntityState> { talker, sitter, corpse } }, out _);
+        Check(TalkGestures.IsTalking(w.Entities[0]), "a talking NPC arrives talking");
+        Check(w.Entities[0].Action == EntityAction.None, "as no action, so older builds just steer it as before");
+        Check(!TalkGestures.IsTalking(w.Entities[1]) && w.Entities[1].Action == EntityAction.Scenario && w.Entities[1].Scenario == 0xC0FFEE11, "a scenario is never overwritten");
+        Check(!TalkGestures.IsTalking(w.Entities[2]) && w.Entities[2].Scenario == 0, "the dead don't talk");
+        var quiet = Ent(4, 4); quiet.Action = EntityAction.None; quiet.Scenario = 0;
+        Check(!TalkGestures.IsTalking(quiet), "silent by default");
+
+        Check(TalkGestures.Still(1000, 1000 + TalkGestures.HoldMs - 1) && !TalkGestures.Still(1000, 1000 + TalkGestures.HoldMs), "a pause between lines is held, then it stops");
+        Check(!TalkGestures.Still(0, 500), "never heard: not talking");
+
+        var rng = new Random(7);
+        int last = -1;
+        for (int i = 0; i < 500; i++)
+        {
+            int next = TalkGestures.Pick(rng, last);
+            Check(next >= 0 && next < TalkGestures.Clips.Length && next != last, "a gesture in range, never the same twice running");
+            last = next;
+        }
+        for (int i = 0; i < 100; i++) { int g = TalkGestures.GapMs(rng); Check(g >= 2200 && g < 4200, "the gap between gestures"); }
+        Check(TalkGestures.Clips.Distinct().Count() == TalkGestures.Clips.Length && TalkGestures.Clips.All(c => c.Length > 0 && c == c.ToLowerInvariant()), "clip names");
     }
 
     static void WorldCapped()

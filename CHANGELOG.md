@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- NPCs talking no longer stand like statues in partners' games. While one of
+  the owner's NPCs speaks (a story mission's dialogue, town chatter), its copy
+  plays the game's talking face (men; women's faces have no talking mood) and,
+  every few seconds, a neutral speaker's gesture on the upper body, so walking
+  and riding carry on under it. The words stay in the owner's game. It needs
+  the new build on both sides; older games ignore it (no protocol change).
+  [Gameplay] TalkGestures=No turns it off. Not tested in game yet. From the
+  community build (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
