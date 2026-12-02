@@ -96,6 +96,10 @@ IN GAME
   the host gets far away. Far from the host (hunting, say) you are asked first:
   "going to <host> in 30 s" - N keeps you where you are for 5 minutes, Y goes
   at once. The host can switch the party off and on in the co-op menu.
+  The black screen says what the host's mission is doing (started, failed,
+  restarting). If the host dies in their mission you wait with them and are
+  back at the checkpoint together; if you were down too, you get up there
+  instead of dying. MissionTransitions=No in RDR2Coop.ini turns that off.
   Guests see where the host's story missions start: yellow markers named
   "<host>'s mission". In a mission party, get to one first and the host can
   press Y to join you there.

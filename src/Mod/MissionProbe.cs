@@ -48,6 +48,9 @@ namespace RDR2Coop.Mod
         internal static string TestLabel, TestMission;
         public static bool StoryMission => _storyMission;
         static bool _storyMission;
+        /// <summary>The stage engine's checkpoint (-2 before the first read): mission transitions (MissionParty).</summary>
+        public static int Checkpoint => _checkpointNow;
+        static int _checkpointNow = -2;
         int _lastCheckpoint = -2;
         string _lastScene;
         const int PromptTable = 1945188, PromptSize = 18;   // [n]: .f_3 prompt, .f_4 control, .f_6 point, .f_9 radius, .f_11 ped
@@ -112,6 +115,7 @@ namespace RDR2Coop.Mod
                 _lastScene = label;
             }
             int checkpoint = GInt(StageInfo + 9);
+            _checkpointNow = checkpoint;
             if (checkpoint != _lastCheckpoint && checkpoint >= -1 && checkpoint < 64)
             {
                 CoopScript.Log($"mission stage: record {GInt(StageInfo + 8)}, checkpoint {checkpoint}, next {GInt(StageInfo + 10)}");

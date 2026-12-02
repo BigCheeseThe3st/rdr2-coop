@@ -3,6 +3,25 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Guests should see more of the host's story cutscenes and fewer black screens
+  around missions (a tester's guest saw only black for a whole cutscene, then
+  dropped when the host's mission failed). A cutscene that loads slowly is
+  waited for (up to 45 s while the host's still plays, not 8 s), and one that
+  starts late, or that a guest arrives in mid-way, runs fast with its sound off
+  under the black screen until it's level with the host's, then shows (no
+  native sets a scene's time, so this is how it jumps ahead). A failed one is
+  tried again up to 3 times. The black screen fades in and out with the host's,
+  says what the host's mission is doing (started, failed, restarting), and the
+  guest is put next to the host while it's still black, without the old stall
+  and flash. When the host dies in their mission, guests are held until the
+  restart and put back with them; a guest who was down with the host now waits
+  for it and gets up there instead of dying in their own game. New copies are
+  made 8 a frame at most (a restart replaced 40-odd at once). The host's
+  mission news is a new notice (kind 42; older builds ignore it). Protocol
+  unchanged. [Gameplay] MissionTransitions=No turns it off. Not tested in game
+  yet. From the community build (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

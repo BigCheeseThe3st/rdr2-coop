@@ -88,6 +88,11 @@ static class NetTests
         Run("mission recordings: first read, changes, busy slots muted, a growing stack, the size cap", MissionTapeRecords);
         Run("entity pick: key NPCs (mission cast, cutscene parts) first and from further away", KeyNpcsFirst);
         Run("cutscene notice: round trip, the host as @, odd lines and names dropped, end, catch-up rate", CutsceneNotice);
+        Run("cutscene catch-up: a late start runs fast till level, 1x in step, only on fresh notices, gives up after 20 s", CutsceneCatchUpRules);
+        Run("cutscene retry: a failed one is tried again after 4 s, 3 tries a cutscene, a new one starts afresh; not started near its end", CutsceneRetryRules);
+        Run("transition notice: every kind round trips (also through a packet as kind 42), odd text refused, lines name the host", TransitionNotice);
+        Run("transitions: the host's start, checkpoints, a fail when dead, the restart, a plain end, a late or other mission is a start", TransitionTrackerRules);
+        Run("party hold: a member's own death waits only while the host is down or dead in (or just after) a story mission", PartyHoldRules);
         Run("mission map: entries, ranges, roles and cutscene names parsed, odd entries dropped; the table has mudtown3", MissionMapParsed);
         Run("relay: a dropped host who prefers hosting gets the role back on rejoin, not on a first join", RelayPreferHostRejoin);
         Run("tables: our game goes out at the start, every 5 s, and as \"\" once at the end", TableNotices);
@@ -2940,6 +2945,101 @@ static class NetTests
         Check(CutsceneMsg.Read("scene MUD3 NormalStart 5000 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene MU D3 NormalStart 1 0 0 0 0 0 0") == null
               && CutsceneMsg.Read("scene MUD3 NormalStart NaN 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene a~b NormalStart 1 0 0 0 0 0 0") == null, "odd scene lines refused");
         Check(CutsceneMsg.Rate(10f, 10.1f) == 1f && CutsceneMsg.Rate(11f, 10f) == 1.5f && CutsceneMsg.Rate(20f, 10f) == 3f && CutsceneMsg.Rate(10f, 12f) == 0.25f, "rate: in step 1, a second behind 1.5, far behind 3, ahead slower");
+    }
+
+    static void CutsceneCatchUpRules()
+    {
+        var c = new CutsceneCatchUp();
+        Check(c.Step(10f, 9.6f, 100, 0) == 1f && !c.Active, "0.4 s behind: in step, 1x");
+        Check(c.Step(30f, 0f, 100, 0) == CutsceneCatchUp.FastRate && c.Active, "started 30 s late: fast");
+        Check(c.Step(31f, 30f, 100, 5000) == CutsceneCatchUp.FastRate && c.Active, "1 s behind while catching up: still fast (no flapping at 1.5 s)");
+        Check(c.Step(31f, 30.9f, 100, 5200) == 1f && !c.Active, "level: 1x");
+        Check(c.Step(31.5f, 30.9f, 100, 5400) == 1f && !c.Active, "0.6 s behind afterwards: left at 1x");
+        var stale = new CutsceneCatchUp();
+        Check(stale.Step(30f, 0f, 1500, 0) == 1f && !stale.Active, "an old notice's time is a guess: no catch-up on it");
+        stale.Step(30f, 0f, 100, 0);
+        Check(stale.Active && stale.Step(30f, 5f, 1200, 500) == 1f && !stale.Active, "the host went quiet mid catch-up: stopped");
+        var slow = new CutsceneCatchUp();
+        slow.Step(60f, 0f, 100, 0);
+        Check(slow.Step(60f, 10f, 100, CutsceneCatchUp.GiveUpMs) == CutsceneCatchUp.FastRate, "still trying at 20 s");
+        Check(slow.Step(60f, 10f, 100, CutsceneCatchUp.GiveUpMs + 1) == 1f && slow.GaveUp && !slow.Active, "a game that won't play it faster: given up after 20 s");
+        Check(slow.Step(70f, 10f, 100, 30000) == 1f, "and not tried again for this scene");
+        slow.Reset();
+        Check(!slow.GaveUp && slow.Step(70f, 10f, 100, 40000) == CutsceneCatchUp.FastRate, "a new scene tries again");
+    }
+
+    static void CutsceneRetryRules()
+    {
+        var r = new CutsceneRetry();
+        Check(r.MayTry("ODR1_INT", 0) && r.Fails("ODR1_INT") == 0, "first try");
+        r.Failed("ODR1_INT", 1000);
+        Check(!r.MayTry("ODR1_INT", 1000 + CutsceneRetry.WaitMs - 1) && r.MayTry("ODR1_INT", 1000 + CutsceneRetry.WaitMs) && r.Fails("ODR1_INT") == 1, "again after 4 s");
+        Check(r.MayTry("MUD3_INT", 1001), "another cutscene isn't held up");
+        r.Failed("ODR1_INT", 6000); r.Failed("ODR1_INT", 11000);
+        Check(r.GaveUp("ODR1_INT") && !r.MayTry("ODR1_INT", 100000), "three tries, then black till it ends");
+        r.Failed("MUD3_INT", 12000);
+        Check(r.Fails("MUD3_INT") == 1 && !r.GaveUp("MUD3_INT") && r.MayTry("ODR1_INT", 100000), "a new cutscene starts the count afresh");
+        r.GiveUp("MUD3_INT");
+        Check(r.GaveUp("MUD3_INT") && !r.MayTry("MUD3_INT", 999999), "given up outright (too near its end)");
+        r.Reset();
+        Check(r.MayTry("MUD3_INT", 0) && r.Fails("MUD3_INT") == 0, "the host's cutscene over: tries reset");
+        Check(CutsceneRetry.WorthStarting(30f, 76f) && !CutsceneRetry.WorthStarting(74.5f, 76f) && CutsceneRetry.WorthStarting(74.5f, 0f), "started unless under 2 s of it is left (unknown length: started)");
+        Check(CutsceneRetry.LoadMs > 8000, "a slow load is waited for longer than 8.8's 8 s");
+    }
+
+    static void TransitionNotice()
+    {
+        foreach (var m in new[] { new TransitionMsg { Kind = TransitionKind.Start, Mission = "odriscolls1" }, new TransitionMsg { Kind = TransitionKind.Checkpoint, Mission = "odriscolls1", Checkpoint = 3 },
+                                  new TransitionMsg { Kind = TransitionKind.Fail, Mission = "odriscolls1" }, new TransitionMsg { Kind = TransitionKind.Restart, Mission = "odriscolls1", Checkpoint = 3 },
+                                  new TransitionMsg { Kind = TransitionKind.End, Mission = "marston5_1" } })
+        {
+            var r = TransitionMsg.Read(m.Write());
+            Check(r != null && r.Kind == m.Kind && r.Mission == m.Mission && r.Checkpoint == m.Checkpoint, "round trip: " + m.Write());
+        }
+        Check(new TransitionMsg { Kind = TransitionKind.Restart, Mission = "odriscolls1", Checkpoint = 3 }.Write() == "restart odriscolls1 3", "wire form");
+        Check(TransitionMsg.Read("end odriscolls1 passed 1") != null && TransitionMsg.Read("checkpoint mob1 2 more").Checkpoint == 2, "fields after these are left for newer builds");
+        foreach (var bad in new[] { null, "", "fail", "restart odriscolls1", "restart odriscolls1 x", "checkpoint mob1 64", "checkpoint mob1 -1", "boom mob1", "start bad;name", "start " + new string('a', 33), "START mob1" })
+            Check(TransitionMsg.Read(bad) == null, "refused: " + (bad ?? "null"));
+        Check(new TransitionMsg { Kind = TransitionKind.Fail, Mission = "x" }.Line("IceMunkz").Contains("IceMunkz") && new TransitionMsg { Kind = TransitionKind.Restart, Mission = "x", Checkpoint = 3 }.Line("IceMunkz").Contains("checkpoint"), "lines");
+        var pkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Transition, Text = "fail odriscolls1" }, Protocol.Broadcast);
+        var back = Protocol.Read(pkt, pkt.Length);
+        Check(back != null && (byte)back.Notice.Kind == 42 && TransitionMsg.Read(back.Notice.Text).Kind == TransitionKind.Fail, "as a notice of kind 42 (older builds read the packet and ignore the kind)");
+    }
+
+    static void TransitionTrackerRules()
+    {
+        // The tester's session (2 Dec): odriscolls1 starts, checkpoints 1-3, the host dies, the mission ends 17 s later, runs again 10 s after.
+        var t = new TransitionTracker();
+        Check(t.Tick(null, -2, false, 0) == null, "no mission: nothing");
+        var s = t.Tick("odriscolls1", 0, false, 1000);
+        Check(s != null && s.Kind == TransitionKind.Start && s.Mission == "odriscolls1", "start");
+        Check(t.Tick("odriscolls1", 0, false, 1100) == null, "nothing new: nothing");
+        var c = t.Tick("odriscolls1", 1, false, 2000);
+        Check(c != null && c.Kind == TransitionKind.Checkpoint && c.Checkpoint == 1, "checkpoint 1");
+        Check(t.Tick("odriscolls1", 3, false, 3000).Checkpoint == 3 && t.Tick("odriscolls1", 3, false, 3100) == null, "checkpoint 3, once");
+        Check(t.Tick("odriscolls1", 0, false, 3200) == null && t.Tick("odriscolls1", 3, false, 3300).Kind == TransitionKind.Checkpoint, "a step back isn't one (going forward again is)");
+        Check(t.Tick("odriscolls1", 3, true, 10000) == null, "dying: nothing yet");
+        var f = t.Tick(null, 3, true, 27000);
+        Check(f != null && f.Kind == TransitionKind.Fail && f.Mission == "odriscolls1", "ended with us dead: failed");
+        var r = t.Tick("odriscolls1", 3, false, 37000);
+        Check(r != null && r.Kind == TransitionKind.Restart && r.Checkpoint == 3, "the same mission 10 s later: a restart from checkpoint 3");
+        var e = t.Tick(null, 4, false, 90000);
+        Check(e != null && e.Kind == TransitionKind.End, "ended alive: an end (passed or quit)");
+        Check(t.Tick("odriscolls1", 0, false, 90000 + TransitionTracker.RestartWindowMs + 1).Kind == TransitionKind.Start, "the same one again much later: a start");
+        var t2 = new TransitionTracker();
+        t2.Tick("mob1", 0, false, 0);
+        t2.Tick("mob1", 0, true, 1000);
+        Check(t2.Tick(null, 0, false, 1000 + TransitionTracker.FailWindowMs + 1).Kind == TransitionKind.End, "a death long before the end isn't a fail");
+        Check(t2.Tick("mob2", 0, false, 40000).Kind == TransitionKind.Start, "another mission after an end: a start");
+    }
+
+    static void PartyHoldRules()
+    {
+        Check(PartyHold.WaitForHost(true, true, 0), "the host down in their mission: wait");
+        Check(PartyHold.WaitForHost(true, true, TransitionTracker.RestartWindowMs), "between the fail and the restart: wait");
+        Check(!PartyHold.WaitForHost(true, true, TransitionTracker.RestartWindowMs + 1) && !PartyHold.WaitForHost(true, true, -1), "no mission lately: the game's own death as before");
+        Check(!PartyHold.WaitForHost(true, false, 0), "the host up: nothing to wait for");
+        Check(!PartyHold.WaitForHost(false, true, 0), "not in the party: as before");
     }
 
     static void DoublesRules()

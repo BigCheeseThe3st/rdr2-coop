@@ -91,6 +91,10 @@ namespace RDR2Coop.Mod
         readonly RetryBook _retry = new RetryBook();                     // refused or slow for now: tried again after a wait
         readonly Dictionary<uint, long> _loadingSince = new Dictionary<uint, long>();
         long _lastClearMs;
+        // New copies made per tick, at most: a mission restart replaces every copy at once (40-odd people, each with its
+        // look applied), all in one frame before; the rest follow over the next few frames.
+        const int SpawnsPerTick = 8;
+        int _spawnsLeft = SpawnsPerTick;
         readonly HashSet<int> _hidden = new HashSet<int>();
         readonly HashSet<ushort> _taken = new HashSet<ushort>();   // copy horses we got on: ours now, never copied again
         // Migration (bubbles, [Gameplay] EntityMigration): _bound = our own real peds a follower simulates
@@ -165,6 +169,7 @@ namespace RDR2Coop.Mod
             if (myMount != 0) foreach (var kv in _mirrors.Where(kv => kv.Value.Ped == myMount).ToList()) Take(kv.Key, kv.Value);
 
             var seen = new HashSet<ushort>();
+            _spawnsLeft = SpawnsPerTick;
             // Horses first, so their riders can be put on them in the same tick.
             foreach (var e in states.OrderBy(s => s.MountId == 0 ? 0 : 1))
             {
@@ -282,7 +287,8 @@ namespace RDR2Coop.Mod
                     ped = Adopt(e);   // a matching ambient ped of ours: bound, not deleted + spawned
                     if (ped == 0)
                     {
-                        if (!ModelReady(e.Model, now)) return;
+                        if (_spawnsLeft <= 0 || !ModelReady(e.Model, now)) return;
+                        _spawnsLeft--;
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {

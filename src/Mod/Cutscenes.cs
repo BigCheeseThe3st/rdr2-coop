@@ -4,7 +4,10 @@
 // running scene). Guest in the mission party: plays the same anim scene in their own game, with the host's stand-in as
 // the host's character and their copies in the other parts (parts nobody is given, the scene makes itself), our own
 // character hidden; the copies and stand-in are left to the scene meanwhile (Scripted), and the scene's speed follows
-// the host's. If it won't load or start, MissionParty's black screen covers it as before.
+// the host's. A slow load is waited for (up to CutsceneRetry.LoadMs, while the host's still plays), and a scene that
+// starts late (that, or a guest who arrived mid-way) runs fast under MissionParty's black screen until it's level with
+// the host's (CutsceneCatchUp: no native sets a scene's time). A failed one is tried again a few times; MissionParty's
+// black screen covers whatever doesn't play.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,11 +23,15 @@ namespace RDR2Coop.Mod
         /// <summary>Copies and stand-ins a cutscene is playing here: MirrorWorld and Puppet leave them alone.</summary>
         public static readonly HashSet<int> Scripted = new HashSet<int>();
         public static bool Playing => _scene != 0 && _started;
+        /// <summary>Playing here in step with the host's: MissionParty shows it (not while it loads or catches up).</summary>
+        public static bool Watching => Playing && !_catchingUp;
+        /// <summary>For MissionParty's black screen: what our copy of the host's cutscene is doing (null: nothing).</summary>
+        public static string Doing => _scene == 0 ? null : !_started ? "loading it here" : _catchingUp ? "catching up with it" : null;
         /// <summary>Host: everything in the story cutscene playing here (OwnedWorld sends them first).</summary>
         public static readonly HashSet<int> HostParts = new HashSet<int>();
 
         static readonly string[] PlayerParts = { "ARTHUR", "Arthur", "player_zero", "player", "JOHN", "John", "player_three" };
-        const int LoadMs = 8000;
+        const int OldLoadMs = 8000;   // [Gameplay] MissionTransitions=No: one 8 s try, as before
 
         // Host
         long _lastSentMs;
@@ -41,12 +48,15 @@ namespace RDR2Coop.Mod
         static int _scene;
         static bool _started;
         static string _label;
-        long _createdMs;
+        long _createdMs, _loadLogMs;
         bool _hidMe;
-        string _failedLabel, _playing;
+        string _playing;
         readonly HashSet<string> _requested = new HashSet<string>();
         long _endedMs = -1;
         float _rate = 1f;
+        readonly CutsceneRetry _retry = new CutsceneRetry();
+        readonly CutsceneCatchUp _catchUp = new CutsceneCatchUp();
+        static bool _catchingUp;
 
         public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hosting, long now)
         {
@@ -173,18 +183,23 @@ namespace RDR2Coop.Mod
             _last = m; _lastAtMs = now;
         }
 
-        /// <summary>Guest side, every tick. member: we're in the host's mission party and close by.</summary>
+        /// <summary>Guest side, every tick. member: we're in the host's mission party and close by (one who arrives or
+        /// joins while the host's cutscene runs starts it then, mid-way).</summary>
         public void GuestTick(bool member, MirrorWorld mirror, Func<byte, int> standIn, byte host, long now)
         {
-            bool want = On && member && _last != null && !_last.End && now - _lastAtMs < CutsceneMsg.StaleMs;
-            if ((_scene != 0 || _hidMe) && (!want || _label != _last.Label)) Stop(want ? "the host moved on to another cutscene" : "the host's cutscene is over");
-            if (!want) { _failedLabel = null; return; }
-            if (_failedLabel == _last.Label) return;
+            bool live = _last != null && !_last.End && now - _lastAtMs < CutsceneMsg.StaleMs;
+            // Not while our own story is being swapped for the host's: the restore restarts the game's scripts.
+            bool want = On && member && live && !HostWorld.Swapping;
+            if ((_scene != 0 || _hidMe) && (!want || _label != _last.Label)) Stop(want ? "the host moved on to another cutscene" : !live ? "the host's cutscene is over" : "we're not with the host");
+            if (!live) _retry.Reset();   // over: the next one gets its full tries
+            if (!want || !_retry.MayTry(_last.Label, now)) return;
+            long age = now - _lastAtMs;
+            float hostTime = _last.Time + age / 1000f;
             if (_scene == 0)
             {
                 _label = _last.Label;
                 _scene = ANIMSCENE._CREATE_ANIM_SCENE("cutscene@" + _label, 256 | 2048, _last.List, false, true);
-                if (_scene == 0 || !ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("couldn't make it"); return; }
+                if (_scene == 0 || !ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("couldn't make it", now); return; }
                 if (_last.Origin.X != 0 || _last.Origin.Y != 0)   // 0 0 0: the scene's own place
                     ANIMSCENE.SET_ANIM_SCENE_ORIGIN(_scene, CoopScript.ToGame(_last.Origin), CoopScript.ToGame(_last.Rotation), 2);
                 var given = new List<string>();
@@ -198,22 +213,43 @@ namespace RDR2Coop.Mod
                     given.Add(p.Key);
                 }
                 ANIMSCENE.LOAD_ANIM_SCENE(_scene);
-                _createdMs = now; _started = false; _rate = 1f; _playing = _last.List; _requested.Clear(); _endedMs = -1;
-                CoopScript.Log($"cutscene: playing the host's {_label} here, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count})");
+                _createdMs = _loadLogMs = now; _started = false; _rate = 1f; _playing = _last.List; _requested.Clear(); _endedMs = -1;
+                _catchUp.Reset(); _catchingUp = false;
+                int tries = _retry.Fails(_label);
+                CoopScript.Log($"cutscene: playing the host's {_label} here{(tries > 0 ? $" (try {tries + 1})" : "")}, the host at {hostTime:0.0} s, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count})");
                 return;
             }
-            if (!ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("it went away"); return; }
-            float hostTime = _last.Time + (now - _lastAtMs) / 1000f;
+            if (!ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("it went away", now); return; }
             if (!_started)
             {
-                if (!ANIMSCENE.IS_ANIM_SCENE_LOADED(_scene, true, false)) { if (now - _createdMs > LoadMs) Fail("it didn't load in time"); return; }
+                // A slow load (a guest just put into the host's world streams everything at once: 8.8 gave up after 8 s
+                // and left them black for all of ODR1_INT) is waited for while the host's plays on.
+                if (!ANIMSCENE.IS_ANIM_SCENE_LOADED(_scene, true, false))
+                {
+                    int loadMs = Sync.MissionTransitions ? CutsceneRetry.LoadMs : OldLoadMs;
+                    if (now - _createdMs > loadMs) Fail($"it didn't load in {loadMs / 1000} s", now);
+                    else if (now - _loadLogMs > 10000) { _loadLogMs = now; CoopScript.Log($"cutscene: {_label} still loading here after {(now - _createdMs) / 1000} s (the host at {hostTime:0.0} s)"); }
+                    return;
+                }
+                float duration = ANIMSCENE._GET_ANIM_SCENE_DURATION(_scene);
+                if (Sync.MissionTransitions && !CutsceneRetry.WorthStarting(hostTime, duration))
+                {
+                    CoopScript.Log($"cutscene: {_label} loaded here with the host at {hostTime:0.0} s of {duration:0.0}: too near its end to start, black screen till it's over");
+                    string label = _label;
+                    Stop(null);
+                    _retry.GiveUp(label);
+                    return;
+                }
                 int me = PLAYER.PLAYER_PED_ID();
                 ENTITY.SET_ENTITY_VISIBLE(me, false);   // the host's stand-in plays the host's part; we watch
                 ENTITY.SET_ENTITY_COLLISION(me, false, false);
                 _hidMe = true;
                 ANIMSCENE.START_ANIM_SCENE(_scene);
                 _started = true;
-                CoopScript.Log($"cutscene: {_label} started here {now - _createdMs} ms after the notice, the host at {hostTime:0.0} s");
+                float fast = Sync.MissionTransitions ? _catchUp.Step(hostTime, 0f, age, now) : 1f;   // decided now, so the black screen never lifts for a frame
+                if (_catchUp.Active) { _catchingUp = true; ANIMSCENE.FADE_ANIM_SCENE_AUDIO_OUT(_scene, 0.2f); ANIMSCENE.SET_ANIM_SCENE_RATE(_scene, fast); _rate = fast; }
+                CoopScript.Log($"cutscene: {_label} started here {now - _createdMs} ms after we made it, the host at {hostTime:0.0} s" +
+                               (_catchingUp ? $" of {duration:0.0}: catching up at {fast}x under the black screen" : ""));
                 return;
             }
             // Load what the host's mission has queued. The list the scene was made with plays to its end (a mission
@@ -234,26 +270,43 @@ namespace RDR2Coop.Mod
                 }
                 if (_endedMs < 0) _endedMs = now;   // the host's next list may still be on its way
                 if (now - _endedMs > 3000)
-                    Fail($"it ended at {ANIMSCENE._GET_ANIM_SCENE_TIME(_scene):0.0} s ('{_playing}'), the host's is at {hostTime:0.0} s ('{_last.List}')");
+                    Fail($"it ended at {ANIMSCENE._GET_ANIM_SCENE_TIME(_scene):0.0} s ('{_playing}'), the host's is at {hostTime:0.0} s ('{_last.List}')", now);
                 return;
             }
-            float rate = CutsceneMsg.Rate(hostTime, ANIMSCENE._GET_ANIM_SCENE_TIME(_scene));
+            // In step: CutsceneMsg.Rate as before. Far behind (a late start): fast and quiet under the black screen until
+            // level (CutsceneCatchUp). Only on the list the host's scene was made with: other lists' times don't compare.
+            float ours = ANIMSCENE._GET_ANIM_SCENE_TIME(_scene);
+            if (_playing == _last.List && Sync.MissionTransitions) _catchUp.Step(hostTime, ours, age, now);
+            bool catching = _playing == _last.List && Sync.MissionTransitions && _catchUp.Active;
+            float rate = catching ? CutsceneCatchUp.FastRate : CutsceneMsg.Rate(hostTime, ours);
+            if (catching != _catchingUp)
+            {
+                _catchingUp = catching;
+                // The scene's own sound off while it runs fast (a quick fade either way, whether it takes seconds or ms).
+                if (catching) ANIMSCENE.FADE_ANIM_SCENE_AUDIO_OUT(_scene, 0.2f);
+                else ANIMSCENE.FADE_ANIM_SCENE_AUDIO_IN(_scene, 0.5f);
+                CoopScript.Log(catching ? $"cutscene: {_label} here at {ours:0.0} s, the host at {hostTime:0.0} s: catching up at {CutsceneCatchUp.FastRate}x"
+                             : _catchUp.GaveUp ? $"cutscene: {_label} didn't catch up in {CutsceneCatchUp.GiveUpMs / 1000} s (here {ours:0.0} s, the host {hostTime:0.0} s): shown, behind"
+                                               : $"cutscene: {_label} caught up (here {ours:0.0} s, the host {hostTime:0.0} s): shown");
+            }
             if (Math.Abs(rate - _rate) > 0.05f) { ANIMSCENE.SET_ANIM_SCENE_RATE(_scene, rate); _rate = rate; }
         }
 
-        void Fail(string why)
+        void Fail(string why, long now)
         {
-            CoopScript.Log($"cutscene: the host's {_label} can't play here ({why}): black screen instead");
             string label = _label;
             Stop(null);
-            _failedLabel = label;
+            _retry.Failed(label, now);
+            if (!Sync.MissionTransitions) _retry.GiveUp(label);   // switched off: one try, as before
+            CoopScript.Log($"cutscene: the host's {label} can't play here ({why}): black screen " +
+                           (_retry.GaveUp(label) ? $"till it's over ({CutsceneRetry.MaxTries} tries)" : $"for now, trying again in {CutsceneRetry.WaitMs / 1000} s"));
         }
 
         public void Stop(string why)
         {
             if (why != null && _scene != 0) CoopScript.Log($"cutscene: {_label} stopped here ({why})");
             if (_scene != 0 && ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { ANIMSCENE.ABORT_ANIM_SCENE(_scene, false); ANIMSCENE._DELETE_ANIM_SCENE(_scene); }
-            _scene = 0; _started = false; _label = null;
+            _scene = 0; _started = false; _label = null; _catchingUp = false;
             Scripted.Clear();
             if (_hidMe)
             {

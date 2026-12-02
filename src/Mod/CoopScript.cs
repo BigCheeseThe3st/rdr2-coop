@@ -390,6 +390,7 @@ namespace RDR2Coop.Mod
                 if (n.Kind == NoticeKind.Cutscene) { _cutscenes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Pause) { SlowMo.OnPause(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.SlowMo) { SlowMo.OnNotice(from, n.Text, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.Transition) { _party.OnTransition(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Ping) { _pings.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Money) { _gifts.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Emote) { _emotes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
@@ -707,6 +708,9 @@ namespace RDR2Coop.Mod
             // Bubbles: our own world always runs; linked players' worlds show next to it. The old area owner stays only
             // as the lead (trains, doors, law, respawn) and for the host's story missions (strict follow, as before).
             bool hostInMission = _remotes.TryGetValue(_link.HostId, out var hm) && hm.HasLast && (hm.Last.Flags & StateFlags.InMission) != 0;
+            // A failed mission ends and runs again ~10 s later: strict follow holds through that gap (bubbles would swap
+            // every copy for the bubble's and back again around a restart).
+            if (Sync.MissionTransitions && !hostInMission && _party.HostMissionWithin(now, 30000)) hostInMission = true;
             bool nearHost = owner == _link.HostId;   // the host's game runs our area (Authority's own distance), as strict follow always meant
             // Every player in the session has to have it on (StateFlags.Bubbles), or the old shared area runs for everyone
             // (someone still joining, with no state yet, doesn't flip it off for a frame).
@@ -937,7 +941,7 @@ namespace RDR2Coop.Mod
 
             PlayerState? hostState = _remotes.TryGetValue(_link.HostId, out var hr) && hr.HasLast ? hr.Last : (PlayerState?)null;
             Trace("tick: party");
-            _party.Tick(_link, TableGames.Busy ? null : hostState, now);   // at a table: no fading or fetching us
+            _party.Tick(_link, TableGames.Busy ? null : hostState, _missionProbe.Running, _down.IsDown, now);   // at a table: no fading or fetching us
             Trace("tick: cutscenes");
             if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
             else _cutscenes.GuestTick(_party.IsMember && _party.Near, bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now);
@@ -964,7 +968,10 @@ namespace RDR2Coop.Mod
             bool allOthersDown = PartyDown.AllDown(partnerIds.Select(id => _remotes.TryGetValue(id, out var dr) && dr.HasLast && (dr.Last.Flags & (StateFlags.Downed | StateFlags.Dead)) != 0));
             bool fight = bubble ? _owned.CombatNear(me.Position, 60f, now) || _bubbleMirrors.Values.Any(m => m.CombatNear(me.Position, 150f))
                        : owner != myId ? _mirror.CombatNear(me.Position, 150f) : _owned.CombatNear(me.Position, 60f, now);
-            if (!TableGames.Busy) _down.Tick(owner != myId, ownerPos, fight, ownerHidden, _link.NameOf(owner), partnerIds.Count, allOthersDown, now);
+            // In the host's mission party with the host down or dead in their mission: our death waits for their restart
+            // (and the get-up timer with it); MissionParty says when we're back with them.
+            if (!TableGames.Busy) _down.Tick(owner != myId, ownerPos, fight, ownerHidden || _party.HoldOwnDeath, _link.NameOf(owner), partnerIds.Count, allOthersDown, now,
+                                             _party.HoldOwnDeath, _party.UpWithHost);
             _spectate.Tick(_down.IsDown || me.IsDead, _link, id => _remotes.TryGetValue(id, out var sr) && sr.Puppet != null && sr.Puppet.Exists ? sr.Puppet.Handle : 0, now);
             var downed = DownedNear(me.Position);
             if (downed != 0 && now - _lastRevivePrompt > 2000)

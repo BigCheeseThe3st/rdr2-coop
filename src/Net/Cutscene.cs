@@ -80,4 +80,65 @@ namespace RDR2Coop.Net
             return Math.Abs(d) < 0.15f ? 1f : Math.Max(0.25f, Math.Min(3f, 1f + d * 0.5f));
         }
     }
+
+    /// <summary>A guest whose scene starts late (slow to load, or they arrived mid-way): there's no native that sets an
+    /// anim scene's time, so the scene runs fast, its sound faded out, under the black screen until it's level with the
+    /// host's, then plays on at CutsceneMsg.Rate. Only while the host's notices are fresh: an old one's time is a guess.
+    /// Gives up after GiveUpMs (a game that won't play it faster): then it plays on, behind.</summary>
+    public sealed class CutsceneCatchUp
+    {
+        public const float From = 1.5f, To = 0.25f, FastRate = 6f;
+        public const int FreshMs = 1000, GiveUpMs = 20000;
+        long _since;
+
+        public bool Active { get; private set; }
+        public bool GaveUp { get; private set; }
+
+        /// <summary>The rate for this tick (FastRate while catching up, else 1). ageMs: how old the host's last notice is.</summary>
+        public float Step(float hostTime, float ourTime, long ageMs, long now)
+        {
+            float behind = hostTime - ourTime;
+            if (Active)
+            {
+                if (behind <= To || ageMs > FreshMs) Active = false;
+                else if (now - _since > GiveUpMs) { Active = false; GaveUp = true; }
+            }
+            else if (!GaveUp && ageMs <= FreshMs && behind > From) { Active = true; _since = now; }
+            return Active ? FastRate : 1f;
+        }
+
+        public void Reset() { Active = false; GaveUp = false; }
+    }
+
+    /// <summary>When a guest's copy of the host's cutscene fails (won't load, went away, ended early), it's tried again
+    /// a few times while the host's still plays, instead of black for the rest of it (before: one 8 s try per cutscene).</summary>
+    public sealed class CutsceneRetry
+    {
+        public const int MaxTries = 3, WaitMs = 4000;
+        /// <summary>A load this long is given up (the host's cutscene going on, or its end, normally decides first).</summary>
+        public const int LoadMs = 45000;
+        /// <summary>Less than this left of the host's: not started (it would barely show), black till it ends.</summary>
+        public const float NearEnd = 2f;
+        string _label;
+        int _fails;
+        long _failedAt;
+
+        public bool MayTry(string label, long now) => label != _label || (_fails < MaxTries && now - _failedAt >= WaitMs);
+        public bool GaveUp(string label) => label == _label && _fails >= MaxTries;
+        public int Fails(string label) => label == _label ? _fails : 0;
+
+        public void Failed(string label, long now)
+        {
+            if (label != _label) { _label = label; _fails = 0; }
+            _fails++;
+            _failedAt = now;
+        }
+
+        /// <summary>Not tried again (too little of it left).</summary>
+        public void GiveUp(string label) { _label = label; _fails = MaxTries; }
+
+        public void Reset() { _label = null; _fails = 0; }
+
+        public static bool WorthStarting(float hostTime, float duration) => duration <= 0f || hostTime < duration - NearEnd;
+    }
 }

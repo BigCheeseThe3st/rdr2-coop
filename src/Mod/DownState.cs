@@ -24,7 +24,7 @@ namespace RDR2Coop.Mod
         public bool IsDown { get; private set; }
         long _calmSince = -1, _lastRagdoll, _lastSay, _deadSince = -1, _clearScreenUntil = -1, _downSince = -1;
         const int ClearScreenMs = 30000;   // after bringing us back from the game's death: its respawn screen is lifted for this long
-        bool _wasDead, _returnAfterDeath, _held, _guarding, _clearLogged, _bledOut, _letGo, _gaveUp;
+        bool _wasDead, _returnAfterDeath, _held, _guarding, _clearLogged, _bledOut, _letGo, _gaveUp, _waitLogged;
 
         static Ped Me => Game.Player.Character;
         static int Health => ENTITY.GET_ENTITY_HEALTH(Me.Handle);
@@ -69,9 +69,16 @@ namespace RDR2Coop.Mod
         // following: we are in someone else's area. ownerPos: where its owner is (null when it's us).
         // combat: an enemy near us fought just now. hold: the owner is in a cutscene or loading, so quiet doesn't
         // mean the fight's over. partners: other players in the session. allOthersDown: every one of them is down.
-        public void Tick(bool following, Vector3? ownerPos, bool combat, bool hold, string ownerName, int partners, bool allOthersDown, long now)
+        // waitForHost: we're in the host's mission party and the host is down or dead in their story mission
+        // (MissionParty.HoldOwnDeath): our own death waits for their restart even when everyone's down, since it would
+        // only run our own game's death and respawn away from them. upWithHost: that restart is done and we're with them.
+        public void Tick(bool following, Vector3? ownerPos, bool combat, bool hold, string ownerName, int partners, bool allOthersDown, long now,
+                         bool waitForHost = false, bool upWithHost = false)
         {
             var me = Me;
+            if (waitForHost && allOthersDown && IsDown && !_waitLogged) { _waitLogged = true; CoopScript.Log($"down: every partner is down, but {ownerName}'s mission restarts: we wait for it instead of dying"); }
+            if (!waitForHost) _waitLogged = false;
+            if (waitForHost) allOthersDown = false;   // as if someone could still get us up: the restart will
             bool canRevive = partners > 0 && !allOthersDown && !_bledOut;
             Guard(canRevive && !_letGo && !_gaveUp);   // once given up on a death, the hold stays off until we're alive: switched back on every tick it held the game's respawn forever (players stuck dead, 31 Oct)
 
@@ -106,6 +113,7 @@ namespace RDR2Coop.Mod
             }
 
             if (partners == 0) { GetUp(null, "your partners have left"); return; }
+            if (upWithHost) { GetUp(null, $"back on your feet with {ownerName}"); return; }   // MissionParty already put us next to them
             if (_downSince < 0) _downSince = now;
             bool bleedOut = now - _downSince > BleedOutMs;
             if (allOthersDown || bleedOut)
