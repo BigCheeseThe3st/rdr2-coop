@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.11 (beta, 2 Dec 2026) - protocol 14
+- The host's pause menu pauses everyone: while the host has the pause menu
+  open, every player's game pauses too and says "The host paused the game", so
+  nobody's world runs on without the others (a player's idea). Players run on
+  again when the host closes the menu (or after 3 s without word from the
+  host). [Gameplay] HostPauseForAll=No turns it off. Not tested in game.
+
 ## 0.9.0-beta.8.10 (beta, 2 Dec 2026) - protocol 14
 - Joining without port forwarding: friends can join your game even when your
   router has no UPnP or your provider shares your internet address (CGNAT).

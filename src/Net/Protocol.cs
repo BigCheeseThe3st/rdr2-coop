@@ -131,7 +131,9 @@ namespace RDR2Coop.Net
         // A guest plays the story mission's companion through the host's game (0.9.0-beta.8.6, src/Mod/MissionCompanion.cs).
         Companion = 26,
         // Shared slow motion: one player's Dead Eye or weapon wheel slows every game (2 Dec 2026, src/Net/SlowMoShare.cs).
-        SlowMo = 27 }
+        SlowMo = 27,
+        // The host's pause menu pauses every game: "1" every second while open, "0" when closed (Takeo, 2 Dec 2026).
+        Pause = 28 }
 
     public struct NoticeMsg
     {
