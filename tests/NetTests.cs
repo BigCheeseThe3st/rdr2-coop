@@ -83,6 +83,10 @@ static class NetTests
         Run("authority: why a guest runs its own area is named for the log", AuthorityWhyOwn);
         Run("beta logs: install ids the log store accepts, and new ones that are", LogsInstallIds);
         Run("party down: the game's death only once every partner is down", PartyDownAll);
+        Run("revive: a down, far or busy partner still holds the game's death back; helpers nearest first", ReviveDeathHold);
+        Run("revive: down timers (everyone down after a grace, calm get-up, bleed-out paused in cutscenes, capped)", ReviveDownClock);
+        Run("revive: hold to revive the nearest in reach, once per press, resent while they still show down", ReviveHoldRules);
+        Run("revive: the downed player's lines say who can help and how long is left", ReviveLines);
         Run("copies: a model the game refused is tried again after the wait, logged once a minute", RetryBookWaits);
         Run("hits: a gun's damage and the kill marker pass the owner's check, nothing else", HitDamageChecked);
         Run("mission recordings: first read, changes, busy slots muted, a growing stack, the size cap", MissionTapeRecords);
@@ -3161,6 +3165,118 @@ static class NetTests
         Check(!PartyDown.AllDown(new bool[0]), "alone: nobody to wait for, so not 'all down' (the down state is off anyway)");
         Check(!PartyDown.AllDown(new[] { true, false }), "one partner still up");
         Check(PartyDown.AllDown(new[] { true }) && PartyDown.AllDown(new[] { true, true, true }), "everyone down");
+    }
+
+    static void ReviveDeathHold()
+    {
+        // The 2 Dec log: the guest went down (their stand-in ragdolled), the host's hold went off and its next death was for real.
+        Check(ReviveRules.HoldDeath(1, false), "a partner in the session holds the game's death back, whatever their state");
+        Check(!ReviveRules.HoldDeath(0, false), "alone: the game's own death");
+        Check(!ReviveRules.HoldDeath(2, true), "a death let through on purpose stays let through");
+        Check(ReviveRules.IsDown(StateFlags.Downed) && ReviveRules.IsDown(StateFlags.Dead) && ReviveRules.IsDown(StateFlags.Dead | StateFlags.Mounted), "down or dead can't help");
+        Check(!ReviveRules.IsDown(StateFlags.None) && !ReviveRules.IsDown(StateFlags.InCutscene | StateFlags.ScreenFaded | StateFlags.Mounted), "in a cutscene, loading or riding still counts as up");
+        var h = ReviveRules.Helpers(new[] {
+            new Partner { Id = 2, Name = "far", Distance = 300f },
+            new Partner { Id = 3, Name = "down", Down = true, Distance = 2f },
+            new Partner { Id = 4, Name = "unknown", Distance = -1f },
+            new Partner { Id = 5, Name = "near", Distance = 20f } });
+        Check(h.Count == 3 && h[0].Id == 5 && h[1].Id == 2 && h[2].Id == 4, "helpers: up only, nearest first, unknown distance last");
+    }
+
+    static void ReviveDownClock()
+    {
+        var c = new DownClock();
+        c.Start(0);
+        Check(c.Tick(100, 1, false, true, false) == DownStep.Stay, "fighting, a partner up: stay down");
+        Check(c.Tick(200, 0, false, true, false) == DownStep.Alone, "nobody else left: get up");
+        // Everyone down: the game's death only after EveryoneDownMs (a partner being brought back shows dead for up to 5 s).
+        c.Start(0);
+        Check(c.Tick(1000, 1, true, true, false) == DownStep.Stay, "everyone down just now: wait");
+        Check(c.EveryoneDownSecondsLeft(1000) == DownClock.EveryoneDownMs / 1000, "the countdown starts full");
+        Check(c.Tick(1000 + DownClock.EveryoneDownMs - 1, 1, true, true, false) == DownStep.Stay, "not before the grace is over");
+        Check(c.Tick(1000 + DownClock.EveryoneDownMs, 1, true, true, false) == DownStep.EveryoneDown, "everyone down long enough: the game's death");
+        c.Start(0);
+        c.Tick(1000, 1, true, true, false);
+        Check(c.Tick(5000, 1, false, true, false) == DownStep.Stay && c.EveryoneDownSecondsLeft(5000) == -1, "a partner up again stops the countdown");
+        Check(c.Tick(5000 + DownClock.EveryoneDownMs, 1, true, true, false) == DownStep.Stay, "and it starts over when they go down again");
+        // Calm: get up once nothing near has fought for CalmMs; a cutscene at the owner's doesn't count as calm.
+        c.Start(0);
+        c.Tick(0, 1, false, false, false);
+        Check(c.Tick(DownClock.CalmMs - 1, 1, false, false, false) == DownStep.Stay, "calm, not long enough");
+        Check(c.Tick(DownClock.CalmMs, 1, false, false, false) == DownStep.CalmUp, "calm long enough: up");
+        c.Start(0);
+        c.Tick(0, 1, false, false, true);
+        Check(c.Tick(DownClock.CalmMs * 3, 1, false, false, true) == DownStep.Stay, "the owner in a cutscene: not calm");
+        // Bleed-out: counts only while nobody is held up by a cutscene or loading, never past MaxDownMs.
+        c.Start(0);
+        Check(c.BleedSecondsLeft(0) == DownClock.BleedOutMs / 1000, "full bleed-out to begin with");
+        long t = 0;
+        for (; t < DownClock.BleedOutMs - 1000; t += 1000) Check(c.Tick(t, 1, false, true, false) == DownStep.Stay, "bleeding, at " + t);
+        Check(c.BleedSecondsLeft(t) <= 2, "nearly bled out: " + c.BleedSecondsLeft(t));
+        Check(c.Tick(DownClock.BleedOutMs, 1, false, true, false) == DownStep.BleedOut, "bled out");
+        c.Start(0);
+        c.Tick(0, 1, false, true, false);
+        Check(c.Tick(DownClock.BleedOutMs, 1, false, true, true) == DownStep.Stay, "paused the whole time: not bled out");
+        Check(c.BleedSecondsLeft(DownClock.BleedOutMs) == DownClock.BleedOutMs / 1000, "nothing bled while paused");
+        Check(c.Tick(DownClock.MaxDownMs, 1, false, true, true) == DownStep.BleedOut, "never down longer than MaxDownMs, paused or not");
+        c.Stop();
+        Check(!c.Running && c.Tick(42, 1, false, true, false) == DownStep.Stay && c.Running, "a tick after Stop starts a fresh stretch");
+    }
+
+    static void ReviveHoldRules()
+    {
+        // Target: the nearest downed stand-in within reach.
+        Check(ReviveRules.Target(new (byte, bool, float)[0]) == 0, "nobody");
+        Check(ReviveRules.Target(new[] { ((byte)2, true, ReviveRules.Reach + 0.1f), ((byte)3, true, -1f), ((byte)4, false, 1f) }) == 0, "too far, no stand-in here, or not down");
+        Check(ReviveRules.Target(new[] { ((byte)2, true, 2.5f), ((byte)3, true, 1f) }) == 3, "the nearest of two");
+        var h = new ReviveHold();
+        Check(h.Tick(2, true, true, 0) == 0 && h.Tick(2, true, true, 10) == 0 && h.Holding, "holding starts");
+        Check(h.Progress(10 + ReviveRules.HoldMs / 2) > 0.45f && h.Progress(10 + ReviveRules.HoldMs / 2) < 0.55f, "half way");
+        Check(h.Tick(2, false, true, 500) == 0 && !h.Holding, "let go: it starts over");
+        h.Tick(2, true, true, 600);
+        Check(h.Tick(2, true, true, 600 + ReviveRules.HoldMs - 1) == 0, "not before HoldMs");
+        Check(h.Tick(2, true, true, 600 + ReviveRules.HoldMs) == 2, "held long enough: revive");
+        Check(h.JustRevived == 2, "the prompt says reviving");
+        Check(h.Tick(2, true, true, 5000) == 0 && h.Tick(2, true, true, 9000) == 0, "the same press never revives twice");
+        h.Tick(2, false, true, 9100);
+        h.Tick(2, true, true, 9200);
+        Check(h.Tick(2, true, true, 9200 + ReviveRules.HoldMs) == 2, "a fresh press can again");
+        h = new ReviveHold();
+        h.Tick(2, true, true, 0); h.Tick(2, true, true, 10);
+        Check(h.Tick(3, true, true, 2000) == 0 && h.Tick(3, true, true, 2010) == 0 && h.Tick(3, true, true, 2010 + ReviveRules.HoldMs - 1) == 0, "another target starts over");
+        h = new ReviveHold();
+        h.Tick(2, true, true, 0); h.Tick(2, true, true, 10);
+        Check(h.Tick(2, true, false, 2000) == 0 && !h.Holding && h.Target == 0, "down, mounted or in a cutscene ourselves: no revive");
+        // Resend while they still show down, once a second, for ResendForMs; never once they're up.
+        h = new ReviveHold();
+        h.Tick(2, true, true, 0); h.Tick(2, true, true, 10);
+        long at = 10 + ReviveRules.HoldMs;
+        Check(h.Tick(2, true, true, at) == 2, "revived");
+        Check(!h.Resend(2, true, at + 500), "not within a second");
+        Check(h.Resend(2, true, at + 1000) && !h.Resend(2, true, at + 1500) && h.Resend(2, true, at + 2000), "once a second while still down");
+        Check(!h.Resend(3, true, at + 3000), "only to who we revived");
+        Check(!h.Resend(2, true, at + ReviveRules.ResendForMs + 1) && h.JustRevived == 0, "given up after ResendForMs");
+        h = new ReviveHold();
+        h.Tick(2, true, true, 0); h.Tick(2, true, true, 10); h.Tick(2, true, true, 10 + ReviveRules.HoldMs);
+        Check(!h.Resend(2, false, at + 1000) && h.JustRevived == 0, "they're up: nothing more");
+    }
+
+    static void ReviveLines()
+    {
+        var up = new Partner { Id = 2, Name = "Pete95", Distance = 34.4f };
+        var l = ReviveRules.DownLines(new[] { up }, 151, -1, null, "F7");
+        Check(l.Count == 2 && l[0] == "Pete95 (34 m away) can revive you: they hold F7 next to you", "who can help: " + l[0]);
+        Check(l[1] == "You bleed out in 2:31 - or get up yourself once the fight around you is over", "the timer: " + l[1]);
+        l = ReviveRules.DownLines(new[] { new Partner { Id = 2, Name = "Pete95", Down = true, Distance = 3f } }, 100, 6, null, "F7");
+        Check(l[0] == "Pete95 is down too - unless one of you gets up, you die in 6 s", "the only partner down too: " + l[0]);
+        l = ReviveRules.DownLines(new[] { new Partner { Name = "A", Down = true }, new Partner { Name = "B", Down = true } }, 100, 3, "Bob", "F7");
+        Check(l[0].StartsWith("Everyone is down") && l[1] == "Bleeding out paused while Bob is in a cutscene or loading (1:40 left)", "everyone down, paused: " + l[1]);
+        l = ReviveRules.DownLines(new[] { new Partner { Name = "A", Distance = 50f }, new Partner { Name = "B", Distance = 10f }, new Partner { Name = "C", Distance = -1f } }, 60, -1, null, "E");
+        Check(l[0] == "B (10 m away) or 2 others can revive you: they hold E next to you", "three partners: " + l[0]);
+        l = ReviveRules.DownLines(new[] { new Partner { Name = "A", Distance = -1f }, new Partner { Name = "B", Distance = 10f, Down = true } }, 60, -1, null, "F7");
+        Check(l[0] == "A can revive you: they hold F7 next to you", "no distance yet: " + l[0]);
+        Check(ReviveRules.Clock(0) == "0:00" && ReviveRules.Clock(61) == "1:01" && ReviveRules.Clock(-5) == "0:00", "m:ss");
+        Check(ReviveRules.DownAlert("Pete95", 54.2f, "F7") == "Co-op: Pete95 is down 54 m away - go to them (marked on your map) and hold F7 to revive", "the alert");
     }
 
     static void LogsInstallIds()

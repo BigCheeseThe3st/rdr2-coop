@@ -116,7 +116,9 @@ IN GAME
   you) and tells your partners what you're doing. MiniGames=No in RDR2Coop.ini
   turns that off.
   Insert reloads the mod, F10 shows co-op status,
-  F7 revives a downed partner, F9 teleports to your partner, F11 (guests) lists the host's enRage nemeses who have a grudge against you.
+  F7 held for 2.5 s next to a downed partner revives them (a partner who goes
+  down is marked on your map; ReviveMarkers=No in RDR2Coop.ini turns the
+  markers off), F9 teleports to your partner, F11 (guests) lists the host's enRage nemeses who have a grudge against you.
   F10 also shows the party list for a few seconds (top right: everyone's
   health, who's down, how far and which way); it pops up by itself when
   someone joins, leaves or goes down. PartyList= under [Keys] in
