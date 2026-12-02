@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Fixed the built-in server's join address: it no longer shows an empty or unusable address ("friends join :27460") when the router gives no usable internet address, a failed UPnP renewal no longer passes silently or wipes the known address, and a changed address is shown and said as soon as it is known.
+
 ## 0.9.0-beta.8.8 (beta, 1 Dec 2026) - protocol 14
 - Story missions sync better: Companion play (a guest playing one of the mission's
   companions on the host's screen, new in beta.8.6) is now OFF unless you switch it

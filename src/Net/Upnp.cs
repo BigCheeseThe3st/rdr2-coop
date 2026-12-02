@@ -34,29 +34,47 @@ namespace RDR2Coop.Net
                 {
                     var (control, service) = ControlUrl(location);
                     if (control == null) continue;
-                    LastSearch += "; using the one at " + new Uri(control).Host;
                     using (var probe = new UdpClient())
                     {
                         probe.Connect(new Uri(control).Host, 1900);   // no packet sent: just picks our LAN address
-                        return new Upnp(control, service, ((IPEndPoint)probe.Client.LocalEndPoint).Address.ToString());
+                        var found = new Upnp(control, service, ((IPEndPoint)probe.Client.LocalEndPoint).Address.ToString());
+                        LastSearch += "; using the one at " + new Uri(control).Host;
+                        return found;
                     }
                 }
-                catch (Exception) { }
+                catch (Exception e) { LastSearch += "; " + location + " failed: " + e.Message; }
             }
             return null;
         }
 
-        // Maps UDP port -> this PC. Returns null when done, else the router's error.
+        // Maps UDP port -> this PC. Returns null when done (and PublicIp is set), else why not:
+        // a port the router opened is no use to friends without the address to join, so a
+        // failed or empty GetExternalIPAddress is an error here, not a silent empty PublicIp.
         public string Open(int port)
         {
             string err = Call("AddPortMapping", Args(port, LeaseS));
             if (err != null && err.Contains("725")) err = Call("AddPortMapping", Args(port, 0));   // OnlyPermanentLeasesSupported
             if (err == null)
             {
-                var ip = Call("GetExternalIPAddress", "", out string reply);
-                PublicIp = ip == null ? Tag(reply, "NewExternalIPAddress") : null;
+                string ipErr = Call("GetExternalIPAddress", "", out string reply);
+                string ip = ExternalAddress(ipErr, reply);
+                if (ip != null) PublicIp = ip;   // a failed renewal keeps the last known address
+                if (ip == null)
+                    err = ipErr != null ? "the router gave no internet address: " + ipErr
+                                        : "the router gave no internet address: its reply had no usable address in it";
             }
             return err;
+        }
+
+        // The address out of a GetExternalIPAddress reply, or null when the call failed or the reply
+        // has none: only a real public IPv4 address counts (a router with its WAN down commonly
+        // answers 0.0.0.0, which no friend can join).
+        internal static string ExternalAddress(string callError, string reply)
+        {
+            string ip = callError == null ? Tag(reply, "NewExternalIPAddress") : null;
+            if (string.IsNullOrWhiteSpace(ip)) return null;
+            if (!IPAddress.TryParse(ip, out var a) || a.AddressFamily != AddressFamily.InterNetwork || a.Equals(IPAddress.Any)) return null;
+            return ip;
         }
 
         public void Close(int port) =>

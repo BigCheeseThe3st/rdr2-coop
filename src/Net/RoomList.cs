@@ -150,7 +150,7 @@ namespace RDR2Coop.Net
             string err = Post(listServer, "/v1/announce", body, out string reply);
             if (err == null)
                 try { listedAs = ((Listed)new DataContractJsonSerializer(typeof(Listed)).ReadObject(new MemoryStream(Encoding.UTF8.GetBytes(reply ?? "{}")))).Address; }
-                catch (SerializationException) { }
+                catch (SerializationException) { err = "the list server's reply couldn't be read"; }
             return err;
         }
 
