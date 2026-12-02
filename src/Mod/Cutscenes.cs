@@ -154,7 +154,9 @@ namespace RDR2Coop.Mod
         static string Text(ulong[] mem, int at, int slots)
         {
             var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < slots * 8; i++)
+            // a short script-memory read leaves the buffer smaller than the layout expects: read what is there (8.7 logs: IndexOutOfRange every tick)
+            if (at < 0) return "";
+            for (int i = 0; i < slots * 8 && at + i / 8 < mem.Length; i++)
             {
                 byte b = (byte)(mem[at + i / 8] >> (8 * (i % 8)));
                 if (b == 0) break;

@@ -11,7 +11,7 @@ class AgentTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         A.CONF_DIR, A.STATUS_DIR = self.dir, self.dir
-        self.active, self.status = set(), {}
+        self.active, self.status, self.restarted = set(), {}, []
         A.unit = lambda action, port: self._unit(action, port)
         A.running = lambda port: int(port) in self.active
         A.room_status = lambda port: self.status.get(int(port), {})
@@ -20,6 +20,7 @@ class AgentTest(unittest.TestCase):
     def _unit(self, action, port):
         if action == "start": self.active.add(int(port))
         if action == "stop": self.active.discard(int(port))
+        if action == "restart": self.restarted.append(int(port))
         return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
     def test_start_takes_a_free_port_and_keeps_the_password_private(self):
@@ -64,6 +65,26 @@ class AgentTest(unittest.TestCase):
         A.start({"id": "a", "owner": "u1", "name": "A", "password": "pass1"}, rooms, [27461])
         self.status[27461] = {"players": 1, "empty_since": None}
         self.assertEqual(A.housekeeping(rooms, {"idle_minutes": 30, "max_hours": 12}), [])
+
+    def test_ensure_keys_adds_the_key_and_restarts_only_empty_rooms(self):
+        rooms = {}
+        A.start({"id": "a", "owner": "u1", "name": "A", "password": "pass1"}, rooms, [27461, 27462])   # before the key file exists
+        A.start({"id": "b", "owner": "u2", "name": "B", "password": "pass2"}, rooms, [27461, 27462])
+        open(os.path.join(self.dir, "list-key"), "w").write("k1\n")
+        self.status[27461] = {"players": 0}
+        self.status[27462] = {"players": 2}
+        A.ensure_keys(rooms)
+        for port in (27461, 27462):
+            self.assertIn("ROOM_LIST_KEY=k1", open(os.path.join(self.dir, f"{port}.env")).read())
+        self.assertEqual(self.restarted, [27461])   # the occupied room is left alone
+        A.ensure_keys(rooms)   # once only: no second restart, no doubled line
+        self.assertEqual(self.restarted, [27461])
+        self.assertEqual(open(os.path.join(self.dir, "27461.env")).read().count("ROOM_LIST_KEY="), 1)
+
+    def test_a_new_room_gets_the_key_at_start(self):
+        open(os.path.join(self.dir, "list-key"), "w").write("k1\n")
+        A.start({"id": "a", "owner": "u1", "name": "A", "password": "pass1"}, {}, [27461])
+        self.assertIn("ROOM_LIST_KEY=k1", open(os.path.join(self.dir, "27461.env")).read())
 
 
 if __name__ == "__main__":

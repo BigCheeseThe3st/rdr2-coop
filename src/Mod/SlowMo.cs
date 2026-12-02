@@ -1,4 +1,5 @@
-// Shared slow motion ([Gameplay] SharedSlowMotion, 0.8.2, 2 Dec 2026): when any player's game slows down (Dead Eye, the weapon wheel...), every player's game slows to the
+// Shared slow motion ([Gameplay] SharedSlowMotion, 2 Dec 2026; replaces beta 8.5's NoSlowMotion, which couldn't
+// stop Dead Eye): when any player's game slows down (Dead Eye, the weapon wheel...), every player's game slows to the
 // same pace. Our own slow motion is sent to everyone while it lasts; the slowest partner's pace is set here every
 // frame. A pace we set for a partner is never sent on (that would keep everyone slow for ever), and a partner's
 // pace lapses after SlowMoShare.ExpireMs without a refresh. Not in story cutscenes, under the pause menu or on a

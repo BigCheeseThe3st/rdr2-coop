@@ -158,6 +158,11 @@ static class NetTests
         Run("poker: the view drops hostile state and secrets, counts each hand once", PokerView);
         Run("poker: 2000 random hands of random offered moves end and add up", PokerFuzz);
         Run("other mods: the game's own files, ours and logs left out; scripts\\ and lml\\ listed", OtherModsList);
+        Run("entity ids: a dropped handle reclaims its id from the graveyard, expiry and cap hold", EntityIdsGraveyard);
+        Run("actions: Extra round trip, old format without it still reads", ActionExtra);
+        Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
+        Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
+        Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -2243,7 +2248,9 @@ static class NetTests
     {
         var list = new System.Collections.Generic.List<EntityState>();
         for (ushort i = 1; i <= 24; i++) list.Add(Ent(i, i));
-        list[3] = new EntityState { Id = 4, MountId = 9, Flags = EntityFlags.Dead | EntityFlags.Hostile | EntityFlags.Protected, Position = new Vec3(3, 2, 3) };
+        list[3] = new EntityState { Id = 4, MountId = 9, Flags = EntityFlags.Dead | EntityFlags.Hostile | EntityFlags.Protected, Position = new Vec3(3, 2, 3),
+                                    Action = EntityAction.Lassoed, Lassoer = 199 };
+        var fight = Ent(6, 6); fight.Action = EntityAction.Fighting; fight.Aim = 3; list[5] = fight;
         var w = Wire(new WorldSnapshot { Seq = 77, Entities = list }, out var packets);
         Check(packets.Count == 1 && packets[0].Length < Protocol.WorldPartBudget, "24 NPCs fit one small packet: " + packets[0].Length);
         Check(w.Seq == 77 && w.Entities.Count == 24, "header");
@@ -2254,6 +2261,8 @@ static class NetTests
               && e.Action == EntityAction.Scenario && e.Scenario == 0xC0FFEE11, "fields");
         var d = w.Entities[3];
         Check(d.Dead && d.MountId == 9 && (d.Flags & EntityFlags.Hostile) != 0 && (d.Flags & EntityFlags.Protected) != 0, "flags (the top bit too) + mount");
+        Check(d.Action == EntityAction.Lassoed && d.Lassoer == 199, "lassoed + holder");
+        Check(w.Entities[5].Action == EntityAction.Fighting && w.Entities[5].Aim == 3, "fighting + target");
         Check(Protocol.Read(packets[0], packets[0].Length - 5) == null, "truncated world ignored");
     }
 
@@ -2420,6 +2429,12 @@ static class NetTests
         var a = Protocol.ActionPacket(new GuestAction { Seq = 9, Kind = ActionKind.Hogtie, EntityId = 321 }, 1);
         var q = Protocol.Read(a, a.Length);
         Check(q.To == 1 && q.Action.Seq == 9 && q.Action.Kind == ActionKind.Hogtie && q.Action.EntityId == 321, "action fields + addressee");
+        foreach (var k in new[] { ActionKind.Lasso, ActionKind.Unlasso, ActionKind.Greet, ActionKind.Antagonize, ActionKind.Defuse })
+        {
+            var nb = Protocol.ActionPacket(new GuestAction { Seq = 4, Kind = k, EntityId = 77, Extra = 2 }, 1);
+            var np = Protocol.Read(nb, nb.Length);
+            Check(np != null && np.Action.Kind == k && np.Action.EntityId == 77 && np.Action.Extra == 2, "action kind " + k);
+        }
     }
 
     // A fake story mission table: count, then per mission a start point and a marker handle (0 = no marker).
@@ -2478,13 +2493,127 @@ static class NetTests
     static void EntityIdsStable()
     {
         var ids = new EntityIds();
-        ushort a = ids.IdFor(1001), b = ids.IdFor(2002);
-        Check(a != b && ids.IdFor(1001) == a, "stable");
+        ushort a = ids.IdFor(1001, 1000), b = ids.IdFor(2002, 1000);
+        Check(a != b && ids.IdFor(1001, 1000) == a, "stable");
         Check(ids.HandleFor(b) == 2002, "reverse lookup");
-        ids.KeepOnly(new[] { 2002 });
-        Check(!ids.TryGet(1001, out _), "forgotten");
-        Check(ids.IdFor(1001) != a && ids.IdFor(2002) == b, "a re-used handle gets a new id");
+        ids.KeepOnly(new[] { 2002 }, 1000);
+        Check(!ids.TryGet(1001, out _), "not tracked now");
+        Check(ids.IdFor(1001, 2000) == a && ids.IdFor(2002, 2000) == b, "a handle back within the wait reclaims its old id");
     }
+
+    static void EntityIdsGraveyard()
+    {
+        var ids = new EntityIds();
+        ushort a = ids.IdFor(1001, 0);
+        ids.KeepOnly(new int[0], 1000);
+        Check(!ids.TryGet(1001, out _) && ids.GraveCount == 1, "dropped to the graveyard");
+        Check(ids.IdFor(1001, 2000) == a, "back within the wait: the old id");
+        ids.KeepOnly(new int[0], 3000);
+        ushort fresh = ids.IdFor(1001, 3000 + EntityIds.GraveMs + 1);
+        Check(fresh != a, "past the wait: a fresh id");
+        ids.KeepOnly(new[] { 1001 }, 3000 + EntityIds.GraveMs + 1);
+        Check(ids.GraveCount == 0, "the stale entry is purged");
+        // The cap: MaxGrave forgotten handles held, the earliest dropped first.
+        var many = new EntityIds();
+        for (int h = 1; h <= EntityIds.MaxGrave + 10; h++) many.IdFor(h, 0);
+        many.KeepOnly(new int[0], 0);
+        Check(many.GraveCount == EntityIds.MaxGrave, "graveyard capped at " + EntityIds.MaxGrave + ": " + many.GraveCount);
+        Check(many.IdFor(11, 1) != 0 && many.IdFor(1, 1) != 11, "the oldest fell out, a recent one waits");
+        // A reclaimed id is never one another handle holds.
+        var clash = new EntityIds();
+        ushort first = clash.IdFor(1, 0);
+        clash.KeepOnly(new int[0], 0);
+        ushort other = clash.IdFor(2, 1);
+        Check(clash.IdFor(1, 2) == first && first != other, "reclaim only when free");
+    }
+
+    static void ActionExtra()
+    {
+        var bytes = Protocol.ActionPacket(new GuestAction { Seq = 9, Kind = ActionKind.Taken, EntityId = 42, Extra = 7 }, 2);
+        var a = Protocol.Read(bytes, bytes.Length);
+        Check(a != null && a.Action.Kind == ActionKind.Taken && a.Action.EntityId == 42 && a.Action.Extra == 7, "taken with the follower's own id");
+        // As a version before Extra wrote it: the same packet without the two bytes.
+        var full = Protocol.ActionPacket(new GuestAction { Seq = 9, Kind = ActionKind.Hogtie, EntityId = 42 }, 2);
+        var old = new byte[full.Length - 2];
+        System.Array.Copy(full, old, old.Length);
+        var o = Protocol.Read(old, old.Length);
+        Check(o != null && o.Action.Kind == ActionKind.Hogtie && o.Action.EntityId == 42 && o.Action.Extra == 0, "old format reads, Extra 0");
+    }
+
+    static void AdoptionPick()
+    {
+        var cands = new System.Collections.Generic.List<AdoptCandidate>
+        {
+            new AdoptCandidate { Handle = 11, Model = 0xAAAA, Position = new Vec3(3, 0, 0) },
+            new AdoptCandidate { Handle = 12, Model = 0xBBBB, Position = new Vec3(1, 0, 0) },   // wrong model, nearer
+            new AdoptCandidate { Handle = 13, Model = 0xAAAA, Position = new Vec3(2, 0, 0) },   // same model, nearer than 11
+            new AdoptCandidate { Handle = 14, Model = 0xAAAA, Position = new Vec3(30, 0, 0) },  // too far
+        };
+        Check(Adoption.Pick(cands, 0xAAAA, new Vec3(0, 0, 0)) == 13, "the nearest of the same model");
+        Check(Adoption.Pick(cands, 0xBBBB, new Vec3(0, 0, 0)) == 12, "another model's own match");
+        Check(Adoption.Pick(cands, 0xCCCC, new Vec3(0, 0, 0)) == 0, "no model match: nobody");
+        Check(Adoption.Pick(cands, 0xAAAA, new Vec3(100, 0, 0)) == 0, "all too far: nobody");
+        Check(Adoption.Pick(new System.Collections.Generic.List<AdoptCandidate>(), 0xAAAA, new Vec3(0, 0, 0)) == 0, "empty");
+    }
+
+    static void MigrationRules()
+    {
+        Check(Migration.Migratable(true, false, false, false), "an alive human ambient ped on foot migrates");
+        Check(!Migration.Migratable(false, false, false, false) && !Migration.Migratable(true, true, false, false)
+              && !Migration.Migratable(true, false, true, false) && !Migration.Migratable(true, false, false, true),
+              "animals, the dead, riders and mission people never migrate");
+
+        var t = new MigrationTable();
+        var ents = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<ushort, Vec3>> { new System.Collections.Generic.KeyValuePair<ushort, Vec3>(10, new Vec3(100, 0, 0)) };
+        var followers = new System.Collections.Generic.Dictionary<byte, Vec3> { { 2, new Vec3(100, 0, 0) }, { 3, new Vec3(103, 0, 0) } };
+        var grant = t.Evaluate(ents, followers, new Vec3(120, 0, 0), 1000);
+        Check(grant.HasValue && grant.Value.id == 10 && grant.Value.guest == 2, "the nearest follower gets the grant");
+        Check(!t.IsOut(10) && !t.Evaluate(ents, followers, new Vec3(120, 0, 0), 1100).HasValue,
+              "granted but not taken: still streamed (the follower's copy must stay), not granted again");
+        Check(t.Expired(1000 + Migration.GrantTtlMs - 1).Count == 0, "still within the wait");
+        t.Taken(10, 2, 1200);
+        Check(t.IsOut(10) && t.HolderOf(10) == 2 && t.Expired(1200 + 2 * Migration.GrantTtlMs).Count == 0, "taken: out of the stream, no lapse");
+        t.Returned(10, 2000);
+        Check(!t.IsOut(10) && !t.Evaluate(ents, followers, new Vec3(120, 0, 0), 3000).HasValue, "handed back: the cooldown holds it");
+        Check(t.Evaluate(ents, followers, new Vec3(120, 0, 0), 2000 + Migration.CooldownMs + 1).HasValue, "after the cooldown it can go out again");
+        t.Taken(10, 2, 8000);
+        Check(t.DropGuest(2, 9000).Count == 1 && !t.IsOut(10), "a guest gone: its loans come back");
+        // A grant that lapses: a cooldown, then it can be granted again.
+        var lapsed = new MigrationTable();
+        Check(lapsed.Evaluate(ents, followers, new Vec3(120, 0, 0), 1000).HasValue, "granted");
+        Check(lapsed.Expired(1000 + Migration.GrantTtlMs + 1).Count == 1 && !lapsed.IsOut(10), "never taken: the grant lapses");
+        Check(!lapsed.Evaluate(ents, followers, new Vec3(120, 0, 0), 1000 + Migration.GrantTtlMs + 2).HasValue, "a lapsed grant cools down too");
+
+        // The owner in the brawl itself: no migration.
+        var own = new MigrationTable();
+        Check(!own.Evaluate(ents, followers, new Vec3(101, 0, 0), 1000).HasValue, "the owner this close keeps it");
+        // Nobody in reach: no migration.
+        var far = new MigrationTable();
+        Check(!far.Evaluate(ents, new System.Collections.Generic.Dictionary<byte, Vec3> { { 2, new Vec3(108, 0, 0) } }, new Vec3(120, 0, 0), 1000).HasValue, "out of melee reach: stays");
+        // The cap.
+        var cap = new MigrationTable();
+        var many = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<ushort, Vec3>>();
+        for (ushort i = 1; i <= 6; i++) many.Add(new System.Collections.Generic.KeyValuePair<ushort, Vec3>(i, new Vec3(i * 20, 0, 0)));
+        var near = new System.Collections.Generic.Dictionary<byte, Vec3> { { 2, new Vec3(0, 0, 0) } };
+        for (ushort i = 1; i <= 6; i++) near[2] = new Vec3(i * 20, 0, 0);   // stand next to each in turn
+        int granted = 0;
+        for (int round = 0; round < 6; round++)
+        {
+            near[2] = new Vec3((round + 1) * 20, 0, 0);
+            if (cap.Evaluate(many, near, new Vec3(-50, 0, 0), 1000).HasValue) granted++;
+        }
+        Check(granted == Migration.MaxOut && cap.BusyCount == Migration.MaxOut, "at most " + Migration.MaxOut + " out: " + granted);
+    }
+
+    static void CompanionAssign()
+    {
+        var pairs = Companion.Assign(new byte[] { 5, 2 }, new[] { 40, 17, 23 });
+        Check(pairs.Count == 2 && pairs[0].Key == 2 && pairs[0].Value == 17 && pairs[1].Key == 5 && pairs[1].Value == 23,
+              "lowest guest id takes the lowest handle, in order: " + string.Join(",", pairs));
+        Check(Companion.Assign(new byte[] { 1, 2, 3 }, new[] { 9 }).Count == 1, "more guests than companions: one plays");
+        Check(Companion.Assign(new byte[0], new[] { 9 }).Count == 0 && Companion.Assign(new byte[] { 1 }, new int[0]).Count == 0, "nobody, nothing");
+    }
+
 
     static Candidate C(int h, float x, int mount = 0, bool dead = false, bool hostile = false) =>
         new Candidate { Handle = h, Position = new Vec3(x, 0, 0), MountHandle = mount, Dead = dead, Hostile = hostile };
@@ -3664,6 +3793,7 @@ static class NetTests
         Check(SpectateOrder.Next(new byte[0], 0, any) == 0, "nobody there");
         Check(SpectateOrder.Next(new byte[] { 0, 3, 3 }, 0, any) == 3, "no id 0, no repeats");
     }
+
     // ---- shared slow motion ----
     static void SlowMoRules()
     {

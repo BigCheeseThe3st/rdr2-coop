@@ -2,6 +2,8 @@
 Description=RDR2 Co-op dedicated room on UDP %i (started from Discord by rooms_agent.py)
 
 [Service]
+# The room list takes the address an announce comes from, so rooms must announce over IPv4
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 Type=simple
 EnvironmentFile=%h/.config/rdr2coop-rooms/%i.env
 ExecStart=/usr/bin/python3 %h/rdr2coop-rooms/relay.py --port %i --password-file %h/.config/rdr2coop-rooms/%i.pass --name ${ROOM_NAME} --public --status-file %h/.cache/rdr2coop-rooms/%i.json

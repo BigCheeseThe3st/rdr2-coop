@@ -255,17 +255,17 @@ def write_status(path, relay, empty_since, now):
     os.replace(tmp, path)
 
 
-def serve(port, password, bind="0.0.0.0", name="RDR2 Co-op server", list_server=None, status_file=None):
+def serve(port, password, bind="0.0.0.0", name="RDR2 Co-op server", list_server=None, status_file=None, list_key=None):
     relay = Relay(password, log=lambda m: print(time.strftime("%H:%M:%S"), m, flush=True), name=name)
     stop = threading.Event()
     if list_server:   # player counts are read without a lock: a stale count for a minute is fine
-        threading.Thread(target=keep_listed, args=(list_server, name, port, relay, stop), daemon=True).start()
+        threading.Thread(target=keep_listed, args=(list_server, name, port, relay, stop, list_key), daemon=True).start()
     try:
         run(relay, port, bind, status_file)
     finally:
         stop.set()
         if list_server:
-            announce(list_server, "/v1/remove", {"port": port})
+            announce(list_server, "/v1/remove", {"port": port}, list_key)
 
 
 def run(relay, port, bind, status_file=None):
@@ -301,12 +301,15 @@ def run(relay, port, bind, status_file=None):
                     pass
 
 
-def announce(list_server, path, body):
+def announce(list_server, path, body, key=None):
     """POST to the online room list; None when done, else why not."""
+    headers = {"Content-Type": "application/json",
+               # Cloudflare refuses Python's default user agent (error 1010)
+               "User-Agent": f"rdr2coop-relay/{VERSION}"}
+    if key:   # the dedicated-server machine's key lifts the list's per-address limit
+        headers["X-Announce-Key"] = key
     req = urllib.request.Request(list_server.rstrip("/") + path, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json",
-                                          # Cloudflare refuses Python's default user agent (error 1010)
-                                          "User-Agent": f"rdr2coop-relay/{VERSION}"}, method="POST")
+                                 headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=10):
             return None
@@ -316,11 +319,11 @@ def announce(list_server, path, body):
         return str(e)
 
 
-def keep_listed(list_server, name, port, relay, stop):
+def keep_listed(list_server, name, port, relay, stop, key=None):
     last = ""
     while True:
         err = announce(list_server, "/v1/announce", {"name": name, "port": port, "players": len(relay.players),
-                                                      "max": MAX_PLAYERS, "version": VERSION})
+                                                      "max": MAX_PLAYERS, "version": VERSION}, key)
         if err != last:
             print(time.strftime("%H:%M:%S"), f"listed online as '{name}'" if err is None else f"couldn't list online: {err}", flush=True)
             last = err
@@ -335,6 +338,8 @@ def main():
     ap.add_argument("--name", default="RDR2 Co-op server", help="room name in the server browser")
     ap.add_argument("--public", action="store_true", help="list the room in the online server browser")
     ap.add_argument("--list-server", default=DEFAULT_LIST_SERVER, help="online room list URL")
+    ap.add_argument("--list-key", default=os.environ.get("ROOM_LIST_KEY"),
+                    help="the list server's announce key (default: the ROOM_LIST_KEY environment variable)")
     ap.add_argument("--status-file", help="write who's in the room to this JSON file every few seconds")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--password")
@@ -346,7 +351,7 @@ def main():
     if a.public and not a.list_server:
         sys.exit("--public needs --list-server URL (the online room list)")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # service stop: still leave the online list
-    serve(a.port, password, a.bind, a.name, a.list_server if a.public else None, a.status_file)
+    serve(a.port, password, a.bind, a.name, a.list_server if a.public else None, a.status_file, a.list_key)
 
 
 if __name__ == "__main__":

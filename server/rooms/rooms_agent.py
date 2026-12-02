@@ -12,6 +12,9 @@ Only outgoing HTTPS: nothing reaches this Pi from the internet except the room p
 Config (~/.config/rdr2coop-rooms/config.json, mode 600):
   {"url": "https://...workers.dev", "secret": "...", "ports": [27461, 27462, 27463, 27464],
    "idle_minutes": 30, "max_hours": 12}
+The room list's announce key goes in ~/.config/rdr2coop-rooms/list-key (one line, mode 600):
+every room announces from this machine's one address, which is over the list's per-address
+limit without the key (the 4th room on never appears in game).
 """
 import json
 import os
@@ -37,6 +40,14 @@ def load(path, default):
         return default
 
 
+def load_key():
+    try:
+        with open(os.path.join(CONF_DIR, "list-key")) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
 def save(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -50,7 +61,7 @@ def clean_name(name):
     return name[:30] or "Co-op room"
 
 
-def write_room_files(port, name, password):
+def write_room_files(port, name, password, list_key=None):
     os.makedirs(CONF_DIR, exist_ok=True)
     old = os.umask(0o077)
     try:
@@ -59,6 +70,8 @@ def write_room_files(port, name, password):
         with open(os.path.join(CONF_DIR, f"{port}.env"), "w") as f:
             # systemd EnvironmentFile: one line, the name quoted (the unit passes it as one argument)
             f.write('ROOM_NAME="%s (dedicated)"\n' % clean_name(name).replace('"', "'"))
+            if list_key:   # relay.py reads it as ROOM_LIST_KEY and sends it with its announces
+                f.write("ROOM_LIST_KEY=%s\n" % list_key)
     finally:
         os.umask(old)
 
@@ -102,7 +115,7 @@ def start(job, rooms, ports):
     if free_mb() < MIN_FREE_MB:
         return {"id": job["id"], "ok": False, "why": "the server machine is short of memory right now, try again later"}
     port = free[0]
-    write_room_files(port, job.get("name"), password)
+    write_room_files(port, job.get("name"), password, load_key())
     res = unit("start", port)
     if res.returncode != 0:
         remove_room_files(port)
@@ -137,6 +150,29 @@ def housekeeping(rooms, conf):
     return ended
 
 
+def ensure_keys(rooms):
+    """Rooms started before the list key existed lack it in their env file: add it, and restart
+    rooms with nobody in them so they announce with it (the list's per-address limit hides them
+    otherwise). An occupied room is left alone: it already holds its list slot."""
+    key = load_key()
+    if not key:
+        return
+    for port in list(rooms):
+        env = os.path.join(CONF_DIR, f"{port}.env")
+        try:
+            with open(env) as f:
+                text = f.read()
+        except OSError:
+            continue
+        if "ROOM_LIST_KEY=" in text:
+            continue
+        with open(env, "a") as f:
+            f.write("ROOM_LIST_KEY=%s\n" % key)
+        if room_status(port).get("players", 0) == 0:
+            print(f"restarting room {port} so it lists with the announce key", flush=True)
+            unit("restart", port)
+
+
 def call(conf, method, path, body=None):
     req = urllib.request.Request(conf["url"].rstrip("/") + path, method=method,
                                  data=None if body is None else json.dumps(body).encode(),
@@ -167,6 +203,7 @@ def main():
                 else:
                     results.append({"id": job.get("id"), "ok": False, "why": "nothing to stop"})
             ended = housekeeping(rooms, conf)
+            ensure_keys(rooms)
             save(STATE, rooms)
             report = {"results": results,
                       "ended": [{"port": int(p), "owner": (r or {}).get("owner"), "name": (r or {}).get("name"), "why": w} for p, r, w in ended],
