@@ -28,6 +28,8 @@ static class NetTests
         Run("extrapolation is capped", ExtrapolationCapped);
         Run("mounting snaps instead of blending", MountSnaps);
         Run("ride double: passengers are sent on foot, only riders carry", RideDoubleRules);
+        Run("ride double: the horse we sit on rides their way (no corner cut), catches up, stands with them, moves up only when lost or stuck", RideDoubleTrail);
+        Run("ride double: a passenger stays on through glitches, goes back on after a fall, gets off only when asked or the rider does", RideDoubleSeat);
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
         Run("ini reader handles the shipped settings file", IniShippedFile);
@@ -2168,6 +2170,162 @@ static class NetTests
         var wire = Protocol.State(p);
         var back = Protocol.Read(wire, wire.Length).State;
         Check(back.RidingWith == 3 && !back.Mounted && back.MountModel == 0, "a passenger's state crosses the wire as it is");
+        Check(Riding.HoldSeat(0) && Riding.HoldSeat(Riding.GlitchMs - 1) && !Riding.HoldSeat(Riding.GlitchMs) && !Riding.HoldSeat(-1),
+              "the rider's stand-in stays in the saddle through a short 'on foot' only");
+        Check(Riding.CanSeatBehind(20f) && !Riding.CanSeatBehind(30f), "a passenger's stand-in goes back behind the rider within 25 m");
+    }
+
+    static RideTrail Trail(params (float x, float y)[] points)
+    {
+        var t = new RideTrail();
+        foreach (var p in points) t.Add(new Vec3(p.x, p.y, 0));
+        return t;
+    }
+
+    static (float x, float y)[] Line(float x0, float y0, float x1, float y1, float step = 1f)
+    {
+        int n = (int)Math.Round(Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) / step);
+        return Enumerable.Range(0, n + 1).Select(i => (x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n)).ToArray();
+    }
+
+    static void RideDoubleTrail()
+    {
+        // Straight on, 15 m behind at a gallop: along the way, flat out, a little faster.
+        var straight = Trail(Line(0, 0, 20, 0));
+        var p = straight.Plan(new Vec3(5, 0, 0), new Vec3(10, 0, 0));
+        Near(p.Behind, 15f, "15 m behind along the way");
+        Check(p.Target.X > 5f && p.Target.X < 20f && Math.Abs(p.Target.Y) < 0.01f, $"rides along the way: {p.Target}");
+        Check(p.Gait == 3f && p.Rate > 1f && p.Rate <= 1.3f, $"gallops, a little faster: gait {p.Gait}, rate {p.Rate}");
+
+        // Round a corner: 10 m before it, the horse rides for the corner, not across to them.
+        var corner = Trail(Line(0, 0, 20, 0).Concat(Line(20, 0, 20, 20).Skip(1)).ToArray());
+        p = corner.Plan(new Vec3(10, 0, 0), new Vec3(0, 8, 0));
+        Near(p.Behind, 30f, "30 m behind round the corner");
+        Check(Math.Abs(p.Target.Y) < 0.01f && p.Target.X > 10f && p.Target.X <= 20f, $"no corner cut: {p.Target}");
+        Near(p.Gap, (float)Math.Sqrt(10 * 10 + 20 * 20), "the straight gap is kept for the catch-up", 0.05f);
+
+        // At their heels: just ahead of them, their pace.
+        p = straight.Plan(new Vec3(19.5f, 0, 0), new Vec3(8, 0, 0));
+        Near(p.Behind, 0.5f, "half a metre behind");
+        Near(p.Target.X, 20f + 8f * RideTrail.Lead, "aims a little ahead of them");
+        Check(p.Gait == 2f && Math.Abs(p.Rate - 1f) < 0.05f, $"their gait (a canter at 8 m/s): {p.Gait}, rate {p.Rate}");
+
+        // Past them: one gait down, slower.
+        p = straight.Plan(new Vec3(23, 0, 0), new Vec3(8, 0, 0));
+        Check(p.Behind < -2f && p.Gait == 1f && p.Rate < 1f, $"ahead: {p.Behind} m, gait {p.Gait}, rate {p.Rate}");
+
+        // A few metres behind at a walk: a canter to catch up.
+        p = straight.Plan(new Vec3(13, 0, 0), new Vec3(1.5f, 0, 0));
+        Check(p.Gait == 2f, $"7 m behind at a walk: canters ({p.Gait})");
+
+        // They stopped: stand beside them, else walk (or canter, a way off) up to where they are.
+        Check(straight.Plan(new Vec3(19, 0, 0), new Vec3(0, 0, 0)).Gait == 0f, "stopped together: stands");
+        p = straight.Plan(new Vec3(17, 0, 0), new Vec3(0, 0, 0));
+        Check(p.Gait == 1f && p.Target.X == 20f, $"stopped 3 m off: walks up ({p.Gait}, {p.Target})");
+        Check(straight.Plan(new Vec3(10, 0, 0), new Vec3(0, 0, 0)).Gait == 2f, "stopped 10 m off: canters up");
+
+        // Off the way (a horse made anew somewhere else): straight for them.
+        p = straight.Plan(new Vec3(5, 30, 0), new Vec3(8, 0, 0));
+        Near(p.Behind, p.Gap, "off the way: behind is the straight gap");
+        Near(p.Target.X, 20f + 8f * RideTrail.Lead, "off the way: aims at them");
+
+        // A way that crossed itself: the latest pass counts, not the first lap.
+        var loop = Trail(Line(0, 0, 10, 0).Concat(Line(10, 0, 10, 5).Skip(1)).Concat(Line(10, 5, 0, 5).Skip(1))
+                         .Concat(Line(0, 5, 0, 0).Skip(1)).Concat(Line(0, 0, 6, 0).Skip(1)).ToArray());
+        p = loop.Plan(new Vec3(3, 0, 0), new Vec3(8, 0, 0));
+        Check(p.Behind < 4f, $"on the second lap: {p.Behind} m behind");
+
+        // Moved (a teleport, fast travel): the old way goes. A long ride keeps only the last 150 m.
+        straight.Add(new Vec3(500, 0, 0));
+        Check(straight.Count == 1, "a jump starts the way again");
+        var longRide = Trail(Line(0, 0, 300, 0));
+        Check(longRide.Count == RideTrail.MaxPoints, $"capped: {longRide.Count}");
+        Check(new RideTrail().Plan(new Vec3(1, 2, 3), new Vec3(5, 0, 0)).Gait == 0f, "no way yet: nothing to ride for");
+
+        // Moved up to them: at once when lost, after 3 s far behind, after 4 s stuck; never while riding it closes.
+        var c = new RideCatchUp();
+        Check(c.Snap(10f, RideCatchUp.Lost + 1f, 5f, 0), "lost: at once");
+        Check(!c.Snap(45f, 50f, 9f, 0) && !c.Snap(45f, 50f, 9f, 2999) && c.Snap(45f, 50f, 9f, 3000), "far behind for 3 s");
+        Check(!c.Snap(45f, 50f, 9f, 3100), "and the wait starts again after a move");
+        Check(!c.Snap(8f, 8f, 0f, 10000) && !c.Snap(8f, 8f, 0f, 13999) && c.Snap(8f, 8f, 0f, 14000), "stuck 8 m behind for 4 s");
+        Check(!c.Snap(8f, 8f, 0f, 20000) && !c.Snap(8f, 8f, 3f, 23000) && !c.Snap(8f, 8f, 0f, 24500), "moving again resets the stuck wait");
+        bool any = false;
+        for (long t = 30000; t < 60000; t += 100) any |= c.Snap(20f, 20f, 9f, t);
+        Check(!any, "20 m behind and riding: never moved");
+    }
+
+    static void RideDoubleSeat()
+    {
+        var rider = new PlayerState { Flags = StateFlags.Mounted };
+        var off = new PlayerState();
+        var thrown = new PlayerState { Pose = PoseFlags.Ragdoll };
+        var down = rider; down.Flags |= StateFlags.Downed;
+
+        // Getting on takes a moment; not on after a second: over.
+        var s = new RideSeat();
+        s.Start(0);
+        Check(s.Next(false, false, true, true, false, 0.5f, rider, 500) == SeatStep.Stay, "still getting on");
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, 1000) == SeatStep.End && !s.EverOn, "never got on");
+
+        // On, and a state or two of theirs without Mounted: we stay. When it lasts: off, tumbling if they were thrown.
+        s.Start(0);
+        Check(s.Next(true, false, true, true, false, 0.5f, rider, 100) == SeatStep.Stay, "on");
+        Check(s.Next(true, false, true, true, false, 0.5f, off, 200) == SeatStep.Stay, "their game says on foot once");
+        Check(s.Next(true, false, true, true, false, 0.5f, rider, 400) == SeatStep.Stay, "and mounted again");
+        Check(s.Next(true, false, true, true, false, 0.5f, off, 600) == SeatStep.Stay && s.Next(true, false, true, true, false, 0.5f, off, 1100) == SeatStep.Stay,
+              "a fresh glitch waits its own 600 ms");
+        Check(s.Next(true, false, true, true, false, 0.5f, off, 1200) == SeatStep.GetOff, "they got off: so do we");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        s.Next(true, false, true, true, false, 0.5f, thrown, 200);
+        Check(s.Next(true, false, true, true, false, 0.5f, thrown, 800) == SeatStep.Thrown, "thrown in their game: we tumble off");
+        Check(s.Next(false, true, true, true, true, 2f, thrown, 900) == SeatStep.End, "and once off, the ride is over");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(true, false, true, true, false, 0.5f, down, 200) == SeatStep.GetOff, "the rider down: off at once");
+
+        // Off without asking: straight back on, a few times, then given up.
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, true, true, true, 1f, rider, 200) == SeatStep.Reseat, "thrown off here alone: back on");
+        Check(s.Next(false, false, true, true, true, 1f, rider, 300) == SeatStep.Stay, "the last go still taking");
+        Check(s.Next(false, false, true, true, true, 1f, rider, 450) == SeatStep.Reseat
+              && s.Next(false, false, true, true, true, 1f, rider, 700) == SeatStep.Reseat
+              && s.Next(false, false, true, true, true, 1f, rider, 950) == SeatStep.Reseat, "again");
+        Check(s.Next(false, false, true, true, true, 1f, rider, 1200) == SeatStep.End, "a fifth go in 10 s: given up");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        for (int i = 0; i < 4; i++)
+        {
+            Check(s.Next(false, false, true, true, true, 1f, rider, 1000 + i * 2000) == SeatStep.Reseat, $"fall {i + 1}: back on");
+            s.Next(true, false, true, true, false, 0.5f, rider, 1100 + i * 2000);
+        }
+        Check(s.Next(false, false, true, true, true, 1f, rider, 12000) == SeatStep.Reseat, "falls spread out: the budget refills after 10 s");
+
+        // Not back on: the horse falling or rearing here (once it stands), the seat taken, or us far from it.
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, true, false, true, 1f, rider, 200) == SeatStep.Stay, "the horse here righting itself: wait");
+        Check(s.Next(false, false, true, true, true, 1f, rider, 1500) == SeatStep.Reseat, "standing again: back on");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, true, false, true, 1f, rider, 200) == SeatStep.Stay && s.Next(false, false, true, false, true, 1f, rider, 4200) == SeatStep.End,
+              "off 4 s without the horse standing: over");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, true, true, false, 1f, rider, 200) == SeatStep.End, "the seat taken: over");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, true, true, true, RideSeat.ReseatGap + 1f, rider, 200) == SeatStep.End, "taken away from the horse: over");
+
+        // Our own dismount: never put back. The horse gone here: over.
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(true, true, true, true, false, 0.5f, rider, 200) == SeatStep.Stay, "asked off, the game still taking us off");
+        Check(s.Next(false, true, true, true, true, 1f, rider, 300) == SeatStep.End, "asked off and off: over, not back on");
+        s.Start(0);
+        s.Next(true, false, true, true, false, 0.5f, rider, 100);
+        Check(s.Next(false, false, false, false, false, 1f, rider, 200) == SeatStep.End, "their horse gone here: over");
     }
 
     // ---- carrying ----

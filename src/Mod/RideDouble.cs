@@ -3,6 +3,8 @@
 // the rider. In our game their horse is their stand-in's (Puppet), so we send RidingWith = them
 // (Riding.AsPassenger) and their game sits our stand-in behind them on their real horse (Carry).
 // The game's dismount key or RideDouble again gets us off, and so does their getting off or leaving.
+// Nothing else does: whatever the horse here does, we're put straight back on (RideSeat), and that horse
+// rides the way they went (Puppet, RideTrail) instead of being snapped after them.
 // Seats as Rockstar's own scripts use them: -1 is the rider, 0 the seat behind (SET_PED_ONTO_MOUNT);
 // a ped comes off with _REMOVE_PED_FROM_MOUNT (TASK_DISMOUNT_ANIMAL differs in later ScriptHookRDR2DotNet builds).
 using System;
@@ -24,12 +26,14 @@ namespace RDR2Coop.Mod
 
         public Keys Key = Keys.None;             // [Keys] RideDouble
         public static byte With { get; private set; }   // whose horse we sit on, 0 = nobody's
-        int _horse;                              // their stand-in's horse, in our game
+        public static int Horse { get; private set; }   // their stand-in's horse we sit on, in our game (0: none)
+        static bool _leaving;                    // we asked to get off (or co-op moved us): never put back on
         string _withName = "";
         byte _near;                              // a partner whose horse we could get on now (looked for every 200 ms)
         int _nearHorse;
-        bool _takeMountKey, _keyPressed, _seated, _keyHeld;
-        long _lastLook, _onSince, _offAt;
+        bool _takeMountKey, _keyPressed, _keyHeld, _guarded;
+        long _lastLook, _offAt, _lastBackLog = -10000, _lastPutBackLog = -10000;
+        readonly RideSeat _seat = new RideSeat();
         // Partners whose stand-in we sat behind a rider here (on our horse, or another stand-in's), and when.
         readonly Dictionary<byte, (int horse, long at)> _carried = new Dictionary<byte, (int horse, long at)>();
 
@@ -61,11 +65,31 @@ namespace RDR2Coop.Mod
             if (!go || !Peds.Exists(_nearHorse)) return;   // (gone since the last look: the next one finds out)
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(me, false, true);
             PED.SET_PED_ONTO_MOUNT(me, _nearHorse, Seat, true);
-            With = _near; _horse = _nearHorse; _near = 0; _withName = Clean(link.NameOf(With));
-            PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(me, 1);   // never: at a canter the game threw the passenger off its partner's stand-in's horse (tested 30 Oct)
-            _onSince = _lastLook = now; _seated = false; _offAt = 0; _keyHeld = true;
+            With = _near; Horse = _nearHorse; _near = 0; _withName = Clean(link.NameOf(With));
+            Guard(me, true);
+            _lastLook = now; _offAt = 0; _keyHeld = true; _leaving = false;
+            _seat.Start(now);
             Screen.DisplaySubtitle($"Co-op: riding with {_withName} (dismount to get off)");
             CoopScript.Log($"ride double: behind {_withName}");
+        }
+
+        // While we ride behind someone: never knocked off (at a canter the game threw the passenger off its partner's
+        // stand-in's horse, tested 30 Oct), and no ragdoll of our own (a bump, a branch, a jump or a shot near the horse
+        // here would fall us out of the seat). The game's own again afterwards.
+        void Guard(int me, bool on)
+        {
+            if ((!on && !_guarded) || !Peds.Exists(me)) return;   // while on: set again at every look
+            _guarded = on;
+            PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(me, on ? 1 : 0);
+            PED.SET_PED_CAN_RAGDOLL(me, !on || !Extras.RideDoubleKeepOn);
+        }
+
+        // We're on their horse here (the stand-in's), and ride with them.
+        public static bool Seated(int horse)
+        {
+            if (horse == 0 || horse != Horse) return false;
+            int me = PLAYER.PLAYER_PED_ID();
+            return PED.IS_PED_ON_MOUNT(me) && PED.GET_MOUNT(me) == horse;
         }
 
         // The nearest partner's horse we could get on: them in the saddle, the seat behind free, us on foot
@@ -92,7 +116,10 @@ namespace RDR2Coop.Mod
         }
 
         // Behind someone. RideDouble's key gets us off at once; the game's dismount key after a moment, if the
-        // game hasn't let us down itself by then; their getting off, going down or leaving at once.
+        // game hasn't let us down itself by then. Their getting off (or being thrown, or going down), leaving, their
+        // horse going, our going down, a cutscene: off too. Anything else that takes us off (the horse here stumbling
+        // or rearing, a bump, the game's own reactions to a horse that isn't ours) puts us straight back on (RideSeat).
+        // Before, the horse here going ragdoll for a moment, or one state of theirs without Mounted, ended the ride.
         void WhileRiding(int me, bool down, IDictionary<byte, Puppet> puppets, Func<byte, PlayerState> stateOf, long now)
         {
             // The mount key that sat us behind them is still down for a few frames: on a horse the same key is the
@@ -104,39 +131,83 @@ namespace RDR2Coop.Mod
                 PAD.DISABLE_CONTROL_ACTION(0, DismountKey, false);
                 _keyHeld = PAD.IS_DISABLED_CONTROL_PRESSED(0, MountKey) || PAD.IS_DISABLED_CONTROL_PRESSED(0, DismountKey);
             }
-            else if (_keyPressed) { _keyPressed = false; Off(me); }
-            else if (_offAt == 0 && (PAD.IS_CONTROL_JUST_PRESSED(0, DismountKey) || PAD.IS_DISABLED_CONTROL_JUST_PRESSED(0, DismountKey))) _offAt = now + 1500;
+            else if (_keyPressed) { _keyPressed = false; _leaving = true; Off(me); }
+            else if (_offAt == 0 && !_leaving && (JustPressed(DismountKey) || JustPressed(MountKey))) { _offAt = now + 1500; _leaving = true; }   // ours to get off: never put back
             else if (_offAt != 0 && now >= _offAt) { _offAt = 0; Off(me); }
-            if (now - _lastLook < 200) return;
+
+            bool on = Seated(Horse);
+            if (on && now - _lastLook < 200) return;   // 5 times a second while on; every tick once off, so a fall is caught early
             _lastLook = now;
-            if (PED.GET_MOUNT(me) != _horse)
+
+            puppets.TryGetValue(With, out var p);
+            string why = down ? "we're down or busy" : ENTITY.IS_ENTITY_DEAD(me) ? "we died" : MissionProbe.InMissionScene ? "a mission scene"
+                       : Cutscenes.Playing ? "a cutscene" : p == null || !p.Exists ? "their stand-in went" : null;
+            if (why != null && !_leaving) { CoopScript.Log($"ride double: getting off {_withName}'s horse: {why}"); _leaving = true; Guard(me, false); Off(me); }
+            if (why == null && !_leaving && p.HorseHandle != Horse && Peds.Exists(p.HorseHandle))
             {
-                if (now - _onSince < 1000) return;   // still getting on
-                if (!_seated) Screen.DisplaySubtitle($"Co-op: couldn't get on {_withName}'s horse");
-                int on = PED.GET_MOUNT(me);
-                CoopScript.Log($"ride double: off {_withName}'s horse" + (_seated ? "" : " (never got on)") + $" (now on {on}, theirs {_horse} exists {Peds.Exists(_horse)}, their stand-in on it {(puppets.TryGetValue(With, out var sp) && PED.GET_MOUNT(sp.Handle) == _horse)})");
-                With = 0; _horse = 0; _offAt = 0;
-                PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(me, 0);   // the game's own again
-                return;
+                // Their horse made anew here (it went with us on it: LetGo): onto the new one.
+                CoopScript.Log($"ride double: {_withName}'s horse here was made anew ({Horse} -> {p.HorseHandle}): onto the new one");
+                Horse = p.HorseHandle;
+                on = false;
             }
-            _seated = true;
-            // The horse goes down (knocked over, tripped, shot) or its rider is thrown in their game: we come off too,
-            // tumbling as a rider would (never-knocked-off only holds while the ride is a ride). Not for a fall alone:
-            // a horse in the air over a fence or a drop counts as falling.
+
+            int horse = Horse;
+            bool there = Peds.Exists(horse) && !ENTITY.IS_ENTITY_DEAD(horse);
+            float gap = there ? Peds.Position(me).DistanceTo(Peds.Position(horse)) : float.MaxValue;
             var rs = stateOf(With);
-            string thrown = ENTITY.IS_ENTITY_DEAD(_horse) ? "their horse died" : PED.IS_PED_RAGDOLL(_horse) ? "their horse went down"
-                          : (rs.Pose & PoseFlags.Ragdoll) != 0 ? "they were thrown" : null;
-            if (thrown != null)
+            var step = _seat.Next(on, _leaving, there, there && !PED.IS_PED_RAGDOLL(horse), there && PED._IS_MOUNT_SEAT_FREE(horse, Seat), gap, rs, now);
+            switch (step)
             {
-                CoopScript.Log($"ride double: thrown off {_withName}'s horse: {thrown}");
-                PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(me, 0);
-                PED.SET_PED_TO_RAGDOLL(me, 1500, 3000, 0, false, false, null);   // the next look ends the ride
-                return;
+                case SeatStep.Stay:
+                    if (on && !_leaving) Guard(me, true);
+                    if (on && _leaving && _offAt == 0) Off(me);   // asked off, still on: again
+                    return;
+                case SeatStep.Reseat:
+                    if (!Extras.RideDoubleKeepOn) { End(me, "came off without asking (RideDoubleKeepOn=No: not put back)"); return; }
+                    if (now - _lastBackLog > 2000)
+                    {
+                        _lastBackLog = now;
+                        int stand = p != null ? p.Handle : 0;
+                        CoopScript.Log($"ride double: came off {_withName}'s horse without asking: back on (we ragdoll {PED.IS_PED_RAGDOLL(me)}, now on {PED.GET_MOUNT(me)}, "
+                                     + $"{gap:0.0} m from it, it moves {ENTITY.GET_ENTITY_SPEED(horse):0.0} m/s, their stand-in in its saddle {stand != 0 && PED.GET_MOUNT(stand) == horse}, "
+                                     + $"they're mounted {rs.Mounted}, pose {rs.Pose})");
+                    }
+                    TASK.CLEAR_PED_TASKS_IMMEDIATELY(me, false, true);
+                    PED.SET_PED_ONTO_MOUNT(me, horse, Seat, true);
+                    Guard(me, true);
+                    return;
+                case SeatStep.GetOff:
+                    CoopScript.Log($"ride double: getting off {_withName}'s horse: they got off (mounted {rs.Mounted}, flags {rs.Flags})");
+                    _leaving = true;
+                    Off(me);
+                    return;
+                case SeatStep.Thrown:
+                    // Their game threw them (their horse fell or died): we tumble off too, as a rider would.
+                    CoopScript.Log($"ride double: thrown off {_withName}'s horse: they were thrown");
+                    _leaving = true;
+                    Guard(me, false);
+                    Off(me);
+                    PED.SET_PED_TO_RAGDOLL(me, 1500, 3000, 0, false, false, null);
+                    return;
+                default:
+                    End(me, !there ? "their horse is gone here" : _leaving ? "we got off" : !_seat.EverOn ? "never got on"
+                          : $"came off and couldn't go back on ({gap:0.0} m from it, seat free {PED._IS_MOUNT_SEAT_FREE(horse, Seat)})");
+                    return;
             }
-            string why = down ? "we're down or busy" : MissionProbe.InMissionScene ? "a mission scene" : !puppets.TryGetValue(With, out var p) ? "their stand-in went"
-                       : p.HorseHandle != _horse ? $"their horse changed ({_horse} -> {p.HorseHandle})" : !Riding.CanCarry(stateOf(With)) ? $"their game says they can't carry (mounted {stateOf(With).Mounted}, flags {stateOf(With).Flags})" : null;
-            if (why != null) { CoopScript.Log($"ride double: getting off {_withName}'s horse: {why}"); Off(me); }   // the next look ends the ride
         }
+
+        // The ride is over: whatever took us off, the game's own rules for us again.
+        void End(int me, string why)
+        {
+            if (Seated(Horse)) Off(me);
+            Guard(me, false);
+            if (!_seat.EverOn) Screen.DisplaySubtitle($"Co-op: couldn't get on {_withName}'s horse");
+            else if (!_leaving) Screen.DisplaySubtitle($"Co-op: couldn't keep you on {_withName}'s horse");
+            CoopScript.Log($"ride double: off {_withName}'s horse ({why}; now on {PED.GET_MOUNT(me)})");
+            With = 0; Horse = 0; _offAt = 0; _leaving = false;
+        }
+
+        static bool JustPressed(uint control) => PAD.IS_CONTROL_JUST_PRESSED(0, control) || PAD.IS_DISABLED_CONTROL_JUST_PRESSED(0, control);
 
         // A partner's game says they sit behind st.RidingWith: put their stand-in in the seat behind that rider
         // here (on our own horse when it's us), or take it down once they've got off. True while it sits
@@ -153,16 +224,24 @@ namespace RDR2Coop.Mod
             int on = PED.GET_MOUNT(p.Handle);
             if (horse != 0 && on == horse) { _carried[id] = (horse, now); return true; }
             _carried.Remove(id);
-            if (c.horse != 0 && on == c.horse) PED._REMOVE_PED_FROM_MOUNT(p.Handle, true, false);   // off the last one: Follow walks it on
-            // Onto the horse they sit on now, unless its seat is taken or they're nowhere near it (a stale or bad state).
-            if (horse == 0 || !PED._IS_MOUNT_SEAT_FREE(horse, Seat) || Peds.Position(horse).DistanceTo(CoopScript.ToGame(st.Position)) > 10f) return false;
+            if (c.horse != 0)
+            {
+                PED.SET_PED_CAN_RAGDOLL(p.Handle, true);   // on foot again: falls and stumbles as their game has them
+                if (on == c.horse) PED._REMOVE_PED_FROM_MOUNT(p.Handle, true, false);   // off the last one: Follow walks it on
+            }
+            // Onto the horse they sit on now (again, if something here took it off), unless its seat is taken or
+            // they're nowhere near it (a stale or bad state). Their own horse here can trail ours by a few lengths.
+            if (horse == 0 || !PED._IS_MOUNT_SEAT_FREE(horse, Seat) || !Riding.CanSeatBehind(Peds.Position(horse).DistanceTo(CoopScript.ToGame(st.Position)))) return false;
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(p.Handle, false, true);
             PED.SET_PED_ONTO_MOUNT(p.Handle, horse, Seat, true);
+            PED.SET_PED_CAN_RAGDOLL(p.Handle, false);   // never knocked off (Puppet.Spawn), nor fallen off: their game decides
+            if (c.horse != 0 && now - _lastPutBackLog > 5000) { _lastPutBackLog = now; CoopScript.Log("ride double: a partner's stand-in came off the horse it sits behind on here: put back"); }
             _carried[id] = (horse, now);
             return true;
         }
 
         // A stand-in's horse is about to be deleted (they got off, left or changed horse): get us off it first.
+        // Not a ride's end by itself: a horse made anew for the same rider takes us on (WhileRiding).
         public static void LetGo(int horse)
         {
             if (!Extras.RideDouble || horse == 0) return;
@@ -175,6 +254,7 @@ namespace RDR2Coop.Mod
         // goes straight back to them, and would take us with it.
         public static int Mover(RDR2.Ped me)
         {
+            if (With != 0) _leaving = true;   // never put back on that horse afterwards
             if (!me.IsOnMount || me.CurrentMount == null) return me.Handle;
             if (With == 0) return me.CurrentMount.Handle;
             PED._REMOVE_PED_FROM_MOUNT(me.Handle, true, false);   // at once, as Rockstar's scripts do right before moving a rider
@@ -184,8 +264,12 @@ namespace RDR2Coop.Mod
         // What we send while behind someone: on foot, RidingWith set.
         public void Fill(ref PlayerState s) { if (With != 0) s = Riding.AsPassenger(s, With); }
 
-        // Session over: the stand-ins and their horses are gone (LetGo got us off ours first).
-        public void Clear() { if (With != 0) PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(PLAYER.PLAYER_PED_ID(), 0); With = 0; _horse = 0; _near = 0; _offAt = 0; _carried.Clear(); }
+        // Session over (or the mod stopping): the stand-ins and their horses are gone (LetGo got us off ours first).
+        public void Clear()
+        {
+            Guard(PLAYER.PLAYER_PED_ID(), false);
+            With = 0; Horse = 0; _near = 0; _offAt = 0; _leaving = false; _carried.Clear();
+        }
 
         static int MyMount() { int me = PLAYER.PLAYER_PED_ID(); return PED.IS_PED_ON_MOUNT(me) ? PED.GET_MOUNT(me) : 0; }
 

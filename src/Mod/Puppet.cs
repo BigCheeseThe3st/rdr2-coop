@@ -24,11 +24,16 @@ namespace RDR2Coop.Mod
         bool _standing, _horseStanding;
         // Our player sitting behind this stand-in (ride double): the game threw them off within a second or two when
         // the horse itself was given orders (29 Oct, both ways round). [Testing] RideDoubleSteer picks how the horse
-        // is moved then: "rider" orders the stand-in in the saddle (as the game does with a gang member and a passenger),
-        // "horse" the old way, "none" not at all. RideDoubleGroup=Yes also puts the stand-in in our group meanwhile.
+        // is moved then: "rider" (the default) orders the stand-in in the saddle along the way the rider went
+        // (RideTrail; as the game does with a gang member and a passenger), "horse" the old way (orders and snaps
+        // for the horse itself), "none" not at all (it stands while they ride off). RideDoubleGroup=Yes also puts
+        // the stand-in in our group meanwhile (off by default: a group member's own following fights the steering).
         public static string CarrySteer = "rider";
         public static bool CarryGroup;
         bool _carrying;
+        readonly RideTrail _trail = new RideTrail();
+        readonly RideCatchUp _catchUp = new RideCatchUp();
+        long _offSaddleSince = -1;
         bool _wasMounted;
         bool _catchHits;
         readonly PuppetAim _aim = new PuppetAim();   // their aim and shots (AimShots.cs)
@@ -119,6 +124,7 @@ namespace RDR2Coop.Mod
         public void Follow(PlayerState s, long now, int vehicle)
         {
             if (!Exists || Cutscenes.Scripted.Contains(_ped)) return;   // playing the host in a cutscene here
+            SetCarrying(_horse != 0 && RideDouble.Horse == _horse);   // our player rides behind it (also while briefly off, going back on)
             if (WaitingHorses.TimeUp(_horse)) DeleteHorse();   // their horse waited ten minutes unridden
             _aim.ShowShots(_ped, s, now);
             if ((s.Flags & StateFlags.Downed) != 0)
@@ -144,7 +150,14 @@ namespace RDR2Coop.Mod
                 TASK.CLEAR_PED_TASKS_IMMEDIATELY(_ped, false, true);
                 _lastTaskMs = 0;
             }
-            if (s.Mounted) { FollowMounted(s, now); return; }
+            if (s.Mounted) { _offSaddleSince = -1; FollowMounted(s, now); return; }
+            // Out of the saddle in their game with our player behind: a state or two of that (a stumble, a late packet)
+            // is ridden through; if it lasts, our player's seat (RideDouble) takes them off first.
+            if (_carrying && _wasMounted)
+            {
+                if (_offSaddleSince < 0) _offSaddleSince = now;
+                if (Riding.HoldSeat(now - _offSaddleSince)) return;
+            }
             if (_wasMounted) Dismount();
             // One order at a time on foot: their scenario (they stand still by it), else a move that has
             // started, else their aim, else plain following. Skipping stance and aim meanwhile is safe: both reset after a pause.
@@ -181,27 +194,65 @@ namespace RDR2Coop.Mod
                 PED.SET_PED_ONTO_MOUNT(_ped, _horse, -1, true);
                 _wasMounted = true;
             }
-            int me = PLAYER.PLAYER_PED_ID();
-            bool carrying = PED.IS_PED_ON_MOUNT(me) && PED.GET_MOUNT(me) == _horse;
-            if (carrying != _carrying)
-            {
-                _carrying = carrying;
-                _lastTaskMs = 0;
-                if (CarryGroup)
-                {
-                    if (carrying) PED.SET_PED_AS_GROUP_MEMBER(_ped, PLAYER.GET_PLAYER_GROUP(PLAYER.PLAYER_ID()));
-                    else PED.REMOVE_PED_FROM_GROUP(_ped);
-                }
-                CoopScript.Log($"ride double: our player {(carrying ? "sits behind" : "left")} a partner's stand-in (steer {CarrySteer}{(CarryGroup ? ", in our group" : "")})");
-            }
-            if (carrying && CarrySteer == "none") return;
-            if (carrying && CarrySteer == "rider") { _lastTaskMs = Peds.SteerRider(_ped, s.MountPosition, s.Velocity, s.MountHeading, _lastTaskMs, ref _horseStanding, now); return; }
+            _trail.Add(s.MountPosition);
+            if (_carrying && CarrySteer == "none") return;
+            if (_carrying && CarrySteer == "rider") { RideWithUs(s, now); return; }
             _lastTaskMs = Peds.Steer(_horse, s.MountPosition, s.Velocity, s.MountHeading, true, _lastTaskMs, ref _horseStanding, now);
+        }
+
+        // Our player sits behind this stand-in: its horse rides along the way they went (RideTrail), a little faster
+        // or slower to keep up, never straight across what the real horse went round. It's moved up to them only when
+        // riding can't do it (RideCatchUp: far behind, or stuck), with us on it; it's on our screen, so that shows.
+        void RideWithUs(PlayerState s, long now)
+        {
+            var plan = _trail.Plan(CoopScript.ToNet(Peds.Position(_horse)), s.Velocity);
+            if (_catchUp.Snap(plan.Behind, plan.Gap, ENTITY.GET_ENTITY_SPEED(_horse), now) && RideDouble.Seated(_horse))
+            {
+                CoopScript.Log($"ride double: the horse we sit on was {plan.Behind:0} m behind its rider's way ({plan.Gap:0} m from them): moved up to them with us on it");
+                ENTITY._SET_ENTITY_COORDS_AND_HEADING(_horse, CoopScript.ToGame(s.MountPosition), s.MountHeading, false, false, false);
+                _trail.Clear();
+                _trail.Add(s.MountPosition);
+                _lastTaskMs = 0;
+                return;
+            }
+            PED.SET_PED_MOVE_RATE_OVERRIDE(_horse, plan.Rate);
+            _lastTaskMs = Peds.SteerRider(_ped, CoopScript.ToGame(plan.Target), s.MountHeading, plan.Gait, _lastTaskMs, ref _horseStanding, now);
+        }
+
+        // Our player sits behind this stand-in (ride double), or no longer does.
+        void SetCarrying(bool on)
+        {
+            if (on == _carrying) return;
+            _carrying = on;
+            _lastTaskMs = 0;
+            _catchUp.Reset();
+            GuardHorse(on);
+            PED.SET_PED_CAN_RAGDOLL(_ped, !on);   // no fall from the saddle here that their game didn't have
+            if (CarryGroup)
+            {
+                if (on) PED.SET_PED_AS_GROUP_MEMBER(_ped, PLAYER.GET_PLAYER_GROUP(PLAYER.PLAYER_ID()));
+                else PED.REMOVE_PED_FROM_GROUP(_ped);
+            }
+            CoopScript.Log($"ride double: our player {(on ? "sits behind" : "left")} a partner's stand-in (steer {CarrySteer}{(CarryGroup ? ", in our group" : "")})");
+        }
+
+        // The horse under it while our player sits behind: no stumbles or falls of its own here (one threw the
+        // passenger), never bucks or refuses a rider it doesn't know, never kicks; its own pace back afterwards.
+        void GuardHorse(bool on)
+        {
+            if (!Peds.Exists(_horse)) return;
+            PED.SET_PED_CAN_RAGDOLL(_horse, !on);
+            PED.SET_PED_MOVE_RATE_OVERRIDE(_horse, 1f);
+            if (!on) return;
+            PED._SET_MOUNT_SECURITY_ENABLED(_horse, false);
+            PLAYER.SET_MIN_TIME_BEFORE_HORSE_BUCKING(_horse, 10 * 60 * 1000);
+            PED.SET_PED_CONFIG_FLAG(_horse, 471, true);   // never kicks (as WaitingHorses)
         }
 
         void Dismount()
         {
             _wasMounted = false;
+            _offSaddleSince = -1;
             bool waits = Visuals.Horses && Peds.Exists(_horse);   // their horse stays where they left it
             if (waits) WaitingHorses.Leave(_ped, _horse);
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(_ped, false, true);
@@ -216,6 +267,7 @@ namespace RDR2Coop.Mod
             Peds.Delete(_horse);
             _horse = 0;
             _horseModel = 0;
+            _trail.Clear();
         }
 
         public unsafe void Delete()

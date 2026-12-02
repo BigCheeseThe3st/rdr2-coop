@@ -74,6 +74,7 @@ namespace RDR2Coop.Mod
         public static bool Waypoint = true;    // partners' map waypoints shown on your map
         public static bool PartyList = true;   // who's in the session, their health, who's down, how far
         public static bool RideDouble = true;  // sit behind a partner on their horse
+        public static bool RideDoubleKeepOn = true;   // ride double: a fall from the partner's horse puts you back on (src/Net/RideDouble.cs RideSeat)
         public static bool Ping = true;        // a 'look here' marker for your partners
         public static bool GiveMoney = true;   // hand a partner some of your cash
         public static bool Scoreboard = true;  // the session's kills, wins and winnings
@@ -82,7 +83,7 @@ namespace RDR2Coop.Mod
 
         public static void Load(Ini ini)
         {
-            Chat = On(ini, "Chat"); Waypoint = On(ini, "Waypoint"); PartyList = On(ini, "PartyList"); RideDouble = On(ini, "RideDouble");
+            Chat = On(ini, "Chat"); Waypoint = On(ini, "Waypoint"); PartyList = On(ini, "PartyList"); RideDouble = On(ini, "RideDouble"); RideDoubleKeepOn = On(ini, "RideDoubleKeepOn");
             Ping = On(ini, "Ping"); GiveMoney = On(ini, "GiveMoney"); Scoreboard = On(ini, "Scoreboard"); Spectate = On(ini, "Spectate"); EmoteMenu = On(ini, "EmoteMenu");
         }
 

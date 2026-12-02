@@ -170,6 +170,8 @@ IN GAME
   RDR2Coop.ini changes the key).
   Next to a partner on their horse, F (the mount button) sits you behind them;
   dismount to get off. RideDouble= under [Keys] gives it a key of its own.
+  You stay on while they ride (a stumble of the horse in your game puts you
+  back on); RideDoubleKeepOn=No in RDR2Coop.ini lets any fall end the ride.
 
 ENRAGE (optional, host only)
   The unofficial enRage co-op patch comes with the mod, and the mod applies it
