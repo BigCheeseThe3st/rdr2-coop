@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Doors the host opens now open for partners too (#45: the motel room in
+  Valentine, a store's back room): a door that was unlocked but left shut on a
+  partner's screen swings open like the host's, and a door the host's game lets
+  go of (a mission or robbery done with it) is unlocked for partners instead of
+  staying locked, so nobody walks through a shut door. The log says
+  "doors: door ... swings open here too" or "... unlocked here too" for each one.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

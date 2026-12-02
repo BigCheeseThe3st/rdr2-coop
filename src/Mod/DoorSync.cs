@@ -35,6 +35,8 @@ namespace RDR2Coop.Mod
             public int Applied = -1;   // the owner's state we last gave it
             public bool Near, WasClosed;
             public long HoldUntil;     // our player just changed it: the owner's word waits until then
+            public long SwungAt = -1;  // we last swung it open to match the owner's (#45)
+            public bool Free;          // locked here, but no script holds it in the owner's game: unlocked here (#45)
         }
 
         readonly Dictionary<uint, Door> _doors = new Dictionary<uint, Door>();
@@ -43,6 +45,8 @@ namespace RDR2Coop.Mod
         long _lastScanMs, _lastSentMs;
         string _lastSent;
         bool _loggedApply, _loggedBreak;
+        readonly HashSet<uint> _loggedDoors = new HashSet<uint>();   // doors the log already told about (#45)
+        const float FreeRange = 10f;   // an unlisted door this close to the owner's player is free in their game
 
         // Every tick. followers: where the players showing our area are (null while we show another game's).
         public void Tick(ServerLink link, byte owner, IList<Vec3> followers, long now)
@@ -117,10 +121,13 @@ namespace RDR2Coop.Mod
                 {
                     // An unlisted door near us isn't the owner's to hold; further out it may only be past its scan.
                     var listed = new HashSet<uint>(doors.Select(o => o.Hash));
-                    foreach (uint h in _doors.Keys.Where(h => !listed.Contains(h) && Doors.TryGet(h, out var at)
+                    string name = link.NameOf(from);
+                    Vector3? theirs = sender.HasValue ? CoopScript.ToGame(sender.Value.Position) : (Vector3?)null;
+                    var free = theirs.HasValue && doors.Count < Doors.MaxPicture ? FreeThere(listed, theirs.Value, me, name) : new HashSet<uint>();
+                    foreach (uint h in _doors.Keys.Where(h => !listed.Contains(h) && !free.Contains(h) && Doors.TryGet(h, out var at)
                                                               && CoopScript.ToGame(at).DistanceTo(me) < ScanRange - 5f).ToList()) Release(h);
                     bool inside = INTERIOR.GET_INTERIOR_FROM_ENTITY(ped.Handle) != 0;
-                    foreach (var o in doors) Apply(o, me, inside, now);
+                    foreach (var o in doors) Apply(o, me, inside, theirs ?? me, name, now);
                     if (!_loggedApply && _doors.Count > 0) { _loggedApply = true; CoopScript.Log($"doors: {_doors.Count} near us follow {link.NameOf(from)}'s game"); }
                 }
                 foreach (var b in breaks.Take(16)) if (Vec3.Distance(b.At, CoopScript.ToNet(me)) <= BreakRange) Break(b, now);
@@ -150,16 +157,45 @@ namespace RDR2Coop.Mod
             if (shared.Count > 0) link.SendNotice(Protocol.Broadcast, NoticeKind.Door, Doors.Join(null, shared));   // for everyone else here
         }
 
+        // Doors right by the owner's player that our game locks but theirs doesn't list: no script holds
+        // them there, so they move freely (a mission or a robbery let go of them). Unlocked here too, or
+        // the owner walks through a door that stays shut for us (#45). Returns them, so they aren't released.
+        HashSet<uint> FreeThere(HashSet<uint> listed, Vector3 theirs, Vector3 me, string name)
+        {
+            var free = new HashSet<uint>();
+            foreach (uint h in Doors.Near(new[] { CoopScript.ToNet(theirs) }, FreeRange, 8))
+            {
+                if (listed.Contains(h) || !Doors.TryGet(h, out var at) || CoopScript.ToGame(at).DistanceTo(me) > ApplyRange) continue;   // too far from us to matter
+                bool held = _doors.TryGetValue(h, out var d) && d.Free;   // unlocked by us already
+                if (!OBJECT.IS_DOOR_REGISTERED_WITH_SYSTEM(h)) { if (held) free.Add(h); continue; }
+                int state = OBJECT.DOOR_SYSTEM_GET_DOOR_STATE(h);
+                if (state != 1 && state != 2) { if (held) free.Add(h); continue; }   // open here already
+                if (d == null)
+                    _doors[h] = d = new Door { State = state, Ratio = ClampRatio(OBJECT.DOOR_SYSTEM_GET_OPEN_RATIO(h)) };
+                OBJECT.DOOR_SYSTEM_SET_DOOR_STATE(h, 0);   // again, if our own scripts locked it since
+                d.Free = d.Changed = true;
+                d.Applied = 0;
+                d.Near = false;
+                free.Add(h);
+                if (_loggedDoors.Add(h)) CoopScript.Log($"doors: door {h:X8} was locked here (state {state}) but {name}'s game doesn't hold it (it moves freely there), so it's unlocked here too");
+            }
+            return free;
+        }
+
         // The owner's door, here: the same lock, and the angle its scripts hold it at.
-        // inside: our player is in a building, where a lock could shut them in.
-        void Apply(DoorLine o, Vector3 me, bool inside, long now)
+        // inside: our player is in a building, where a lock could shut them in. theirs: where the owner's
+        // player is, to push a door open from their side.
+        void Apply(DoorLine o, Vector3 me, bool inside, Vector3 theirs, string name, long now)
         {
             uint h = o.Hash;
             if (!Doors.TryGet(h, out var at) || CoopScript.ToGame(at).DistanceTo(me) > ApplyRange) return;
             bool locked = o.State == 1 || o.State == 2;
+            if (_doors.TryGetValue(h, out var was) && was.Free) was.Free = false;   // their game holds it again: their word goes
             if (!_doors.TryGetValue(h, out var d))
             {
                 bool known = OBJECT.IS_DOOR_REGISTERED_WITH_SYSTEM(h);
+                if (!known && o.State == 0 && o.Open && _loggedDoors.Add(h))
+                    CoopScript.Log($"doors: door {h:X8} is open in {name}'s game, but our game doesn't manage it: left to the game here");
                 if (!known && (o.State == 0 || (locked && inside))) return;   // nothing locks it here; never shut our player in
                 if (!known) OBJECT._ADD_DOOR_TO_SYSTEM_NEW(h, true, false, false, 0, 0, false);   // as the story scripts add one
                 _doors[h] = d = new Door { Ours = !known, State = known ? OBJECT.DOOR_SYSTEM_GET_DOOR_STATE(h) : -1,
@@ -178,7 +214,16 @@ namespace RDR2Coop.Mod
             }
             bool relock = state != o.State;
             if (relock) OBJECT.DOOR_SYSTEM_SET_DOOR_STATE(h, o.State);
-            if (turn || relock) { d.Changed = true; d.Near = false; }   // our change, not our player's
+            // Unlocked and open there, shut here: unlocking alone leaves it shut, and the owner walks
+            // through it on our screen (#45). It swings open as their push would; tried again every 3 s.
+            bool swing = o.State == 0 && o.Open && OBJECT.IS_DOOR_CLOSED(h) && (d.SwungAt < 0 || now - d.SwungAt >= ResendMs);
+            if (swing)
+            {
+                Swing(h, at, theirs, o.Ratio);
+                d.SwungAt = now;
+                if (_loggedDoors.Add(h)) CoopScript.Log($"doors: door {h:X8} is open in {name}'s game, so it swings open here too" + (relock ? $" (unlocked: it was state {state} here)" : ""));
+            }
+            if (turn || relock || swing) { d.Changed = true; d.Near = false; }   // our change, not our player's
             d.Applied = o.State;
         }
 
@@ -264,6 +309,7 @@ namespace RDR2Coop.Mod
             _lastSent = null;
             _owner = 0;
             _loggedApply = false;
+            _loggedDoors.Clear();
         }
     }
 }
