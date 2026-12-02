@@ -159,12 +159,10 @@ namespace RDR2Coop.Net
         }
 
         // Like hits: twice, deduplicated by (sender, sequence) on arrival.
-        // Extra is kind-specific payload (e.g. a migration grant carries the
-        // new owner's entity id so the owner can bind its mirror).
-        public void SendAction(byte to, ActionKind kind, ushort entityId, ushort extra = 0)
+        public void SendAction(byte to, ActionKind kind, ushort entityId)
         {
             if (State != LinkState.Connected || to == 0 || to == MyId) return;
-            var data = Protocol.ActionPacket(new GuestAction { Seq = ++_hitSeq, Kind = kind, EntityId = entityId, Extra = extra }, to);
+            var data = Protocol.ActionPacket(new GuestAction { Seq = ++_hitSeq, Kind = kind, EntityId = entityId }, to);
             Send(data);
             Send(data);
         }

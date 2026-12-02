@@ -104,7 +104,7 @@ namespace RDR2Coop.Mod
         readonly Emotes.Act _act = new Emotes.Act();   // the scenario it plays for its player
 
         // Seated behind a rider (ride double): no orders, only the flash and bang of their shots.
-        public void ShowShots(PlayerState s, long now) { if (Exists) _aim.ShowShots(_ped, s, now); }
+        public void ShowShots(PlayerState s) { if (Exists) _aim.ShowShots(_ped, s); }
 
         // Their emote (EmoteMenu.cs; the animation is loaded), as a secondary upper-body task: following, walking and
         // riding carry on under it, so Follow needn't know. Not while it lies down or sits in a vehicle, and never on an
@@ -120,7 +120,7 @@ namespace RDR2Coop.Mod
         {
             if (!Exists || Cutscenes.Scripted.Contains(_ped)) return;   // playing the host in a cutscene here
             if (WaitingHorses.TimeUp(_horse)) DeleteHorse();   // their horse waited ten minutes unridden
-            _aim.ShowShots(_ped, s, now);
+            _aim.ShowShots(_ped, s);
             if ((s.Flags & StateFlags.Downed) != 0)
             {
                 // Down in their game: lie where they are.

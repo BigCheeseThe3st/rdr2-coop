@@ -3,69 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
-## 0.9.0-beta.8.8 (beta, 1 Dec 2026) - protocol 14
-- Story missions sync better: Companion play (a guest playing one of the mission's
-  companions on the host's screen, new in beta.8.6) is now OFF unless you switch it
-  on ([Gameplay] CompanionPlay=Yes). If your RDR2Coop.ini already says
-  CompanionPlay=Yes from an earlier beta, set it to No.
-- Fixed an error in the host's cutscene read ("IndexOutOfRange" in the log) that
-  skipped the rest of that tick during some story cutscenes.
+## 0.8.2 (2 Dec 2026) - protocol 14
+- Shared slow motion: when one player's game slows down (Dead Eye, the weapon
+  wheel...), every player's game slows with it, so nobody's world runs ahead.
+  [Gameplay] SharedSlowMotion=No turns it off. Players on older versions don't
+  share it.
 
-## 0.9.0-beta.8.7 (beta, 29 Nov 2026) - protocol 14
-- Real bullets for the people you share: a partner's stand-in and a copied NPC
-  now fire actual (harmless-to-you) bullets — tracer, crack and impacts where
-  they land — instead of a muzzle flash and a borrowed carbine sound. What they
-  hit is still decided only by the shooter's own game.
-- NPCs fight in every game ([Gameplay] Brawling): an NPC brawling with a
-  player — fists, knives, and animal attacks too — now has its copies fight
-  that player (or their stand-in) everywhere, instead of the copy politely
-  standing there. While you watch someone else's area your own melee defence
-  is lowered, so a copy's swings don't hurt you twice (only the owner's game
-  decides the hurt). Animal combat aims are shared as well.
-- NPC health is shared: a hurt NPC's copies limp and weaken like the real one
-  (before, a copy always looked and fought at full health).
-- Lasso works across games ([Gameplay] Lasso): a lassoed NPC shows on the rope
-  in every game, and your lasso on a copy catches the real NPC in the owner's
-  game; letting go frees it there too.
-- Greet, antagonize and defuse reach the real NPC ([Gameplay] Talk): doing one
-  at a copy is passed to the owner's game, where the real NPC reacts (three
-  insults and it may start a fight), and the copy turns to face you. Please
-  test: how well the game tells us you greeted a copy is still being checked —
-  if a greeting never lands, that's the known gap.
-- NPC explosions reach everyone: dynamite an NPC throws in the owner's game
-  now shows (and sounds) in the followers' games — before, it only hurt them
-  out of thin air.
-- Copied NPCs on horseback keep their weapons: a mounted copy now holds and
-  fires its gun instead of riding unarmed.
-
-## 0.9.0-beta.8.6 (beta, 29 Nov 2026) - protocol 14
-- NPCs a guest knocks out stay down for everyone: a choke-out or clubbing of a
-  copy is relayed to the owner's game, which knocks out the real NPC (before,
-  the owner's NPC just stood there). Mission allies are still protected.
-- Returning NPCs keep their identity (entity ids are held for two minutes after
-  an NPC leaves the stream), so a rider going round the block no longer makes
-  guests tear down and rebuild its copy: less pop-in, and copied NPCs keep
-  their look instead of a fresh outfit roll.
-- Fewer pops in towns: when a guest's game already has the very person the
-  owner's stream sends (same model, same spot), it binds its own as the copy
-  instead of deleting it and spawning a new one.
-- Companion play (new, please test): in the host's story missions, each guest
-  in the mission party plays one of the mission's companions (Dutch, Bill...)
-  on the host's screen — the companion rides, walks, aims and fires with the
-  guest, and the mission still sees its own cast. [Gameplay] CompanionPlay=No
-  switches it off.
-- Entity migration (testing, off by default): with [Gameplay] Bubbles=Yes and
-  EntityMigration=Yes on every game, an ambient person you brawl with is
-  simulated by your own game while you're close, so fists, grabs and knockouts
-  land without a network round trip. Mission NPCs never migrate.
-
-## 0.9.0-beta.8.5 (beta, 21 Nov 2026) - protocol 13
-- No slow motion (new, please test): the weapon wheel, the satchel, Dead Eye
-  and other slow motion run at normal speed, so the game stays in step with
-  your partners. Story cutscenes keep their own timing. [Gameplay]
-  NoSlowMotion=No gives the game's own slow motion back. Not tried in a game
-  before release: if something still slows down, the log says "slow motion
-  still seen" with how much; send it with the log.
+## 0.8.1 (29 Nov 2026) - protocol 14
+- The dedicated servers move to the beta's protocol, so stable and beta
+  players can share them again. You need this update to keep using the free
+  dedicated servers (the Games tab marks the new rooms "other version" until
+  you update: F10 twice > Update, then Insert).
+- No gameplay changes. Playing with someone on the 0.9.0-beta.8.7 beta works,
+  with the beta's new NPC behavior showing in their game only: a brawling NPC
+  stands still on your screen, and lassoing or knocking out a copy of one of
+  your NPCs does nothing (update to the beta for those).
 
 ## 0.8.0 (15 Nov 2026) - protocol 13
 - The 0.9.0 betas are now the stable version. Everything since 0.7.70 is in

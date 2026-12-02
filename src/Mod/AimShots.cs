@@ -1,8 +1,8 @@
 // Partners aim and fire (0.8.0, [Visuals] Aiming). We send whether we aim, where at
 // (what we're locked on to or aiming at, else a point 50 m along the camera) and a
 // count of our shots. Their stand-in raises its gun to that point, walking too, and
-// each shot is the game's own bullet at 0 damage (Gunfire.cs): the weapon's own sound,
-// tracer and impact, while the damage only ever comes from the shooter's own game.
+// shows each shot as a muzzle flash and a gunshot at its gun. It never fires: it has
+// no ammo and only gets aim orders that don't shoot, so no bullet or damage comes from it.
 using RDR2;
 using RDR2.Math;
 using RDR2.Native;
@@ -52,7 +52,9 @@ namespace RDR2Coop.Mod
         // TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD by hash: ScriptHookRDR2DotNet declares its floats as integers.
         const ulong GoWhileAiming = 0x11315AB3385B8AC0;
         const uint BurstFire = 0xD6FF6D61;   // FIRING_PATTERN_BURST_FIRE, what Rockstar passes; unused, it never shoots
-        readonly Gunfire _fire = new Gunfire();   // their shots as real 0-damage bullets (Gunfire.cs)
+        // Rockstar's random encounters play their distant carbine shot from this set.
+        const string ShotSounds = "REFC_Sounds", ShotSound = "CarbineShotDistant";
+        static bool _soundsAsked;   // PREPARE_SOUNDSET called since the last Release
 
         int _lastShots = -1;
         bool _aiming, _still;   // it has our aim order; the standing one
@@ -111,21 +113,42 @@ namespace RDR2Coop.Mod
             return false;
         }
 
-        // Each new shot of theirs with a gun: the game's own bullet, at 0 damage, with the
-        // weapon's own sound, tracer and impact (Gunfire.cs). Hits and their damage come from
-        // the shooter's own game, as before; a 0-damage bullet is invisible to the damage traps.
-        public void ShowShots(int ped, PlayerState s, long now)
+        // Each new shot of theirs with a gun: a muzzle flash at the gun in its hand and a gunshot.
+        public void ShowShots(int ped, PlayerState s)
         {
             if (!Visuals.Aiming) return;
             int fired = Shots.NewShots(_lastShots, s.Shots);
             _lastShots = s.Shots;
-            _fire.Add(fired);
+            // Loaded while they aim, so their first shot is heard.
+            if (!_soundsAsked && (s.Pose & PoseFlags.Aiming) != 0) { _soundsAsked = true; AUDIO.PREPARE_SOUNDSET(ShotSounds, false); }
+            if (fired == 0) return;
             uint held = Peds.CurrentWeapon(ped);
-            if (held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held))) { _fire.Clear(); return; }
-            var target = (s.Pose & PoseFlags.Aiming) != 0 && (s.AimAt.X != 0f || s.AimAt.Y != 0f)
-                ? CoopScript.ToGame(s.AimAt)
-                : Gunfire.HipFireTarget(s.Position, s.Heading);
-            _fire.Tick(ped, held, target, 0.15f, now);
+            if (held == 0 || !WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held)) return;
+
+            int gun = WEAPON.GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ped, 0);
+            int muzzle = Peds.Exists(gun) ? ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(gun, "Gun_Muzzle") : -1;
+            if (muzzle >= 0)
+            {
+                // On the gun, unturned: it points the way the barrel does (the gun's X axis).
+                var at = ENTITY.GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(gun, ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(gun, muzzle));
+                GRAPHICS.USE_PARTICLE_FX_ASSET("core");
+                GRAPHICS.START_PARTICLE_FX_NON_LOOPED_ON_ENTITY(Flash(held), gun, at, new Vector3(), 1f, false, false, false);
+            }
+            _soundsAsked = true;
+            // shortcut: one sound per name plays at a time, so fast fire drops some; play them by sound id if testers notice.
+            if (AUDIO.PREPARE_SOUNDSET(ShotSounds, false)) AUDIO.PLAY_SOUND_FROM_ENTITY(ShotSound, muzzle >= 0 ? gun : ped, ShotSounds, false, 0, 0);
+        }
+
+        // The game's own muzzle flashes ("core" effects).
+        static string Flash(uint weapon) =>
+            WEAPON.IS_WEAPON_SHOTGUN(weapon) ? "muz_shotgun"
+            : WEAPON.IS_WEAPON_REVOLVER(weapon) || WEAPON.IS_WEAPON_PISTOL(weapon) ? "muz_revolver" : "muz_rifle";
+
+        // When the session ends or the mod stops.
+        public static void Release()
+        {
+            if (_soundsAsked) AUDIO._RELEASE_SOUNDSET(ShotSounds);
+            _soundsAsked = false;
         }
     }
 }

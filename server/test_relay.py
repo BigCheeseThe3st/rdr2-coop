@@ -272,39 +272,5 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(sum(1 for o in outs if o), 20)
 
 
-class AnnounceTest(unittest.TestCase):
-    """announce() against a local HTTP server: the body, and the key header only when given."""
-
-    def post(self, key=None):
-        import http.server, threading
-        got = {}
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                got["path"] = self.path
-                got["key"] = self.headers.get("X-Announce-Key")
-                got["body"] = self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            def log_message(self, *a):
-                pass
-
-        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=srv.handle_request, daemon=True).start()
-        err = R.announce(f"http://127.0.0.1:{srv.server_port}", "/v1/announce", {"port": 27461}, key)
-        srv.server_close()
-        self.assertIsNone(err)
-        return got
-
-    def test_announce_sends_the_key_only_when_given(self):
-        import json
-        got = self.post("sekrit")
-        self.assertEqual((got["path"], got["key"]), ("/v1/announce", "sekrit"))
-        self.assertEqual(json.loads(got["body"]), {"port": 27461})
-        self.assertIsNone(self.post()["key"])
-
-
 if __name__ == "__main__":
     unittest.main()

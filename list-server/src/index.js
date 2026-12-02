@@ -54,8 +54,7 @@ const cleanName = (s) => { const n = typeof s === "string" ? s.replace(/[\p{C}]/
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 
 export class RoomList {
-  constructor(ctx, env) {
-    this.env = env;
+  constructor(ctx) {
     this.storage = ctx.storage;
     this.rooms = new Map(); // "address:port" -> room
     ctx.blockConcurrencyWhile(async () => {
@@ -104,14 +103,9 @@ export class RoomList {
     if (max === null || players === null || players > max || version === null || !name) return json({ error: "bad room" }, 400);
     if (!this.rooms.has(key)) {
       if (this.rooms.size >= MAX_ROOMS) return json({ error: "the list is full, try again later" }, 503);
-      // The dedicated-server machine's rooms all announce from its one address: it holds a
-      // secret (ANNOUNCE_KEY) that lifts the per-address abuse limit for it alone.
-      const trusted = this.env.ANNOUNCE_KEY && request.headers.get("x-announce-key") === this.env.ANNOUNCE_KEY;
-      if (!trusted) {
-        let mine = 0;
-        for (const r of this.rooms.values()) if (r.address === address) mine++;
-        if (mine >= MAX_PER_ADDRESS) return json({ error: "too many rooms from this address" }, 429);
-      }
+      let mine = 0;
+      for (const r of this.rooms.values()) if (r.address === address) mine++;
+      if (mine >= MAX_PER_ADDRESS) return json({ error: "too many rooms from this address" }, 429);
     }
     const room = { name, address, port, players, max, version, seen: now };
     this.rooms.set(key, room);

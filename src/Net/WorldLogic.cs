@@ -8,32 +8,14 @@ namespace RDR2Coop.Net
 {
     // Game handles are reused after an entity is deleted, so the host gives
     // each tracked entity its own small id for as long as it stays tracked.
-    // A handle drops out when its entity leaves the players' area; the same
-    // person walking back in used to get a fresh id and every follower rebuilt
-    // its copy (clothes, weapon, trap: the pop-in). Forgotten ids wait in a
-    // graveyard: a handle back within GraveMs reclaims its old id and the
-    // copies carry on.
     public sealed class EntityIds
     {
-        public const int GraveMs = 120000;
-        public const int MaxGrave = 512;
-
         readonly Dictionary<int, ushort> _byHandle = new Dictionary<int, ushort>();
-        readonly Dictionary<int, GraveEntry> _grave = new Dictionary<int, GraveEntry>();
         ushort _next = 1;
 
-        struct GraveEntry { public ushort Id; public long Until; }
-
-        public int GraveCount => _grave.Count;
-
-        public ushort IdFor(int handle, long nowMs)
+        public ushort IdFor(int handle)
         {
             if (_byHandle.TryGetValue(handle, out var id)) return id;
-            if (_grave.TryGetValue(handle, out var g) && g.Until >= nowMs)
-            {
-                _grave.Remove(handle);
-                if (!_byHandle.ContainsValue(g.Id)) { _byHandle[handle] = g.Id; return g.Id; }
-            }
             do { id = _next++; if (_next == 0) _next = 1; } while (_byHandle.ContainsValue(id));
             _byHandle[handle] = id;
             return id;
@@ -47,21 +29,10 @@ namespace RDR2Coop.Net
             return 0;
         }
 
-        // Handles not tracked this round go to the graveyard (see above); the
-        // graveyard drops what expired and never holds more than MaxGrave.
-        public void KeepOnly(ICollection<int> handles, long nowMs)
+        // Forget handles that were not tracked this round.
+        public void KeepOnly(ICollection<int> handles)
         {
-            foreach (var h in _byHandle.Keys.Where(h => !handles.Contains(h)).ToList())
-            {
-                _grave[h] = new GraveEntry { Id = _byHandle[h], Until = nowMs + GraveMs };
-                _byHandle.Remove(h);
-            }
-            foreach (var h in _grave.Keys.Where(h => _grave[h].Until < nowMs || _byHandle.ContainsKey(h)).ToList()) _grave.Remove(h);
-            while (_grave.Count > MaxGrave)
-            {
-                int oldest = _grave.Aggregate((a, b) => a.Value.Until < b.Value.Until ? a : b).Key;
-                _grave.Remove(oldest);
-            }
+            foreach (var h in _byHandle.Keys.Where(h => !handles.Contains(h)).ToList()) _byHandle.Remove(h);
         }
     }
 

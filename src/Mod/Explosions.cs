@@ -1,17 +1,13 @@
 // Dynamite, fire bottles and explosive ammo reach the partners' games (0.8.0, [Gameplay] Explosions);
 // before, an explosion only happened in the thrower's game. Ours come from the game's event queue
 // (EVENT_ENTITY_EXPLOSION says who set one off, with which weapon and where) and go out as an
-// Explosion notice. When our game runs the area, what our NPCs set off goes out too (0.9.0-beta.8.7):
-// a copy of that NPC in a follower's game never really throws, so without this its dynamite only
-// hurt them, out of thin air. (Never anything the mod itself made: a partner's blast we recreated
-// under their stand-in would echo back and forth.) A partner's is made again here: owned by their
-// stand-in, when our game runs the area they are in, so our NPCs react to it and blame them (the
-// hurt comes as before, in the hits from their game's copies, and its fire burns here); otherwise
-// only to see and hear, since the people around it here are copies the owner's game drives (their
-// damage trap passes on only what we do to them). Players never hurt each other with it: we, our
-// horse and the stand-ins near a partner's blast are fire- and explosion-proof for a moment, and in
-// a story mission so are our allies and the mission's vehicles (hurting those fails it for everyone,
-// as OwnedWorld.ApplyHit knows for guests' shots).
+// Explosion notice. A partner's is made again here: owned by their stand-in, when our game runs the
+// area they are in, so our NPCs react to it and blame them (the hurt comes as before, in the hits from
+// their game's copies, and its fire burns here); otherwise only to see and hear, since the people
+// around it here are copies the owner's game drives (their damage trap passes on only what we do to
+// them). Players never hurt each other with it: we, our horse and the stand-ins near a partner's
+// blast are fire- and explosion-proof for a moment, and in a story mission so are our allies and the
+// mission's vehicles (hurting those fails it for everyone, as OwnedWorld.ApplyHit knows for guests' shots).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -47,23 +43,20 @@ namespace RDR2Coop.Mod
         {
             Unshield(now, false);
             if (!Sync.Explosions) return;
-            if (link.Roster.Count > 1) ReadEvents(me.Handle, owner == link.MyId, now);
+            if (link.Roster.Count > 1) ReadEvents(me.Handle, now);
             SendOurs(link, now);   // also when they just left: what's waiting goes now, never late
             while (_theirs.Count > 0) Make(_theirs.Dequeue(), me, owner, link.MyId, puppets, stateOf, now);
         }
 
-        // Every frame, not throttled: the game keeps an event for one frame only. ourArea: our game
-        // runs this area, so a real NPC of ours that set one off is ours to pass on too (a stand-in's
-        // or copy's blast is the mod's own recreation of somebody's: sending that on would loop it).
-        unsafe void ReadEvents(int me, bool ourArea, long now)
+        // Every frame, not throttled: the game keeps an event for one frame only.
+        unsafe void ReadEvents(int me, long now)
         {
             var events = AiEvents.Now(now);
             ulong* data = stackalloc ulong[6];
             for (int i = 0; i < events.Count; i++)
             {
                 if (events[i] != ExplosionEvent || !SCRIPTS.GET_EVENT_DATA(AiEvents.Queue, i, data, 6)) continue;
-                int culprit = unchecked((int)data[0]);
-                if (culprit != me && !(ourArea && Peds.Exists(culprit) && !Peds.Ours.Contains(culprit))) continue;   // someone else's: the game that runs them deals with it
+                if (unchecked((int)data[0]) != me) continue;   // someone else's: the game that runs them deals with it
                 var at = new Vec3(*(float*)&data[3], *(float*)&data[4], *(float*)&data[5]);   // a float sits in the low half of its slot
                 if (_ours.Count >= 8 || _ours.Concat(_sent).Any(s => now - s.Ms < 300 && Vec3.Distance(s.At, at) < 1.5f)) continue;   // the same blast again
                 _ours.Add(new Seen { At = at, Weapon = unchecked((uint)data[2]), Ms = now, Other = -1 });

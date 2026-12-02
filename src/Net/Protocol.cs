@@ -129,7 +129,9 @@ namespace RDR2Coop.Net
         // Which companion each sent person is, for one of each where bubbles overlap (0.9.0-beta.9, src/Net/Doubles.cs).
         EntityKeys = 25,
         // A guest plays the story mission's companion through the host's game (0.9.0-beta.8.6, src/Mod/MissionCompanion.cs).
-        Companion = 26 }
+        Companion = 26,
+        // Shared slow motion: one player's Dead Eye or weapon wheel slows every game (2 Dec 2026, src/Net/SlowMoShare.cs).
+        SlowMo = 27 }
 
     public struct NoticeMsg
     {

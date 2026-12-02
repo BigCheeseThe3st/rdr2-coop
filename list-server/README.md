@@ -11,7 +11,4 @@ Live at https://rdr2coop-rooms.beese.workers.dev since 23 Oct 2026.
 
 Abuse limits: a room is always listed under the address it announced from
 (private and shared addresses are refused), at most 3 rooms per address,
-1000 in total, names cut to 32 printable characters. The dedicated-server
-machine's relays announce with a secret key (`X-Announce-Key` header, the
-ANNOUNCE_KEY worker secret) that lifts the per-address limit: all its rooms
-come from its one address.
+1000 in total, names cut to 32 printable characters.
