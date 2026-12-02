@@ -1,7 +1,8 @@
 // How a player stands and moves, for their stand-in in the others' games (0.8.0, [Visuals] Stance):
 // crouching, jumps, climbs and vaults, swimming, falls and being knocked over. We send our own ped's
 // pose with our position; a partner's puppet crouches when they do, makes the move they make
-// (StanceTracker decides when) and swims after them instead of drowning. Nothing is created here,
+// (StanceTracker decides when) and swims after them instead of drowning. It takes cover where they
+// do, facing the same way (#44), and leaves it when they do. Nothing is created here,
 // so there is nothing to clean up: the settings go with the puppet.
 using RDR2.Native;
 using RDR2Coop.Net;
@@ -32,6 +33,11 @@ namespace RDR2Coop.Mod
             if (PED.IS_PED_DIVING(ped)) f |= PoseFlags.Diving;
             int from = 0;
             if (PED.IS_PED_EVASIVE_DIVING(ped, &from)) f |= PoseFlags.Evading;
+            if (PED.IS_PED_IN_COVER(ped, false, false) || PED.IS_PED_GOING_INTO_COVER(ped))   // aiming from cover counts too
+            {
+                f |= PoseFlags.Cover;
+                if (PED.IS_PED_IN_COVER_FACING_LEFT(ped)) f |= PoseFlags.CoverLeft;
+            }
             LogDive(f);
             return _pose = f;
         }
@@ -67,6 +73,40 @@ namespace RDR2Coop.Mod
         }
         bool _ready, _crouched;
         long _crouchMs;
+        bool _inCover;
+        long _coverMs = -1, _coverCheckAt = -1;
+        static bool _loggedCover;
+
+        // In cover in their game (#44): the stand-in goes into cover where they are, facing the same way,
+        // and stays there. True while it holds cover: steering would walk it out. Once they're more than
+        // 3 m from it (they left that cover, or moved to the next one) it's steered after them again.
+        bool Cover(int ped, PlayerState s, long now)
+        {
+            bool want = (s.Pose & PoseFlags.Cover) != 0;
+            bool there = PED.IS_PED_IN_COVER(ped, false, false) || PED.IS_PED_GOING_INTO_COVER(ped);
+            var them = CoopScript.ToGame(s.Position);
+            if (!want || Peds.Position(ped).DistanceTo(them) > 3f)
+            {
+                if (_inCover && !want && there) AICOVERPOINT.TASK_EXIT_COVER(ped);   // they stood up from it
+                _inCover = false;
+                return false;
+            }
+            if (!there && (_coverMs < 0 || now - _coverMs > 1000))   // not (or no longer) in it: once a second at most
+            {
+                _coverMs = now;
+                bool left = (s.Pose & PoseFlags.CoverLeft) != 0;
+                TASK.TASK_PUT_PED_DIRECTLY_INTO_COVER(ped, them, -1, false, 0.5f, 1UL, left ? 1UL : 0UL, 0, false, false, 0UL);
+                if (!_loggedCover) _coverCheckAt = now + 800;
+            }
+            if (_coverCheckAt >= 0 && now >= _coverCheckAt)   // once: did the stand-in really take cover? (for testing)
+            {
+                _coverCheckAt = -1;
+                _loggedCover = true;
+                CoopScript.Log($"a stand-in's cover: in cover {PED.IS_PED_IN_COVER(ped, false, false)}, going into cover {PED.IS_PED_GOING_INTO_COVER(ped)}, facing left {PED.IS_PED_IN_COVER_FACING_LEFT(ped)} (theirs {(s.Pose & PoseFlags.CoverLeft) != 0})");
+            }
+            _inCover = true;
+            return true;
+        }
 
         // Every tick while the puppet is on foot. True while a move plays: steering then only snaps it.
         public bool Show(int ped, PlayerState s, long now)
@@ -78,6 +118,7 @@ namespace RDR2Coop.Mod
                 PED.SET_PED_CONFIG_FLAG(ped, 265, false);   // PCF_DrownsInWater: it swims after them
                 PED.SET_PED_CONFIG_FLAG(ped, 266, false);   // PCF_DiesInstantlyWhenSwimming
             }
+            if (Cover(ped, s, now)) return true;   // in cover: no crouch or moves meanwhile
             // Crouched when they are; once a second, check it still is (a dismount or a teleport stands it up).
             bool crouch = (s.Pose & PoseFlags.Crouching) != 0;
             if (crouch != _crouched || now - _crouchMs > 1000)

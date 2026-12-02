@@ -2034,6 +2034,9 @@ static class NetTests
         Check(r.Pose == (PoseFlags.Crouching | PoseFlags.Aiming) && r.Shots == 7 && r.Scenario == 0xAABBCCDD && r.Carrying == 0x11223344
               && r.CarryKind == 1 && r.Wet == 200 && r.Dirt == 50 && r.Health == 180 && r.RidingWith == 3, "pose block");
         Check(r.VehicleOwner == 2, "vehicle owner (bubbles)");
+        s.Pose = PoseFlags.Cover | PoseFlags.CoverLeft | PoseFlags.Aiming;   // #44
+        bytes = Protocol.State(s);
+        Check(Protocol.Read(bytes, bytes.Length).State.Pose == (PoseFlags.Cover | PoseFlags.CoverLeft | PoseFlags.Aiming), "in cover, facing left, aiming from it");
         var v080 = Protocol.Read(bytes, bytes.Length - 1);   // a 0.8.0 - 0.9.0-beta.8 state: no vehicle owner on the end
         Check(v080 != null && v080.State.RidingWith == 3 && v080.State.VehicleOwner == 0, "a state without the vehicle owner reads it as 0");
         Near(r.AimAt.Z, 120.5f, "aim point");

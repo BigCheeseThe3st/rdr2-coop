@@ -43,6 +43,8 @@ namespace RDR2Coop.Net
         Ragdoll = 64,
         Diving = 128,      // a dive: into water, or the sprinting dive (0.9.0-beta.8.4; older versions ignore it)
         Evading = 256,     // diving out of the way of a horse, wagon or train
+        Cover = 512,       // in cover, or going into it (#44; older versions ignore it)
+        CoverLeft = 1024,  // with Cover: facing left along it
     }
 
     [Flags]
