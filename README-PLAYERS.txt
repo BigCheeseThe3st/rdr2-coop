@@ -36,8 +36,10 @@ PLAYING TOGETHER
        Password=pick-a-password      (tell your friends)
      When the game starts, the mod asks your router to open UDP port 27460
      (UPnP) and shows the address to give your friends (F10 shows it again).
-     If it says your router didn't answer: turn UPnP on in the router, or
-     forward UDP 27460 to your PC by hand.
+     If it says your router didn't answer, friends can still join: since
+     beta 8.10 the mod connects them through your router by itself (no port
+     forwarding), or through a relay when routers can't be connected. The
+     host and friends all need beta 8.10 or later for that.
      Windows: the first time, Windows asks whether RDR2 may use the network;
      the box can hide behind the game, so alt-tab and click Allow (tick
      Public too). The Windows installer sets this up for you.

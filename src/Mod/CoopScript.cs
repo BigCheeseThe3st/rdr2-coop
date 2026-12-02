@@ -334,7 +334,7 @@ namespace RDR2Coop.Mod
 
         void Connect(string server, int port, string password)
         {
-            _link = new ServerLink(_name, _preferHost, password, server, port) { Build = BuildInfo.Version + " " + LogSender.Build };
+            _link = new ServerLink(_name, _preferHost, password, server, port, _listServer.Length > 0 ? _listServer : null, Log) { Build = BuildInfo.Version + " " + LogSender.Build };
 
             _link.Joined += () =>
             {
@@ -491,7 +491,7 @@ namespace RDR2Coop.Mod
         // choice is saved, so the next start goes straight back there.
         BuiltInServer StartOwnServer(string password)
         {
-            var b = BuiltInServer.Start(_hostPort, password, _upnpOn, _roomName, _public && _listServer.Length > 0 ? _listServer : null, out string why);
+            var b = BuiltInServer.Start(_hostPort, password, _upnpOn, _roomName, _public && _listServer.Length > 0 ? _listServer : null, _listServer.Length > 0 ? _listServer : null, out string why);
             if (why != null) { Log(why); Say(why); }
             return b;
         }

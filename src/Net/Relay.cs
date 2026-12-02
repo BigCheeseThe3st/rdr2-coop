@@ -252,6 +252,14 @@ namespace RDR2Coop.Net
 
         public int Port { get; }
         public int PlayerCount => _relay.PlayerCount;
+        public Func<byte[], int, IPEndPoint, bool> Intercept;   // takes datagrams that aren't the game's (the rendezvous' STUN answers)
+
+        public void SendRaw(byte[] data, IPEndPoint to)
+        {
+            try { _udp.Send(data, data.Length, to); }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
+        }
 
         // Throws SocketException when the port is taken.
         public RelayHost(int port, string password, Action<string> log, string roomName = null)
@@ -275,7 +283,8 @@ namespace RDR2Coop.Net
                 {
                     var from = any;
                     var data = _udp.Receive(ref from);
-                    lock (_relay) output.AddRange(_relay.Handle(data, from));
+                    if (Intercept == null || !Intercept(data, data.Length, from))
+                        lock (_relay) output.AddRange(_relay.Handle(data, from));
                 }
                 catch (SocketException) { }      // timeout, or a reset we couldn't switch off
                 catch (ObjectDisposedException) { return; }

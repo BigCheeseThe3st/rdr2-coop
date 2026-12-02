@@ -20,29 +20,35 @@ namespace RDR2Coop.Mod
         readonly string _roomName, _listServer;   // _listServer null: not listed online
         readonly ManualResetEvent _stop = new ManualResetEvent(false);
         volatile Upnp _upnp;
+        readonly HostRendezvous _rendezvous;   // joining without port forwarding
         volatile string _note;
 
         public string Status { get; private set; }
         public string ListedAs { get; private set; }   // our address in the online list, once listed
         public int Port => _port;
 
-        BuiltInServer(RelayHost host, int port, bool upnp, string roomName, string listServer)
+        BuiltInServer(RelayHost host, int port, bool upnp, string roomName, string listServer, string rendezvous)
         {
             _host = host;
+            if (!string.IsNullOrEmpty(rendezvous))
+            {
+                _rendezvous = new HostRendezvous(rendezvous, port, host.SendRaw, CoopScript.Log);
+                host.Intercept = _rendezvous.OnDatagram;
+            }
             _port = port;
             _roomName = roomName;
             _listServer = listServer;
             Status = $"server '{roomName}' on UDP {port}";
-            if (!upnp) Note($"Co-op server running (UDP {port}). UPnP is off: forward UDP {port} to this PC for friends over the internet.");
+            if (!upnp) Note(_rendezvous != null ? $"Co-op server running (UDP {port}): friends join over the internet without port forwarding." : $"Co-op server running (UDP {port}). UPnP is off: forward UDP {port} to this PC for friends over the internet.");
             if (upnp || listServer != null) new Thread(() => Background(upnp)) { IsBackground = true, Name = "RDR2Coop.ServerNet" }.Start();
         }
 
         // null (and a note saying why) when it can't run.
-        public static BuiltInServer Start(int port, string password, bool upnp, string roomName, string listServer, out string why)
+        public static BuiltInServer Start(int port, string password, bool upnp, string roomName, string listServer, string rendezvous, out string why)
         {
             why = null;
             if (string.IsNullOrEmpty(password)) { why = "Co-op: set a Password in RDR2Coop.ini to run the server"; return null; }
-            try { return new BuiltInServer(new RelayHost(port, password, l => CoopScript.Log("server: " + l), roomName), port, upnp, roomName, listServer); }
+            try { return new BuiltInServer(new RelayHost(port, password, l => CoopScript.Log("server: " + l), roomName), port, upnp, roomName, listServer, rendezvous); }
             catch (SocketException e)
             {
                 why = $"Co-op: can't run the server, UDP {port} is in use ({e.SocketErrorCode}); joining whatever runs there";
@@ -67,9 +73,11 @@ namespace RDR2Coop.Mod
                 string lastError = "";
                 do
                 {
-                    if (_listServer != null && !(_upnp != null && Shared(_upnp.PublicIp)))   // a shared (CGNAT) address can't be joined: not listed (OpenPort said why)
+                    bool joinable = _rendezvous != null || !(_upnp != null && Shared(_upnp.PublicIp));   // a shared (CGNAT) address is joined through the rendezvous only
+                    if (_listServer != null && joinable)
                     {
-                        string err = RoomList.Announce(_listServer, _roomName, _port, _host.PlayerCount, 4, _upnp?.PublicIp, out string listedAs);
+                        string ipv4 = _rendezvous?.Mapped?.Address.ToString() ?? _upnp?.PublicIp;   // the public one, for a host reaching the list over IPv6
+                        string err = RoomList.Announce(_listServer, _roomName, _port, _host.PlayerCount, 4, ipv4, out string listedAs);
                         if (listedAs != null) ListedAs = listedAs;
                         if (err != null && err != lastError) Note("Co-op: your room couldn't be listed online: " + err);
                         else if (err == null && lastError != null) CoopScript.Log("listed online as '" + _roomName + "'");
@@ -89,21 +97,24 @@ namespace RDR2Coop.Mod
             if (u == null)
             {
                 Status += ", no UPnP router";
-                Note($"Co-op server running. No UPnP router answered: forward UDP {_port} to this PC for friends over the internet (same network: they use this PC's address).");
+                Note(_rendezvous != null ? "Co-op server running: friends join over the internet without port forwarding (no UPnP router answered, so the mod connects them)."
+                    : $"Co-op server running. No UPnP router answered: forward UDP {_port} to this PC for friends over the internet (same network: they use this PC's address).");
                 return;
             }
             string err = u.Open(_port);
             if (err != null)
             {
                 Status += ", UPnP refused";
-                Note($"Co-op server running. The router refused to open UDP {_port} ({err}): forward it to {u.LocalIp} by hand.");
+                Note(_rendezvous != null ? $"Co-op server running: friends join over the internet without port forwarding (the router refused UPnP: {err})."
+                    : $"Co-op server running. The router refused to open UDP {_port} ({err}): forward it to {u.LocalIp} by hand.");
                 return;
             }
             _upnp = u;
             if (Shared(u.PublicIp))
             {
                 Status += $", port open but {u.PublicIp} is shared";
-                Note($"Co-op server running, but your internet address ({u.PublicIp}) is shared by your provider (CGNAT), so friends can't reach it and it isn't listed online. Start a free dedicated server in the Discord's #find-a-partner, or use Tailscale or ZeroTier.");
+                Note(_rendezvous != null ? "Co-op server running: your provider shares your internet address (CGNAT), so friends join through the mod's connection help (no port forwarding)."
+                    : $"Co-op server running, but your internet address ({u.PublicIp}) is shared by your provider (CGNAT), so friends can't reach it and it isn't listed online. Start a free dedicated server in the Discord's #find-a-partner, or use Tailscale or ZeroTier.");
             }
             else
             {
@@ -122,6 +133,7 @@ namespace RDR2Coop.Mod
         public void Dispose()
         {
             _stop.Set();
+            _rendezvous?.Dispose();
             _host.Dispose();
             try { _upnp?.Close(_port); } catch (Exception) { }
             if (_listServer != null) RoomList.Remove(_listServer, _port);

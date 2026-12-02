@@ -51,7 +51,12 @@ namespace RDR2Coop.Net
         public event Action<byte, ushort, Appearance> EntityLookReceived;
 
         readonly UdpClient _udp;
-        readonly IPEndPoint _server;
+        volatile IPEndPoint _server;   // the host; moves to its real address (or the relay's view of it) when the rendezvous finds it
+        volatile bool _heard;          // anything from the server yet
+        volatile IPEndPoint _stunEp, _turnEp;
+        volatile TurnClient _turn;     // set: everything goes through the Cloudflare relay
+        public string Route { get; private set; } = "direct";
+        public static bool ForceRelay;   // [Testing] JoinVia=relay: straight to the relay (tests, and players whose direct way misbehaves)
         readonly string _password;
         readonly bool _preferHost;
         readonly ConcurrentQueue<(IPEndPoint from, byte[] data)> _inbox = new ConcurrentQueue<(IPEndPoint, byte[])>();
@@ -68,7 +73,7 @@ namespace RDR2Coop.Net
         readonly Queue<(byte, uint)> _seenOrder = new Queue<(byte, uint)>();
         readonly WorldAssembler _assembler = new WorldAssembler();
 
-        public ServerLink(string name, bool preferHost, string password, string serverHost, int port = DefaultPort)
+        public ServerLink(string name, bool preferHost, string password, string serverHost, int port = DefaultPort, string rendezvous = null, Action<string> log = null)
         {
             Name = name ?? "";
             _preferHost = preferHost;
@@ -80,6 +85,116 @@ namespace RDR2Coop.Net
             IgnoreConnectionResets(_udp);
             _receiver = new Thread(ReceiveLoop) { IsBackground = true, Name = "RDR2Coop.Receive" };
             _receiver.Start();
+            if (!string.IsNullOrEmpty(rendezvous) && IsPublic(ip))
+                new Thread(() => Rendezvous(rendezvous.TrimEnd('/'), ip, port, log ?? (s => { }))) { IsBackground = true, Name = "RDR2Coop.Join" }.Start();
+        }
+
+        static bool IsPublic(IPAddress ip)
+        {
+            if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+            var b = ip.GetAddressBytes();
+            return !(b[0] == 10 || b[0] == 127 || b[0] == 0 || b[0] >= 224 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) ||
+                     (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] < 128));
+        }
+
+        // Joining without port forwarding (2 Dec 2026; the host's half is HostRendezvous): learn our public address,
+        // ask the room list to have the host open its router to us, go to the host's real address; if nothing answers
+        // in a few seconds, go through a Cloudflare TURN relay. A host that isn't waiting (an older version, a dedicated
+        // server) gets the plain join, as before.
+        void Rendezvous(string list, IPAddress ip, int port, Action<string> log)
+        {
+            try
+            {
+                var started = Environment.TickCount;
+                _stunEp = new IPEndPoint(Array.Find(Dns.GetHostAddresses(HostRendezvous.StunHost), a => a.AddressFamily == AddressFamily.InterNetwork), HostRendezvous.StunPort);
+                for (int i = 0; i < 8 && _mapped == null && _running; i++) { Raw(Stun.Encode(new Stun.Message { Type = Stun.Binding, Id = Stun.NewId() }), _stunEp); Thread.Sleep(250); }
+                if (_mapped == null) { log("join: no answer from the STUN server: plain join"); return; }
+                if (_heard && !ForceRelay) { log($"join: the host answered directly ({_server})"); return; }
+                string reply = PostJson(list + "/v1/join", "{\"ip\":\"" + ip + "\",\"port\":" + port + ",\"me\":\"" + _mapped + "\"}", out int status);
+                if (status != 200) { log($"join: the room list has no line to {ip}:{port} ({status}: {RoomList.ErrorText(reply)}): plain join"); return; }
+                var host = Field(reply, "host");
+                var lan = Field(reply, "lan");
+                var to = Endpoint(lan) ?? Endpoint(host);
+                if (to == null) { log("join: odd answer from the room list: " + reply); return; }
+                if (!ForceRelay)
+                {
+                    if (!_heard) { _server = to; Route = lan != null ? "same network" : "direct (punched)"; }
+                    log($"join: our address {_mapped}, the host's {host}{(lan != null ? ", same network: " + lan : "")}; going to {to}");
+                    for (int i = 0; i < 16 && !_heard && _running; i++) Thread.Sleep(250);
+                    if (_heard || !_running) { log($"join: {Route}, {unchecked(Environment.TickCount - started)} ms"); return; }
+                }
+
+                log("join: no answer through the routers: trying the relay");
+                string creds = PostJson(list + "/v1/turn", "{}", out status);
+                if (status != 200) { log($"join: no relay ({status}: {RoomList.ErrorText(creds)})"); return; }
+                var hp = System.Text.RegularExpressions.Regex.Match(creds, "turn:([^:\"?]+):(\\d+)");
+                if (!hp.Success) { log("join: the relay's address is missing"); return; }
+                var turnIp = Array.Find(Dns.GetHostAddresses(hp.Groups[1].Value), a => a.AddressFamily == AddressFamily.InterNetwork);
+                _turnEp = new IPEndPoint(turnIp, int.Parse(hp.Groups[2].Value));
+                var hostEp = Endpoint(host);
+                var turn = new TurnClient(Field(creds, "username"), Field(creds, "credential"), d => Raw(d, _turnEp), log);
+                _turnReady = turn;
+                turn.Start(Environment.TickCount);
+                for (int i = 0; i < 40 && !turn.Ready && turn.Failed == null && _running; i++) { Thread.Sleep(150); turn.Tick(Environment.TickCount); }
+                if (!turn.Ready) { log("join: the relay didn't give us an address: " + (turn.Failed ?? "no answer")); return; }
+                turn.Permit(hostEp.Address, Environment.TickCount);
+                _server = hostEp;
+                _turn = turn;   // from here every packet goes through the relay
+                Route = "relay";
+                reply = PostJson(list + "/v1/join", "{\"ip\":\"" + ip + "\",\"port\":" + port + ",\"me\":\"" + turn.Relayed + "\"}", out status);
+                log($"join: through the relay {turn.Relayed}, the host asked to send there ({status})");
+                while (_running)   // keep the allocation, the permission and the channel alive; follow the host's real address
+                {
+                    Thread.Sleep(250);
+                    turn.Tick(Environment.TickCount);
+                    if (turn.Peer != null && !turn.Peer.Equals(_server)) { _server = turn.Peer; log($"join: the host comes through the relay from {turn.Peer}"); }
+                    if (turn.Failed != null && !_heard) { log("join: relay failed: " + turn.Failed); return; }
+                }
+                turn.Release(Environment.TickCount);
+            }
+            catch (Exception e) { log("join: " + RoomList.Why(e) + ": plain join"); }
+        }
+
+        volatile IPEndPoint _mapped;
+        volatile TurnClient _turnReady;   // the relay while it's being set up (its answers come in before _turn is set)
+
+        static IPEndPoint Endpoint(string s)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(s ?? "", "^(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{1,5})$");
+            return m.Success && IPAddress.TryParse(m.Groups[1].Value, out var a) && int.TryParse(m.Groups[2].Value, out var p) && p > 0 && p < 65536 ? new IPEndPoint(a, p) : null;
+        }
+
+        static string Field(string json, string name)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(json ?? "", "\"" + name + "\"\\s*:\\s*\"([^\"]*)\"");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        static string PostJson(string url, string body, out int status)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Timeout = req.ReadWriteTimeout = 6000;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+            using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+            try
+            {
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new System.IO.StreamReader(resp.GetResponseStream())) { status = (int)resp.StatusCode; return r.ReadToEnd(); }
+            }
+            catch (WebException e) when (e.Response is HttpWebResponse hr)
+            {
+                status = (int)hr.StatusCode;
+                using (var r = new System.IO.StreamReader(hr.GetResponseStream())) return r.ReadToEnd();
+            }
+        }
+
+        void Raw(byte[] data, IPEndPoint to)
+        {
+            try { _udp.Send(data, data.Length, to); }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
         }
 
         // Call once per game tick with a steady millisecond clock.
@@ -89,7 +204,7 @@ namespace RDR2Coop.Net
             _lastPollTick = Environment.TickCount;
 
             while (_inbox.TryDequeue(out var msg))
-                if (msg.from.Equals(_server)) Handle(msg.data, nowMs);
+                if (msg.from.Equals(_server)) { _heard = true; Handle(msg.data, nowMs); }
 
             HelloIfDue(State == LinkState.Connected ? KeepaliveEveryMs : HelloEveryMs);
 
@@ -245,9 +360,33 @@ namespace RDR2Coop.Net
 
         void Send(byte[] data)
         {
+            var turn = _turn;
+            if (turn != null) { Raw(turn.Wrap(data, data.Length, _server), _turnEp); return; }
             try { _udp.Send(data, data.Length, _server); }
             catch (SocketException) { }
             catch (ObjectDisposedException) { }
+        }
+
+        // The rendezvous' STUN answer and the relay's traffic; true when the datagram was theirs.
+        bool Rendezvous(byte[] data, IPEndPoint from)
+        {
+            if (_stunEp != null && from.Equals(_stunEp))
+            {
+                var m = Stun.Decode(data, data.Length);
+                if (m != null && m.Type == (Stun.Binding | Stun.Success) && _mapped == null) _mapped = Stun.ReadXorAddress(m.Get(Stun.AXorMapped));
+                return true;
+            }
+            var turn = _turnReady;
+            if (turn != null && _turnEp != null && from.Equals(_turnEp))
+            {
+                if (turn.Handle(data, data.Length, Environment.TickCount, out var payload, out var peer) && payload != null && peer != null)
+                {
+                    if (!_server.Equals(peer) && turn.Peer != null) _server = turn.Peer;
+                    if (!Stalled || KeepWhileStalled(payload)) _inbox.Enqueue((peer, payload));
+                }
+                return true;
+            }
+            return false;
         }
 
         void ReceiveLoop()
@@ -259,6 +398,7 @@ namespace RDR2Coop.Net
                 {
                     var from = any;
                     var data = _udp.Receive(ref from);
+                    if (Rendezvous(data, from)) continue;
                     if (!Stalled || KeepWhileStalled(data)) _inbox.Enqueue((from, data));
                 }
                 catch (SocketException) { }   // the 1 s receive timeout, or a reset we couldn't switch off

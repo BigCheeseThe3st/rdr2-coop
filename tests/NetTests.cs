@@ -14,6 +14,9 @@ static class NetTests
     static int Main()
     {
         Run("shared slow motion: text, slowest partner, lapses, our own frames", SlowMoRules);
+        Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
+        Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
+        Run("network errors say the inner reason", NetErrorWords);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3816,5 +3819,87 @@ static class NetTests
         d = new SlowDetector();
         for (int i = 0; i < 10; i++) Check(d.Frame(0.2f, 0.033f) == 1f, "hitches are not slow motion");
         for (int i = 0; i < 10; i++) Check(d.Frame(0.016f, 0f) == 1f, "a frozen game (map, pause) is not slow motion");
+    }
+
+    // ---- joining without port forwarding ----
+    static void StunCodec()
+    {
+        var ep = Stun.ReadXorAddress(new byte[] { 0x00, 0x01, 0xa1, 0x47, 0xe1, 0x12, 0xa6, 0x43 });   // RFC 5769 2.2
+        Check(ep != null && ep.ToString() == "192.0.2.1:32853", "RFC 5769 XOR-MAPPED-ADDRESS: " + ep);
+        var back = Stun.XorAddress(new IPEndPoint(IPAddress.Parse("192.0.2.1"), 32853));
+        Check(back.SequenceEqual(new byte[] { 0x00, 0x01, 0xa1, 0x47, 0xe1, 0x12, 0xa6, 0x43 }), "and back");
+        var m = new Stun.Message { Type = Stun.Binding }.Add(Stun.AUsername, System.Text.Encoding.ASCII.GetBytes("abcde"));
+        var key = Stun.Key("u", "r", "p");
+        var b = Stun.Encode(m, key);
+        Check(Stun.IsStun(b, b.Length) && !Stun.IsChannelData(b, b.Length), "is STUN");
+        var d = Stun.Decode(b, b.Length);
+        Check(d != null && d.Type == Stun.Binding && System.Text.Encoding.ASCII.GetString(d.Get(Stun.AUsername)) == "abcde" && d.Get(Stun.AIntegrity).Length == 20, "decodes, padded attribute");
+        var signed = b.Take(b.Length - 24).ToArray();
+        signed[2] = (byte)((b.Length - 20) >> 8); signed[3] = (byte)(b.Length - 20);
+        using (var h = new System.Security.Cryptography.HMACSHA1(key))
+            Check(h.ComputeHash(signed).SequenceEqual(d.Get(Stun.AIntegrity)), "integrity over the message with its final length");
+        Check(Stun.Decode(new byte[] { 1, 2, 3 }, 3) == null && Stun.Decode(b, 19) == null, "short ones refused");
+        var cut = (byte[])b.Clone(); cut[3] = 200;
+        Check(Stun.Decode(cut, cut.Length) == null, "a length past the end refused");
+        Check(!Stun.IsStun(Protocol.Bye(), Protocol.Bye().Length), "game packets aren't STUN");
+    }
+
+    static void TurnExchange()
+    {
+        var sent = new System.Collections.Generic.List<byte[]>();
+        var t = new TurnClient("user", "pass", sent.Add, null);
+        Stun.Message Last() => Stun.Decode(sent[sent.Count - 1], sent[sent.Count - 1].Length);
+        byte[] Reply(Stun.Message req, ushort type, params (ushort, byte[])[] attrs)
+        {
+            var r = new Stun.Message { Type = type, Id = req.Id };
+            foreach (var (k, v) in attrs) r.Add(k, v);
+            return Stun.Encode(r);
+        }
+        t.Start(0);
+        var a1 = Last();
+        Check(a1.Type == Stun.Allocate && a1.Get(Stun.AUsername) == null, "first allocate unsigned");
+        var r401 = Reply(a1, Stun.Allocate | Stun.Error, (Stun.AErrorCode, new byte[] { 0, 0, 4, 1 }), (Stun.ARealm, System.Text.Encoding.UTF8.GetBytes("example.org")), (Stun.ANonce, System.Text.Encoding.UTF8.GetBytes("n1")));
+        Check(t.Handle(r401, r401.Length, 10, out _, out _), "401 taken");
+        var a2 = Last();
+        Check(a2.Type == Stun.Allocate && System.Text.Encoding.UTF8.GetString(a2.Get(Stun.ANonce)) == "n1" && a2.Get(Stun.AIntegrity) != null, "signed allocate with the nonce");
+        var relayed = new IPEndPoint(IPAddress.Parse("198.51.100.9"), 50000);
+        var ok = Reply(a2, Stun.Allocate | Stun.Success, (Stun.AXorRelayed, Stun.XorAddress(relayed)), (Stun.AXorMapped, Stun.XorAddress(new IPEndPoint(IPAddress.Parse("203.0.113.4"), 4000))));
+        t.Handle(ok, ok.Length, 20, out _, out _);
+        Check(t.Ready && t.Relayed.Equals(relayed) && t.Mapped.Port == 4000 && t.Failed == null, "allocated");
+        var host = new IPEndPoint(IPAddress.Parse("192.0.2.50"), 61000);
+        t.Permit(host.Address, 30);
+        var perm = Last();
+        Check(perm.Type == Stun.CreatePermission && Stun.ReadXorAddress(perm.Get(Stun.AXorPeer)).Address.Equals(host.Address), "permission for the host");
+        var pok = Reply(perm, Stun.CreatePermission | Stun.Success);
+        t.Handle(pok, pok.Length, 40, out _, out _);
+        var game = Protocol.Bye();
+        var ind = Stun.Encode(new Stun.Message { Type = Stun.DataInd, Id = Stun.NewId() }.Add(Stun.AXorPeer, Stun.XorAddress(host)).Add(Stun.AData, game));
+        Check(t.Handle(ind, ind.Length, 50, out var got, out var from) && got.SequenceEqual(game) && from.Equals(host) && t.Peer.Equals(host), "the host's first packet");
+        var bind = Last();
+        Check(bind.Type == Stun.ChannelBind, "a channel is asked for");
+        var w1 = t.Wrap(game, game.Length, host);
+        Check(Stun.Decode(w1, w1.Length)?.Type == Stun.SendInd, "before the channel: a Send indication");
+        var bok = Reply(bind, Stun.ChannelBind | Stun.Success);
+        t.Handle(bok, bok.Length, 60, out _, out _);
+        var w2 = t.Wrap(game, game.Length, host);
+        Check(Stun.IsChannelData(w2, w2.Length) && w2.Length == game.Length + 4, "then ChannelData");
+        Check(t.Handle(w2, w2.Length, 70, out got, out from) && got.SequenceEqual(game) && from.Equals(host), "ChannelData in");
+        int before = sent.Count;
+        t.Tick(70 + 250_000);
+        var later = sent.Skip(before).Select(x => Stun.Decode(x, x.Length).Type).ToList();
+        Check(later.Contains(Stun.Refresh) && later.Contains(Stun.CreatePermission), "allocation and permission refreshed in time");
+        var t2 = new TurnClient("u", "p", sent.Add, null);
+        t2.Start(0);
+        for (long now = 0; now < 30_000; now += 300) t2.Tick(now);
+        Check(t2.Failed != null && !t2.Ready, "no answer: failed, said why");
+    }
+
+    static void NetErrorWords()
+    {
+        var e = new Exception("The SSL connection could not be established, see inner exception.",
+            new System.Security.Authentication.AuthenticationException("Authentication failed because the remote party sent a TLS alert: 'HandshakeFailure'."));
+        var w = RoomList.Why(e);
+        Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
+        Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
     }
 }

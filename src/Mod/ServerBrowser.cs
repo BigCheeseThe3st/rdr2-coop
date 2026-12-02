@@ -115,7 +115,7 @@ namespace RDR2Coop.Mod
                 if (_listServer.Length > 0)
                 {
                     try { rooms.AddRange(RoomList.FetchOnline(_listServer).Where(r => r != null)); }
-                    catch (Exception e) { note = "Online list unavailable: " + e.Message; CoopScript.Log("browser online: " + e.Message); }
+                    catch (Exception e) { note = "Online list unavailable: " + RoomList.Why(e); CoopScript.Log("browser online: " + RoomList.Why(e) + " [" + e.GetBaseException().GetType().Name + "]"); }
                 }
                 else note = "Online list is off (ListServer= in RDR2Coop.ini).";
                 rooms = rooms.Where(r => !_isOwn(r)).ToList();

@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.10 (beta, 2 Dec 2026) - protocol 14
+- Joining without port forwarding: friends can join your game even when your
+  router has no UPnP or your provider shares your internet address (CGNAT).
+  The mod connects you through your routers by itself, or through a relay
+  when the routers can't be connected. Rooms behind CGNAT are now listed in
+  the Games tab too. The host and the friends joining all need this beta.
+  Your log says which way each join went ("join:" and "rendezvous:" lines).
+  Not tested in game; tested on a real network through the relay.
+- When the online list or a log upload fails, the message now says the real
+  reason instead of "see inner exception", and the list tries once more.
+
 ## 0.9.0-beta.8.9 (beta, 2 Dec 2026) - protocol 14
 - Shared slow motion: when one player's game slows down (Dead Eye, the weapon
   wheel...), every player's game slows with it, so nobody's world runs ahead.

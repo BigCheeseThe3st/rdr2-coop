@@ -138,7 +138,7 @@ namespace RDR2Coop.Mod
                         _lastResultMs = _clockMs(); _lastResult = "";
                     }
                 }
-                catch (Exception e) { CoopScript.Log("beta logs: upload failed: " + e.Message); _lastResultMs = _clockMs(); _lastResult = e.Message; }
+                catch (Exception e) { CoopScript.Log("beta logs: upload failed: " + RoomList.Why(e)); _lastResultMs = _clockMs(); _lastResult = RoomList.Why(e); }
                 finally { _sending = 0; }
             });
             if (wait) work();

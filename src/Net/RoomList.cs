@@ -134,6 +134,23 @@ namespace RDR2Coop.Net
         // The online list; throws on network errors (the browser says so).
         public static List<Room> FetchOnline(string listServer)
         {
+            try { return FetchOnce(listServer); }
+            catch (WebException e) when (e.Response == null) { System.Threading.Thread.Sleep(1000); return FetchOnce(listServer); }   // a dropped connection: once more
+        }
+
+        // What went wrong, in words: .NET's own message is often "see inner exception". A secure-connection failure
+        // (seen 2 Dec 2026 on a few Windows 11 PCs, now and then) is usually antivirus HTTPS scanning or a network that
+        // interferes with Cloudflare, not the list.
+        public static string Why(Exception e)
+        {
+            var inner = e.GetBaseException().Message;
+            var msg = inner == e.Message ? inner : e.Message.Replace(", see inner exception", "").TrimEnd('.') + ": " + inner;
+            bool tls = e.GetBaseException() is System.Security.Authentication.AuthenticationException || e.Message.Contains("SSL") || e.Message.Contains("TLS");
+            return tls ? msg + " (an antivirus scanning HTTPS, or a network that blocks Cloudflare, can cause this; try again)" : msg;
+        }
+
+        static List<Room> FetchOnce(string listServer)
+        {
             var req = (HttpWebRequest)WebRequest.Create(listServer.TrimEnd('/') + "/v1/rooms");
             req.Timeout = req.ReadWriteTimeout = 5000;
             using (var resp = req.GetResponse())
@@ -183,7 +200,7 @@ namespace RDR2Coop.Net
             {
                 using (var r = new StreamReader(e.Response.GetResponseStream())) return ErrorText(r.ReadToEnd());
             }
-            catch (Exception e) { return e.Message; }
+            catch (Exception e) { return Why(e); }
         }
     }
 }
