@@ -41,6 +41,29 @@ namespace RDR2Coop.Net
         public static bool CanSeatBehind(float distance) => distance <= SeatRange;
     }
 
+    // Getting on behind a rider and off again as the game plays it ([Gameplay] RideAnimations, community build; the
+    // natives as zzyrrup's fork uses them): the passenger walks up and climbs on (TASK_MOUNT_ANIMAL, seat 0) and climbs
+    // down (TASK_DISMOUNT_ANIMAL), in their own game and on their stand-in in every other one, where before they were put
+    // on and taken off at once (SET_PED_ONTO_MOUNT / _REMOVE_PED_FROM_MOUNT, a visible snap on both screens). A move the
+    // game hasn't finished in time is finished the old way.
+    public static class RideAnim
+    {
+        public const int BoardMs = 4000;       // a get-on has this long to seat them
+        public const int DismountMs = 2500;    // a get-off has this long to take them off
+        public const float WalkOnReach = 6f;   // a stand-in further than this from the horse is put on at once
+
+        // Getting off calmly plays the get-off; down, dead or thrown comes off at once.
+        public static bool Calm(PlayerState s) =>
+            (s.Flags & (StateFlags.Downed | StateFlags.Dead)) == 0 && (s.Pose & PoseFlags.Ragdoll) == 0;
+
+        // A partner's stand-in seated behind a rider: walk up and climb on? Only the first time for that ride (going
+        // back on after something here took it off is at once, as before) and only from close by.
+        public static bool WalksOn(bool firstTime, float distance) => firstTime && distance <= WalkOnReach;
+
+        // A get-on or get-off started at `since` still has time to finish.
+        public static bool Playing(long since, long now, int limitMs) => since >= 0 && now - since < limitMs;
+    }
+
     // Where the horse under a rider's stand-in goes next while we sit behind them.
     public struct RidePlan
     {
@@ -199,16 +222,21 @@ namespace RDR2Coop.Net
         public const int OffForMs = 4000;     // off this long (their horse here not steady yet): over
 
         long _start, _riderOffSince = -1, _offSince = -1;
-        bool _everOn;
+        bool _everOn, _animated;
+        int _getOnMs = GetOnMs;
         readonly Queue<long> _reseats = new Queue<long>();
 
         public bool EverOn => _everOn;
 
-        public void Start(long now)
+        // animated ([Gameplay] RideAnimations): we walk up and climb on with the game's own get-on (RideAnim.BoardMs at
+        // most); if that hasn't seated us by then, one Reseat puts us straight on, and GetOnMs after it we give up.
+        public void Start(long now, bool animated = false)
         {
             _start = now;
             _riderOffSince = _offSince = -1;
             _everOn = false;
+            _animated = animated;
+            _getOnMs = animated ? RideAnim.BoardMs : GetOnMs;
             _reseats.Clear();
         }
 
@@ -221,7 +249,13 @@ namespace RDR2Coop.Net
             else if (_offSince < 0) _offSince = now;
             if (!horseThere) return SeatStep.End;
             if (leaving) return on ? SeatStep.Stay : SeatStep.End;
-            if (!_everOn) return now - _start < GetOnMs ? SeatStep.Stay : SeatStep.End;
+            if (!_everOn)
+            {
+                if (now - _start < _getOnMs) return SeatStep.Stay;
+                if (!_animated) return SeatStep.End;
+                _animated = false; _start = now; _getOnMs = GetOnMs;   // the get-on didn't seat us: straight on, once
+                return SeatStep.Reseat;
+            }
             if ((rider.Flags & (StateFlags.Downed | StateFlags.Dead)) != 0) return on ? SeatStep.GetOff : SeatStep.End;
             if (!rider.Mounted)
             {

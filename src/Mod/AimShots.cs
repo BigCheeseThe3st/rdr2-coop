@@ -41,7 +41,10 @@ namespace RDR2Coop.Mod
                     : Aim.Along(CoopScript.ToNet(CAM.GET_GAMEPLAY_CAM_COORD()), CoopScript.ToNet(CAM.GET_GAMEPLAY_CAM_ROT(2)));
             // The "target" can be our own horse or wagon (aiming from the saddle or a seat): that's a point on
             // ourselves, which partners' games refuse ("the aim point is on the stand-in"). Aim along the camera then.
-            if (Vec3.Distance(s.AimAt, s.Position) < 1.5f)
+            // Riding double, the horse we sit on and the rider in front of us count as ourselves too (MountedAim).
+            int me = PLAYER.PLAYER_PED_ID(), mount = PED.IS_PED_ON_MOUNT(me) ? PED.GET_MOUNT(me) : 0;
+            bool ours = on && target != 0 && mount != 0 && Peds.Exists(target) && (target == mount || (PED.IS_PED_ON_MOUNT(target) && PED.GET_MOUNT(target) == mount));
+            if (ours || Vec3.Distance(s.AimAt, s.Position) < 1.5f)
                 s.AimAt = Aim.Along(CoopScript.ToNet(CAM.GET_GAMEPLAY_CAM_COORD()), CoopScript.ToNet(CAM.GET_GAMEPLAY_CAM_ROT(2)));
         }
     }
@@ -106,11 +109,11 @@ namespace RDR2Coop.Mod
 
         uint _whyLogged, _mismatchLogged, _mountWhyLogged, _mountAimLogged;
 
-        // On horseback: the horse itself is steered by Peds.Steer, leaving the rider free to aim.
+        // On horseback (Erekle2909's fork, #17): the horse itself is steered by Peds.Steer, leaving the rider free to aim.
         // Uses a finite task duration renewed while aiming so stopping or dismounting ends it cleanly.
         public void Mounted(int ped, PlayerState s, long now)
         {
-            if (!Visuals.Aiming || (s.Pose & PoseFlags.Aiming) == 0 || s.Weapon == 0)
+            if (!Sync.MountedAim || !Visuals.Aiming || (s.Pose & PoseFlags.Aiming) == 0 || s.Weapon == 0)
             {
                 StopMounted(ped);
                 return;
@@ -141,6 +144,97 @@ namespace RDR2Coop.Mod
             if (!_mountAiming) return;
             _mountAiming = false;
             if (Peds.Exists(ped)) TASK.CLEAR_PED_SECONDARY_TASK(ped);
+        }
+
+        // Ride double, the two cases #17 left out ([Gameplay] MountedAim). Mounted above needs the horse steered by its
+        // own orders, which is never so with someone sitting behind: horse orders threw the passenger off (29 Oct), so
+        // that horse goes by orders to its rider instead (Puppet.RideWithUs, Peds.SteerRider), and Puppet stopped the aim
+        // there altogether. And a passenger's stand-in sitting behind a rider only ever showed shots, never an aim.
+
+        bool _rideAiming, _rideStill;
+        Vec3 _rideAimedAt;
+        long _rideNextMs, _rideSeenMs;
+        uint _rideWhyLogged;
+
+        // The rider's stand-in with our player sitting behind it: while they aim, the aim order is the steering too.
+        // Standing: aim at their point; moving: go where the horse rides next (to, at gait: as SteerRider would) while
+        // aiming (TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, as on foot; a rider's go-to moves the horse). True while it
+        // aims (SteerRider then waits); stopping sets lastTaskMs to 0, so SteerRider's next order ends the aim at once.
+        public bool Riding(int ped, PlayerState s, Vector3 to, float gait, ref long lastTaskMs, long now)
+        {
+            if (now - _rideSeenMs > 250) _rideAiming = false;   // we got off (or on) meanwhile: start afresh
+            _rideSeenMs = now;
+            if (!Sync.MountedAim || !Visuals.Aiming || (s.Pose & PoseFlags.Aiming) == 0 || s.Weapon == 0) return StopRiding(ref lastTaskMs);
+            var from = CoopScript.ToNet(Peds.Position(ped));
+            uint held = Peds.CurrentWeapon(ped);
+            string why = Vec3.Distance(from, s.AimAt) < 1.5f ? "the aim point is on the stand-in"
+                       : held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held)) ? $"the stand-in holds {held:X8}, not a gun or bow" : null;
+            if (why != null)
+            {
+                if (s.Weapon != _rideWhyLogged) { _rideWhyLogged = s.Weapon; CoopScript.Log($"ride double: no aim shown for the rider we sit behind (weapon {s.Weapon:X8}): {why}"); }
+                return StopRiding(ref lastTaskMs);
+            }
+            bool still = gait <= 0f;
+            if (_rideAiming && now < _rideNextMs) return true;
+            if (_rideAiming && still && _rideStill && !Aim.Moved(from, _rideAimedAt, s.AimAt)) return true;   // a new order restarts the pose
+            _rideNextMs = now + Peds.RetaskEveryMs;
+            if (still) TASK.TASK_AIM_GUN_AT_COORD(ped, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, -1, false, false);
+            else Function.Call(GoWhileAiming, ped, to.X, to.Y, to.Z, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, System.Math.Min(3f, gait),
+                               false, 0.5f, 0.5f, false, 0, false, BurstFire, 0);
+            if (!_rideAiming) CoopScript.Log($"ride double: the rider we sit behind aims ({held:X8}, {(still ? "standing" : "riding")})");
+            _rideAiming = true;
+            _rideStill = still;
+            _rideAimedAt = s.AimAt;
+            lastTaskMs = now;
+            return true;
+        }
+
+        bool StopRiding(ref long lastTaskMs)
+        {
+            if (_rideAiming) { _rideAiming = false; lastTaskMs = 0; }
+            return false;
+        }
+
+        bool _rearAiming;
+        Vec3 _rearAimedAt;
+        long _rearNextMs, _rearRenewMs, _rearTaskMs = -1, _rearOffUntil;
+        uint _rearWhyLogged;
+
+        // A passenger's stand-in, seated behind a rider (RideDouble.Carry): it aims where they aim, with a short aim
+        // order renewed while they do (as Mounted: nothing to clear when they stop, which could unseat it).
+        public void Rear(int ped, PlayerState s, long now)
+        {
+            if (!Sync.MountedAim || !Visuals.Aiming || !Aim.FromRearSeat(s) || now < _rearOffUntil) { _rearAiming = false; return; }
+            if (now < _rearNextMs) return;
+            _rearNextMs = now + Peds.RetaskEveryMs;
+            var from = CoopScript.ToNet(Peds.Position(ped));
+            uint held = Peds.CurrentWeapon(ped);
+            string why = Vec3.Distance(from, s.AimAt) < 1.5f ? "the aim point is on the stand-in"
+                       : held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held)) ? $"the stand-in holds {held:X8}, not a gun or bow" : null;
+            if (why != null)
+            {
+                if (s.Weapon != _rearWhyLogged) { _rearWhyLogged = s.Weapon; CoopScript.Log($"ride double: no aim shown for a passenger (weapon {s.Weapon:X8}): {why}"); }
+                _rearAiming = false;
+                return;
+            }
+            if (_rearAiming && !Aim.Moved(from, _rearAimedAt, s.AimAt) && now < _rearRenewMs) return;
+            TASK.TASK_AIM_GUN_AT_COORD(ped, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, 1200, false, false);
+            if (!_rearAiming) CoopScript.Log($"ride double: a passenger aims from the seat behind ({held:X8})");
+            _rearAiming = true;
+            _rearAimedAt = s.AimAt;
+            _rearRenewMs = now + 800;
+            _rearTaskMs = now;
+        }
+
+        // RideDouble.Carry had to put this passenger's stand-in back in its seat. Right after an aim order, the aim took
+        // it off: no aim from that seat for 30 s (their shots still show), rather than off and on again all the while.
+        public void RearUnseated(long now)
+        {
+            if (_rearTaskMs < 0 || now - _rearTaskMs > 2000) return;
+            _rearOffUntil = now + 30000;
+            _rearAiming = false;
+            _rearTaskMs = -1;
+            CoopScript.Log("ride double: a passenger's stand-in came off its seat right after an aim order: no aim from the seat behind for 30 s");
         }
 
         bool Stop(ref long lastTaskMs)

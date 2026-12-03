@@ -110,6 +110,9 @@ namespace RDR2Coop.Mod
 
         // Seated behind a rider (ride double): no orders, only the flash and bang of their shots.
         public void ShowShots(PlayerState s, long now) { if (Exists) _aim.ShowShots(_ped, s, now); }
+        // ... and their aim from that seat ([Gameplay] MountedAim; AimShots.cs PuppetAim.Rear).
+        public void RearAim(PlayerState s, long now) { if (Exists) _aim.Rear(_ped, s, now); }
+        public void RearUnseated(long now) => _aim.RearUnseated(now);
 
         // Their emote (EmoteMenu.cs; the animation is loaded), as a secondary upper-body task: following, walking and
         // riding carry on under it, so Follow needn't know. Not while it lies down or sits in a vehicle, and never on an
@@ -217,6 +220,7 @@ namespace RDR2Coop.Mod
                 return;
             }
             PED.SET_PED_MOVE_RATE_OVERRIDE(_horse, plan.Rate);
+            if (_aim.Riding(_ped, s, CoopScript.ToGame(plan.Target), plan.Gait, ref _lastTaskMs, now)) return;   // they aim: the aim order rides it there ([Gameplay] MountedAim)
             _lastTaskMs = Peds.SteerRider(_ped, CoopScript.ToGame(plan.Target), s.MountHeading, plan.Gait, _lastTaskMs, ref _horseStanding, now);
         }
 

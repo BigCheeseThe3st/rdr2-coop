@@ -4,6 +4,13 @@ Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
 ## Unreleased - protocol 14
+- Riding double: getting on behind a partner and off again plays the game's
+  own get-on and get-off animations, on both screens ([Gameplay]
+  RideAnimations=No: on and off at once, as before). Either rider can aim
+  from the horse and the other sees it: the rider while you sit behind them,
+  and a passenger from the seat behind ([Gameplay] MountedAim=No turns
+  horseback aim off). Nothing new on the wire. Not tested in game yet. From
+  the community build (IceMunkz/rdr2-coop).
 - Partners aiming a gun or bow on horseback now raise and aim their weapon on
   your screen instead of sitting idle in the saddle. From Erekle2909's fork
   (#17).

@@ -30,6 +30,8 @@ static class NetTests
         Run("ride double: passengers are sent on foot, only riders carry", RideDoubleRules);
         Run("ride double: the horse we sit on rides their way (no corner cut), catches up, stands with them, moves up only when lost or stuck", RideDoubleTrail);
         Run("ride double: a passenger stays on through glitches, goes back on after a fall, gets off only when asked or the rider does", RideDoubleSeat);
+        Run("ride double: the game's get-on gets its time, then one put-on; calm get-offs play, falls and downs don't", RideDoubleAnimations);
+        Run("ride double: a passenger aiming from the seat behind shows, not when down, empty-handed or not aiming", RearSeatAim);
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
         Run("ini reader handles the shipped settings file", IniShippedFile);
@@ -2326,6 +2328,53 @@ static class NetTests
         s.Start(0);
         s.Next(true, false, true, true, false, 0.5f, rider, 100);
         Check(s.Next(false, false, false, false, false, 1f, rider, 200) == SeatStep.End, "their horse gone here: over");
+    }
+
+    static void RideDoubleAnimations()
+    {
+        var rider = new PlayerState { Flags = StateFlags.Mounted };
+
+        // The game's get-on gets RideAnim.BoardMs, then we're put straight on once, then GetOnMs more, then it's over.
+        var s = new RideSeat();
+        s.Start(0, true);
+        Check(s.Next(false, false, true, true, true, 2f, rider, 1500) == SeatStep.Stay, "walking up and climbing on: wait");
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, RideAnim.BoardMs - 1) == SeatStep.Stay, "still within the get-on's time");
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, RideAnim.BoardMs) == SeatStep.Reseat && !s.EverOn, "the get-on didn't seat us: put on");
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, RideAnim.BoardMs + 500) == SeatStep.Stay, "the put-on gets its own moment");
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, RideAnim.BoardMs + RideSeat.GetOnMs) == SeatStep.End, "and that didn't either: over");
+        s.Start(0, true);
+        Check(s.Next(true, false, true, true, false, 0.5f, rider, 2500) == SeatStep.Stay && s.EverOn, "the get-on seated us");
+        s.Start(0, true);
+        Check(s.Next(false, true, true, true, true, 1f, rider, 1000) == SeatStep.End, "asked off while still climbing on: over");
+        s.Start(0);
+        Check(s.Next(false, false, true, true, true, 0.5f, rider, RideSeat.GetOnMs) == SeatStep.End, "not animated: the old second, no second go");
+
+        // The stand-in's moves.
+        var calm = new PlayerState();
+        var downed = new PlayerState { Flags = StateFlags.Downed };
+        var dead = new PlayerState { Flags = StateFlags.Dead };
+        var thrown = new PlayerState { Pose = PoseFlags.Ragdoll };
+        Check(RideAnim.Calm(calm) && !RideAnim.Calm(downed) && !RideAnim.Calm(dead) && !RideAnim.Calm(thrown), "only a calm get-off plays");
+        Check(RideAnim.WalksOn(true, 3f) && RideAnim.WalksOn(true, RideAnim.WalkOnReach), "close by, first time: walks up and climbs on");
+        Check(!RideAnim.WalksOn(true, RideAnim.WalkOnReach + 0.5f), "far off: put on at once");
+        Check(!RideAnim.WalksOn(false, 1f), "going back on after a fall here: at once");
+        Check(RideAnim.Playing(1000, 1000 + RideAnim.DismountMs - 1, RideAnim.DismountMs) && !RideAnim.Playing(1000, 1000 + RideAnim.DismountMs, RideAnim.DismountMs), "a get-off has its time");
+        Check(!RideAnim.Playing(-1, 0, RideAnim.BoardMs), "nothing started: nothing playing");
+    }
+
+    static void RearSeatAim()
+    {
+        var p = new PlayerState { RidingWith = 3, Weapon = 0xABCD, Pose = PoseFlags.Aiming };
+        Check(Aim.FromRearSeat(p), "behind a rider with a gun up: aims");
+        var foot = p; foot.RidingWith = 0;
+        Check(!Aim.FromRearSeat(foot), "on foot: the usual aim, not this");
+        var empty = p; empty.Weapon = 0;
+        Check(!Aim.FromRearSeat(empty), "empty hands: nothing to aim");
+        var still = p; still.Pose = PoseFlags.None;
+        Check(!Aim.FromRearSeat(still), "not aiming: nothing");
+        var down = p; down.Flags = StateFlags.Downed;
+        var cut = p; cut.Flags = StateFlags.InCutscene;
+        Check(!Aim.FromRearSeat(down) && !Aim.FromRearSeat(cut), "down or in a cutscene: nothing");
     }
 
     // ---- carrying ----

@@ -172,6 +172,10 @@ IN GAME
   dismount to get off. RideDouble= under [Keys] gives it a key of its own.
   You stay on while they ride (a stumble of the horse in your game puts you
   back on); RideDoubleKeepOn=No in RDR2Coop.ini lets any fall end the ride.
+  Getting on and off plays the game's own animation on both screens
+  (RideAnimations=No puts you on and off at once, as before), and either of
+  you can aim and shoot from the horse: the other sees it (MountedAim=No
+  turns the horseback aim off).
 
 ENRAGE (optional, host only)
   The unofficial enRage co-op patch comes with the mod, and the mod applies it
