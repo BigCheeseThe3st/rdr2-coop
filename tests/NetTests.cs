@@ -2350,9 +2350,33 @@ static class NetTests
         Check(SpeakerTable.Read(null, 0, 10) == null && SpeakerTable.Find(new ulong[5], 5).Count == 0 && SpeakerTable.Read(mem, -1, mem.Length) == null, "nothing there");
 
         // The guest's timing.
-        Check(DialogueRules.Skip(2, 3, -1) && !DialogueRules.Skip(2, 3, 3) && !DialogueRules.Skip(3, 3, -1) && !DialogueRules.Skip(4, 3, -1) && !DialogueRules.Skip(-1, 3, -1), "skip once when behind, never when level, ahead or not started");
+        int lag = DialogueRules.LagMs;
+        Check(DialogueRules.Skip(2, 3, -1, lag) && !DialogueRules.Skip(2, 3, 3, lag) && !DialogueRules.Skip(3, 3, -1, lag) && !DialogueRules.Skip(4, 3, -1, lag) && !DialogueRules.Skip(-1, 3, -1, lag), "skip once when behind, never when level, ahead or not started");
+        Check(!DialogueRules.Skip(2, 3, -1, 0) && !DialogueRules.Skip(2, 3, -1, lag - 1) && DialogueRules.Skip(1, 3, -1, 0) && !DialogueRules.Skip(1, 3, 3, 0), "one line behind finishes it (the start's delay); two behind skips at once, once");
         Check(!DialogueRules.StopAfterEnd(5, 5, 1000) && !DialogueRules.StopAfterEnd(4, 5, 1000) && DialogueRules.StopAfterEnd(6, 5, 0) && DialogueRules.StopAfterEnd(5, 5, DialogueRules.EndGraceMs), "after the host's end: finish its last line, nothing past it");
         Check(DialogueRules.TextBlock("DST1_RIDE") == "DST1AUD" && DialogueRules.TextBlock("dst1_ride") == "DST1AUD" && DialogueRules.TextBlock("RIDE") == null && DialogueRules.TextBlock("_RIDE") == null && DialogueRules.TextBlock(null) == null, "subtitle block");
+        Check(DialogueRules.LetFinish(true, 4, 4, 0) && DialogueRules.LetFinish(true, 3, 4, 100) && !DialogueRules.LetFinish(true, 5, 4, 0) && !DialogueRules.LetFinish(false, 4, 4, 0)
+              && !DialogueRules.LetFinish(true, 4, 4, DialogueRules.HandOverMs) && !DialogueRules.LetFinish(true, -1, 4, 0), "the next one waits for our last line, briefly, only after the host's ended");
+        Check(DialogueRules.ReadyToStart(true, true, 0) && !DialogueRules.ReadyToStart(true, false, 0) && DialogueRules.ReadyToStart(true, false, DialogueRules.TextWaitMs) && !DialogueRules.ReadyToStart(false, true, 99999), "started when lines and subtitles are in; subtitles waited for briefly");
+        Check(DialogueRules.WaitForCast(true, false, 0, 99999) && !DialogueRules.WaitForCast(true, true, 0, 0) && DialogueRules.WaitForCast(false, false, 1, 0)
+              && !DialogueRules.WaitForCast(false, false, 1, DialogueRules.CastWaitMs) && !DialogueRules.WaitForCast(false, false, 0, 0), "waits for the host's stand-in, and briefly for copies");
+
+        // Speakers without a copy ("-"), and old readers.
+        var nc = new DialogueMsg { Seq = 7, Root = "MUD3_RE_INITIAL", Line = 0 };
+        nc.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("MUD3_EventPed", DialogueMsg.NoCopy));
+        nc.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", DialogueMsg.Host));
+        string ncText = nc.Write();
+        var ncBack = DialogueMsg.Read(ncText);
+        Check(ncText.Contains("\nwho MUD3_EventPed -") && ncBack.Speakers.Count == 2 && ncBack.Speakers[0].Value == DialogueMsg.NoCopy && ncBack.Speakers[1].Value == DialogueMsg.Host, "a speaker without a copy round trip, lower case kept");
+        Check(DialogueMsg.Read("say 2 DST1_RIDE 0 run\nwho dutch 65535").Speakers.Count == 0, "the no-copy id is never a number on the wire");
+
+        // Subtitle blocks: the root's code, then its missions' (the code doesn't always name it).
+        var bi = DialogueRoots.IndexBlocks(new[] { "odriscolls5|ODR5_:RIDE;DST5_:CAMP", "other|ODR5_:RIDE" }, new[] { "odriscolls5|DST5", "other|OTH1,bad code", "nope|X1" });
+        Check(bi["ODR5_RIDE"].SequenceEqual(new[] { "DST5AUD", "OTH1AUD" }) && bi["DST5_CAMP"].SequenceEqual(new[] { "DST5AUD" }) && !bi.ContainsKey("X1"), "blocks by mission, both missions' for a shared root");
+        Check(DialogueRoots.Blocks("ODR5_ARRIVE").Count >= 1, "a real root");
+        var odr5 = DialogueRoots.For("odriscolls5");
+        Check(odr5 != null && odr5.Where(x => x.StartsWith("ODR5_")).All(x => DialogueRoots.Blocks(x).SequenceEqual(new[] { "ODR5AUD", "DST5AUD" })), "odriscolls5's ODR5_ lines: its own code, then DST5AUD where they really are");
+        Check(DialogueRoots.Blocks("MUD3B_BAG").Contains("MUD6AUD") && DialogueRoots.Blocks("DST1_RIDE")[0] == "DST1AUD" && DialogueRoots.Blocks(null).Count == 0, "mudtown3b's in MUD6AUD; the code's own first");
     }
 
     static void WorldCapped()

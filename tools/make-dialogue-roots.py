@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Writes src/Net/DialogueRootsData.cs, the conversation roots each story mission can start (src/Net/Dialogue.cs).
+# Writes src/Net/DialogueRootsData.cs, the conversation roots each story mission can start (src/Net/Dialogue.cs), and
+# the subtitle blocks their lines are in (a guest loads them before playing the host's conversation).
 # A mission's dialogue is the game's scripted conversations, each named by a root ("DST1_RIDE"): the mission script
 # passes the root to CREATE_NEW_SCRIPTED_CONVERSATION / START_SCRIPT_CONVERSATION and the game plays its lines. No
 # native lists the conversations playing, so the host asks about each root its mission can use, and this is that list.
@@ -60,6 +61,7 @@ def main(cache):
                 roots.setdefault(head, set()).add(block)
                 blocks.setdefault(block, set()).add(head)
     lines = []
+    subs = []    # mission|the subtitle blocks its conversations' lines are in
     total = 0
     for m in MISSIONS:
         src = fetch(SCRIPT_URL.format(m), os.path.join(cache, "scripts", m + ".c"))
@@ -84,6 +86,15 @@ def main(cache):
             cut = r.find("_") + 1
             groups.setdefault(r[:cut], []).append(r[cut:])
         lines.append(m + "|" + ";".join(p + ":" + ",".join(s) for p, s in sorted(groups.items())))
+        # The blocks holding its conversations' subtitles, by the same rule as own (counted over the chosen roots): a
+        # root's code doesn't always name its block (odriscolls5's ODR5_ lines are in DST5AUD, mudtown3b's MUD3B_ in MUD6AUD).
+        counts = {}
+        for r in chosen:
+            for b in roots.get(r, ()):
+                counts[b] = counts.get(b, 0) + 1
+        sub = sorted(b.upper()[:-3] for b, n in counts.items() if n >= 3 and n * 5 >= len(blocks[b]) and b.lower().endswith("aud"))
+        if sub:
+            subs.append(m + "|" + ",".join(sub))
         total += len(chosen)
         print(f"{m}: {len(chosen)} roots ({len(found)} literals; blocks {', '.join(sorted(own)) or 'none'})")
     assert total > 2000, f"only {total} roots: has something changed?"
@@ -99,6 +110,10 @@ namespace RDR2Coop.Net
         {{
 """)
         for line in lines:
+            f.write(f'            "{line}",\n')
+        f.write("        };\n\n")
+        f.write("        // Each mission's subtitle blocks (<code>AUD): Dialogue.cs, DialogueRoots.Blocks.\n        public static readonly string[] Blocks =\n        {\n")
+        for line in subs:
             f.write(f'            "{line}",\n')
         f.write("        };\n    }\n}\n")
     print(f"src/Net/DialogueRootsData.cs: {len(lines)} missions, {total} roots")

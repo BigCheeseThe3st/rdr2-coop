@@ -11,6 +11,9 @@
 //                                          the line the host's is on (0 first), and whether the mission paused it
 //   who <name> <entity id>                 one per line: a speaker, as the host's NPC with that id (world packets)
 //   who <name> @                           ... or the host himself
+//   who <name> -                           ... or someone guests have no copy of (not shared): the host's stand-in
+//                                          voices their lines, so the conversation doesn't stall on them (the idea is
+//                                          Erekle2909's fork's; builds before it skip the line)
 //   end <seq> <root> <line>                it's over (finished or stopped) at that line
 // Older builds don't know the notice kind and ignore it. Pure: format, checks, the roots table, the speaker table
 // reader and the guest's timing rules are tested without the game.
@@ -28,6 +31,7 @@ namespace RDR2Coop.Net
         public const int KeepAliveMs = 2000;   // resent this often unchanged (UDP: a lost one, or a guest arriving mid-way)
         public const int StaleMs = 7000;       // no word for this long: the host is gone, treat it as over
         public const ushort Host = 0;          // speaker id meaning the host's own character
+        public const ushort NoCopy = ushort.MaxValue;   // speaker id meaning nobody guests have a copy of ("-")
 
         public int Seq, Line;
         public string Root;
@@ -41,7 +45,7 @@ namespace RDR2Coop.Net
             var sb = new StringBuilder(head);
             foreach (var s in Speakers.Take(MaxSpeakers))
             {
-                string line = "\nwho " + s.Key + " " + (s.Value == Host ? "@" : s.Value.ToString(CultureInfo.InvariantCulture));
+                string line = "\nwho " + s.Key + " " + (s.Value == Host ? "@" : s.Value == NoCopy ? "-" : s.Value.ToString(CultureInfo.InvariantCulture));
                 if (sb.Length + line.Length > NoticeMsg.MaxBytes) break;
                 sb.Append(line);
             }
@@ -68,7 +72,8 @@ namespace RDR2Coop.Net
                 var p = l.Split(' ');
                 if (p.Length != 3 || p[0] != "who" || !IsName(p[1]) || m.Speakers.Count >= MaxSpeakers || names.Contains(p[1])) continue;
                 if (p[2] == "@") m.Speakers.Add(new KeyValuePair<string, ushort>(p[1], Host));
-                else if (ushort.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id != 0) m.Speakers.Add(new KeyValuePair<string, ushort>(p[1], id));
+                else if (p[2] == "-") m.Speakers.Add(new KeyValuePair<string, ushort>(p[1], NoCopy));
+                else if (ushort.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id != 0 && id != NoCopy) m.Speakers.Add(new KeyValuePair<string, ushort>(p[1], id));
                 else continue;
                 names.Add(p[1]);
             }
@@ -100,6 +105,48 @@ namespace RDR2Coop.Net
         {
             if (_all == null) _all = Parse(DialogueRootsData.Lines);
             return _all.Keys;
+        }
+
+        static Dictionary<string, List<string>> _blocksByRoot;
+
+        /// <summary>The subtitle blocks to load for a root: the one its code names ("DST1_RIDE": DST1AUD), then those of
+        /// every mission that can start it (DialogueRootsData.Blocks: odriscolls5's ODR5_ lines are in DST5AUD,
+        /// mudtown3b's MUD3B_ ones in MUD6AUD). Checked against the game's subtitle keys, these two cover all but 6 of
+        /// the table's roots that have subtitles; before, the code's block alone missed 410 of them.</summary>
+        public static List<string> Blocks(string root)
+        {
+            if (_blocksByRoot == null) _blocksByRoot = IndexBlocks(DialogueRootsData.Lines, DialogueRootsData.Blocks);
+            var list = new List<string>();
+            string own = DialogueRules.TextBlock(root);
+            if (own != null) list.Add(own);
+            if (root != null && _blocksByRoot.TryGetValue(root, out var more))
+                foreach (var b in more) if (!list.Contains(b)) list.Add(b);
+            return list;
+        }
+
+        /// <summary>root -> the subtitle blocks of the missions that can start it ("mission|CODE,CODE" lines: CODE + "AUD").</summary>
+        public static Dictionary<string, List<string>> IndexBlocks(IEnumerable<string> rootLines, IEnumerable<string> blockLines)
+        {
+            var byMission = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var line in blockLines)
+            {
+                int bar = line.IndexOf('|');
+                if (bar <= 0) continue;
+                var codes = line.Substring(bar + 1).Split(',').Where(c => c.Length > 0 && c.Length <= 12 && c.All(ch => ch < 128 && char.IsLetterOrDigit(ch)))
+                    .Select(c => c.ToUpperInvariant() + "AUD").ToArray();
+                if (codes.Length > 0) byMission[line.Substring(0, bar)] = codes;
+            }
+            var index = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in Parse(rootLines))
+            {
+                if (!byMission.TryGetValue(kv.Key, out var codes)) continue;
+                foreach (var root in kv.Value)
+                {
+                    if (!index.TryGetValue(root, out var l)) index[root] = l = new List<string>();
+                    foreach (var c in codes) if (!l.Contains(c)) l.Add(c);
+                }
+            }
+            return index;
         }
 
         public static Dictionary<string, string[]> Parse(IEnumerable<string> lines)
@@ -180,10 +227,32 @@ namespace RDR2Coop.Net
     public static class DialogueRules
     {
         public const int EndGraceMs = 8000;   // after the host's ended: the most we let ours run on to finish its line
+        public const int LagMs = 2500;        // one line behind the host for this long: skip ahead (less is just the start's delay)
+        public const int HandOverMs = 2000;   // the host's next conversation waits at most this long for ours to finish its last line
+        public const int TextWaitMs = 2500;   // loaded lines wait at most this long for their subtitles' block before playing anyway
+        public const int CastWaitMs = 1500;   // a speaker's copy not here yet: waited for this long, then the host's stand-in speaks for them
+        public const int LoadMs = 10000;      // lines that never load in this time: given up
 
         /// <summary>Skip to the next line when ours is behind the host's, once for each line the host moves to
-        /// (the guest's line counter can lag a moment after a skip; skipping again would cut a line twice).</summary>
-        public static bool Skip(int ours, int host, int skippedFor) => ours >= 0 && host > ours && host != skippedFor;
+        /// (the guest's line counter can lag a moment after a skip; skipping again would cut a line twice). One line
+        /// behind is only the start's delay (the notice, loading): ours finishes that line unless it stays behind for
+        /// LagMs (before, every line the host moved to cut ours short: "choppy"). Two or more behind skips at once.</summary>
+        public static bool Skip(int ours, int host, int skippedFor, long behindMs) =>
+            ours >= 0 && host > ours && host != skippedFor && (host - ours >= 2 || behindMs >= LagMs);
+
+        /// <summary>The host started its next conversation while ours is still on the host's last line of the one before
+        /// (we started late): let ours finish that line, for HandOverMs at most, instead of cutting it.</summary>
+        public static bool LetFinish(bool hostEndedOurs, int ours, int hostLast, long waitedMs) =>
+            hostEndedOurs && ours >= 0 && ours <= hostLast && waitedMs < HandOverMs;
+
+        /// <summary>Loaded (preloaded, as the missions do) lines start once their subtitles are in too, or after TextWaitMs.</summary>
+        public static bool ReadyToStart(bool linesLoaded, bool textLoaded, long loadingMs) =>
+            linesLoaded && (textLoaded || loadingMs >= TextWaitMs);
+
+        /// <summary>Wait before making the conversation: for the host's stand-in while the host speaks in it (the notice
+        /// stays fresh: it's there after a cutscene or a move), and briefly for copies of the others.</summary>
+        public static bool WaitForCast(bool hostSpeaks, bool standInHere, int copiesMissing, long sinceNoticeMs) =>
+            hostSpeaks && !standInHere || copiesMissing > 0 && sinceNoticeMs < CastWaitMs;
 
         /// <summary>After the host's conversation ended at hostLast: stop ours once it moves past that line (the host
         /// never said the rest), or after the grace (it hangs on, or the host's was cut short mid-line).</summary>

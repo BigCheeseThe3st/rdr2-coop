@@ -4,6 +4,26 @@ Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
 ## Unreleased - protocol 14
+- Story talk on guests' screens: subtitles and smoother lines. Not yet tested
+  in game. A guest's game now loads the host's mission's subtitles before it
+  starts the conversation, so the game draws its own subtitles for each line,
+  in its own style and in time with it (subtitles switched on in the game's
+  settings; [Gameplay] DialogueSubtitles=No turns them off). 410 of the
+  table's conversations keep their subtitles under another mission code than
+  their name says, so a table of each mission's subtitle blocks comes with it
+  (tools/make-dialogue-roots.py). Less choppy: the conversation is loaded
+  first and started when ready; a guest one line behind the host finishes
+  that line instead of being cut (skipped only after 2.5 s, or two lines
+  behind); the host's next conversation waits up to 2 s for the last line of
+  the one before; a copy made again mid-conversation hands its lines to the
+  new copy; a conversation the mission repeats plays whole; it waits for the
+  host's stand-in and up to 1.5 s for the speakers' copies; speakers with no
+  copy in the guest's game are voiced by the host's stand-in; and nothing
+  plays over a cutscene. Preloading, the wait for the stand-in, clearing the
+  history, the stand-in voicing the uncopied and the cutscene rule are from
+  Erekle2909's fork (its mission dialogue). Older builds ignore the new
+  speaker lines in the Dialogue notice. From the community build
+  (IceMunkz/rdr2-coop).
 - Guests hear the story. A story mission's conversations in the host's game
   (riding out with Dutch, the gang's orders and nags, the O'Driscolls' talk in
   Old Friends) now play in each guest's game too: the guest's game starts the
