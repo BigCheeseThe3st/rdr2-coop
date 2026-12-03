@@ -42,6 +42,8 @@ namespace RDR2Coop.Mod
             public bool SeenDead;                           // the owner said it's dead
             public int AliveReadings;                       // ... and "alive" this many readings in a row since
             public long TalkSentMs;                         // our last greeting or taunt to it went out then
+            public int Deaths;                              // died here on its own while alive for the owner (#50) ...
+            public long FirstDeathMs;                       // ... this many times since then (CopyHealth.Died)
         }
 
         sealed class MirrorVehicle
@@ -213,7 +215,8 @@ namespace RDR2Coop.Mod
                 // The owner's word on its health, applied to the trap: local hits measure against
                 // the baseline, then the baseline follows the owner, so a copy limps and weakens
                 // with the real one instead of standing fresh until it drops dead (v15).
-                int want = Math.Max(1, kv.Value.HealthPct * (Peds.TrapHealth / 100));
+                // Never below CopyHealth.FloorPct: held at 1 health, anything here killed it while the real one lived (#50).
+                int want = CopyHealth.Trap(kv.Value.HealthPct, Peds.TrapHealth);
                 kv.Value.Baseline = want;
                 if (ENTITY.GET_ENTITY_HEALTH(kv.Value.Ped) != want) ENTITY.SET_ENTITY_HEALTH(kv.Value.Ped, want, 0);
             }
@@ -248,6 +251,20 @@ namespace RDR2Coop.Mod
             TASK.CLEAR_PED_TASKS_IMMEDIATELY(m.Ped, false, true);
             m.KillSentMs = 0; m.KillPending = false; m.LastTaskMs = 0; m.Guarded = null; m.KnockoutLogged = false;
             return true;
+        }
+
+        // #50: what the game says about a copy that died here on its own, so testers' logs show the cause.
+        static string DeathNote(Mirror m, EntityState e)
+        {
+            int p = m.Ped;
+            var at = Peds.Position(p);
+            string how = $"cause {PED.GET_PED_CAUSE_OF_DEATH(p):X8}, held at {m.Baseline} health (owner {e.HealthPct}%), "
+                       + $"{at.DistanceTo(CoopScript.ToGame(e.Position)):0.0} m from the owner's spot, {ENTITY.GET_ENTITY_HEIGHT_ABOVE_GROUND(p):0.0} m above ground";
+            if (PED.IS_PED_SWIMMING(p)) how += ", swimming";
+            if (FIRE.IS_ENTITY_ON_FIRE(p)) how += ", on fire";
+            if (PED.IS_PED_FALLING(p)) how += ", falling";
+            if (PED.IS_PED_RAGDOLL(p)) how += ", ragdoll";
+            return how + $", {m.Deaths} in {CopyHealth.WindowMs / 1000} s";
         }
 
         // Whether we caused this copy's death: the game names us as its source, or we damaged it.
@@ -294,6 +311,12 @@ namespace RDR2Coop.Mod
                 }
                 m = new Mirror { Ped = ped, Model = e.Model, Bound = bound, OldMaxHealth = oldMax };
                 _mirrors[e.Id] = m;
+                if (!bound)
+                {
+                    // It swims where the owner's NPC swims and never drowns here: if the real one drowns, the owner says so (#50).
+                    PED.SET_PED_CONFIG_FLAG(ped, 265, false);   // PCF_DrownsInWater
+                    PED.SET_PED_CONFIG_FLAG(ped, 266, false);   // PCF_DiesInstantlyWhenSwimming
+                }
             }
             if (Cutscenes.Scripted.Contains(m.Ped)) return;   // playing the host's cutscene here
 
@@ -348,13 +371,16 @@ namespace RDR2Coop.Mod
             {
                 if (m.KillSentMs == 0 && KilledByUs(m.Ped)) { m.KillSentMs = now; m.KillPending = true; return; }   // the hit loop tells the owner; the body stays meanwhile
                 if (m.KillSentMs > 0 && now - m.KillSentMs < KillWaitMs) return;
-                if (now - _deadLogMs > 1000)
+                // Keeps dying here on its own (#50: 54 times in a minute): a fresh copy at the owner's spot, not up again where it fell.
+                bool fresh = m.KillSentMs == 0 && CopyHealth.Died(ref m.Deaths, ref m.FirstDeathMs, now);
+                if (fresh || now - _deadLogMs > 1000)
                 {
                     _deadLogMs = now;
                     string what = m.KillSentMs > 0 ? $"copy {e.Id} we killed is still alive in the owner's game after {KillWaitMs / 1000} s"
-                                                   : $"copy {e.Id} died in our game but not in the owner's, and not by us (source {PED.GET_PED_SOURCE_OF_DEATH(m.Ped)})";
-                    bool back = Revive(m);
-                    CoopScript.Log(what + (back ? ": back on its feet where it fell" : ": the game won't revive it: removed, respawns"));
+                                                   : $"copy {e.Id} died in our game but not in the owner's, and not by us (source {PED.GET_PED_SOURCE_OF_DEATH(m.Ped)}; {DeathNote(m, e)})";
+                    bool back = !fresh && Revive(m);
+                    CoopScript.Log(what + (fresh ? $": died {CopyHealth.RespawnAfter} times in {CopyHealth.WindowMs / 1000} s, removed, respawns at the owner's spot"
+                                         : back ? ": back on its feet where it fell" : ": the game won't revive it: removed, respawns"));
                     if (back) return;
                 }
                 else if (Revive(m)) return;

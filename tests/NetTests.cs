@@ -17,6 +17,7 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("NPC copies: trap health floor, fresh spawn after repeated deaths (#50)", CopyHealthRules);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3916,5 +3917,16 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+    static void CopyHealthRules()
+    {
+        Check(CopyHealth.Trap(0, 10000) == 500 && CopyHealth.Trap(1, 10000) == 500, "an NPC near death in the owner's game: its copy isn't held at 1");
+        Check(CopyHealth.Trap(60, 10000) == 6000 && CopyHealth.Trap(100, 10000) == 10000 && CopyHealth.Trap(250, 10000) == 10000, "above the floor it follows the owner");
+        int n = 0; long first = 0;
+        Check(!CopyHealth.Died(ref n, ref first, 1000) && !CopyHealth.Died(ref n, ref first, 2000), "once or twice: stood up again");
+        Check(CopyHealth.Died(ref n, ref first, 3000), "a third time within 30 s: a fresh spawn");
+        n = 0; first = 0;
+        CopyHealth.Died(ref n, ref first, 0); CopyHealth.Died(ref n, ref first, 10000);
+        Check(!CopyHealth.Died(ref n, ref first, 45000) && n == 1, "spread over more than 30 s: the count starts over");
     }
 }

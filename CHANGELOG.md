@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- NPC copies that drop dead on a partner's screen while alive for the owner (#50):
+  a copy is never held below 5% health (an NPC under 1% for the owner came over
+  as 0%, and its copy sat on 1 health, so anything killed it), copies don't drown,
+  and a copy that dies on its own 3 times in 30 s is spawned again at the owner's
+  spot instead of getting up where it fell. The log line for such a death now says
+  the cause, its health, distance from the owner's spot, height above ground and
+  whether it was swimming, burning, falling or ragdolling.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
