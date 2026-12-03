@@ -150,6 +150,9 @@ IN GAME
   [Keys] in RDR2Coop.ini gives it a key.
   F10 twice > Give money to a partner hands them some of your cash ($10,000
   at most); if their game doesn't take it within 10 seconds you get it back.
+  Shared rewards: what the host's character gets from a story mission (its
+  weapons, ammo, satchel items, a new satchel) and cash the host makes
+  outside a mission, every guest in the mission party gets too, once each.
   F10 twice > Play cards or dice here opens a table where you stand (pick the
   game and the stakes); partners within 10 m sit down with F10 twice > Join
   <name>'s <game> table. When it's your move a list of moves opens by itself (F10

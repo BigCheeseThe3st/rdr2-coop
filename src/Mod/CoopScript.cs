@@ -82,6 +82,7 @@ namespace RDR2Coop.Mod
         Keys _teleportKey, _statusKey, _spawnWagonKey, _spawnTrainKey, _partyKey, _clockKey, _pokerFoldKey, _pokerDeckKey, _pokerAwayKey;
         int _clockHour = 13;
         readonly MissionParty _party = new MissionParty();
+        readonly SharedRewards _rewards = new SharedRewards();   // what the host's story gives the host, each guest gets too (community build)
         readonly DownState _down = new DownState();
         readonly RideDouble _ride = new RideDouble();   // sitting behind a partner on their horse
         readonly TableGames _tables = new TableGames();   // poker, blackjack...: co-op stands back while we play
@@ -390,6 +391,7 @@ namespace RDR2Coop.Mod
                 if (n.Kind == NoticeKind.Cutscene) { _cutscenes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Pause) { SlowMo.OnPause(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.SlowMo) { SlowMo.OnNotice(from, n.Text, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.Trade && RewardWire.IsReward(n.Text)) { _rewards.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }   // the rest of Trade: trading's
                 if (n.Kind == NoticeKind.Ping) { _pings.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Money) { _gifts.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Emote) { _emotes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
@@ -485,6 +487,7 @@ namespace RDR2Coop.Mod
             _scoreboard.Clear();
             _contests.Clear(_link);
             _spectate.Stop();
+            _rewards.Clear();   // nothing more sent; rewards already taken are still added
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
             _emotes.Clear();
             _modTables.Clear(_link);
@@ -681,6 +684,7 @@ namespace RDR2Coop.Mod
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back
+            _rewards.Apply();   // connected or not: rewards already taken go in once nothing holds our player
             SlowMo.Tick(_link, now);
 #if !NET48
             EnrageGuest.Tick(_link.State == LinkState.Connected && !_link.IAmHost && _link.Roster.Count > 1, now);
@@ -978,6 +982,7 @@ namespace RDR2Coop.Mod
             Kills.Tick(_link, bubble || owner == myId, me.Handle, puppets, now);
             _scoreboard.Tick(_link, now, _contests.Showing);   // the contest panel has the slot while it shows
             _contests.Tick(_link, myPos, now);
+            _rewards.Tick(_link, _party, now);
             _pings.Tick(_link, me, now); _gifts.Tick(_link, now);
             _emotes.Tick(_link, me.Handle, _down.IsDown, puppets, now);
             _gamePoker.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var gt) && gt.HasLast ? gt.Last.Position : (Vec3?)null, now);
@@ -1307,6 +1312,7 @@ namespace RDR2Coop.Mod
             _party?.Leave();   // never leave us faded, frozen or without control
             _contests.Clear(_link);   // the contest we host is called off; its blips and markers go
             _spectate.Stop();   // the game's own camera back
+            _rewards.Clear();
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
             _emotes.Clear();
             _modTables.Clear(_link);   // we get up; the table we host closes

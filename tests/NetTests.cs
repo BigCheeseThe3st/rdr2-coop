@@ -167,6 +167,9 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("rewards: the goods a reward may carry, the line format, one notice kind with trading", RewardGoods);
+        Run("rewards: gains between settled counts, mission cash left to the party, mod moves left out, caps, a load restarts", RewardScan);
+        Run("rewards: resent until answered, once per id, an hour's budget, only from the host", RewardDelivery);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1890,6 +1893,91 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    // ---- shared rewards (community build) ----
+    static readonly Goods RewardTonic = new Goods(GoodsKind.Item, GoodsCatalog.Joaat("consumable_tonic"), 1);
+
+    static void RewardGoods()
+    {
+        Check(GoodsCatalog.Joaat("ADD_REASON_DEFAULT") == 0x2CD419DC && GoodsCatalog.Joaat("SLOTID_NONE") == 0xA1212100, "the hashes the natives take");
+        uint pouch = GoodsCatalog.Joaat("kit_pouch_remedies");
+        Check(GoodsCatalog.Valid(new Goods(GoodsKind.Satchel, pouch, 1), false) && !GoodsCatalog.Valid(new Goods(GoodsKind.Satchel, pouch, 2), false), "a satchel, one at a time");
+        Check(GoodsCatalog.Valid(new Goods(GoodsKind.Money, 0, 500_00), false) && !GoodsCatalog.Valid(new Goods(GoodsKind.Money, 0, 500_01), false), "$500 a reward at most");
+        Check(GoodsCatalog.Valid(RewardTonic.With(25), false) && !GoodsCatalog.Valid(RewardTonic.With(26), false), "25 items a reward at most");
+        Check(!GoodsCatalog.Valid(new Goods(GoodsKind.Weapon, GoodsCatalog.Joaat("weapon_revolver_cattleman_john"), 1), false), "no story weapons");
+        Check(GoodsCatalog.ParseGoods(("reward 1 " + GoodsCatalog.GoodsText(RewardTonic.With(7))).Split(' '), 2, false, out var g) && g.Count == 7, "a line read back");
+        Check(RewardWire.IsReward("reward 1 4 a 1") && RewardWire.IsReward("rewarded 1") && !RewardWire.IsReward("offer 1 4 a 1") && !RewardWire.IsReward(null),
+              "rewards share the Trade notice with trading, by verb");
+    }
+
+    static void RewardScan()
+    {
+        var t = new RewardTracker();
+        long cash = GoodsCatalog.Key(GoodsKind.Money, 0), tonic = RewardTonic.Key;
+        uint springfield = GoodsCatalog.Joaat("weapon_rifle_springfield"), rifleAmmo = GoodsCatalog.Joaat("AMMO_RIFLE");
+        long rifle = GoodsCatalog.Key(GoodsKind.Weapon, springfield), ammo = GoodsCatalog.Key(GoodsKind.Ammo, rifleAmmo);
+        var counts = new System.Collections.Generic.Dictionary<long, int> { { cash, 1000 }, { tonic, 2 }, { rifle, 0 }, { ammo, 10 } };
+        Check(t.Scan(counts, true, out _).Count == 0 && t.Started, "the first count only starts");
+        counts[cash] = 3000; counts[tonic] = 1;
+        var g = t.Scan(counts, true, out _);
+        Check(g.Count == 1 && g[0].Kind == GoodsKind.Money && g[0].Count == 2000, "cash made outside a mission; a tonic used isn't a loss to share");
+        // A mission: nothing counted while it runs; after it, the items it gave are gains, its money isn't (the party shares it).
+        Check(t.Scan(new System.Collections.Generic.Dictionary<long, int>(), false, out _).Count == 0, "nothing while held");
+        counts[cash] = 9000; counts[rifle] = 1; counts[ammo] = 40; counts[tonic] = 4;
+        g = t.Scan(counts, true, out _);
+        Check(g.Count == 3 && !g.Any(x => x.Kind == GoodsKind.Money) && g.Any(x => x.Kind == GoodsKind.Weapon && x.Hash == springfield && x.Count == 1)
+              && g.Any(x => x.Kind == GoodsKind.Ammo && x.Count == 30) && g.Any(x => x.Kind == GoodsKind.Item && x.Count == 3), "a mission's weapon, ammo and items");
+        Check(t.Scan(counts, true, out _).Count == 0, "each gain once");
+        // What the mod moved in (a trade, a gift) isn't the story's.
+        t.Ignore(GoodsKind.Item, RewardTonic.Hash, 5); counts[tonic] = 10;
+        g = t.Scan(counts, true, out _);
+        Check(g.Count == 1 && g[0].Count == 1, "5 of 6 came from a trade");
+        // Caps per reward.
+        counts[ammo] = 1040; counts[cash] = 200000;
+        g = t.Scan(counts, true, out _);
+        Check(g.Any(x => x.Kind == GoodsKind.Ammo && x.Count == GoodsCatalog.MaxAmmoReward) && g.Any(x => x.Kind == GoodsKind.Money && x.Count == GoodsCatalog.MaxMoneyReward), "capped");
+        // A load: many goods jump at once: nothing shared, counted from there.
+        var many = new System.Collections.Generic.Dictionary<long, int>(counts);
+        foreach (var e in GoodsCatalog.All.Where(x => x.Kind == GoodsKind.Item).Take(RewardTracker.MaxRises + 1)) many[GoodsCatalog.Key(e.Kind, e.Hash)] = 0;
+        t.Scan(many, true, out _);
+        foreach (var e in GoodsCatalog.All.Where(x => x.Kind == GoodsKind.Item).Take(RewardTracker.MaxRises + 1)) many[GoodsCatalog.Key(e.Kind, e.Hash)] = 5;
+        g = t.Scan(many, true, out string why);
+        Check(g.Count == 0 && why != null, "a jump of many goods is a load, not a reward");
+        Check(t.Scan(many, true, out _).Count == 0, "counted from there");
+        t.Reset();
+        Check(!t.Started && t.Scan(many, true, out _).Count == 0, "reset: starts again");
+    }
+
+    static void RewardDelivery()
+    {
+        var o = new RewardOutbox(new Random(1));
+        var rifle = new Goods(GoodsKind.Weapon, GoodsCatalog.Joaat("weapon_rifle_springfield"), 1);
+        Check(o.Add(2, rifle, 0) && o.Add(3, rifle, 0) && !o.Add(2, rifle.With(2), 0), "one reward per guest; not more than a reward may carry");
+        var lines = o.Due(0, id => true);
+        Check(lines.Count == 2 && lines.All(l => l.text.StartsWith("reward ")) && o.Due(1000, id => true).Count == 0 && o.Due(3000, id => true).Count == 2, "sent, again after 3 s");
+        var inbox = new RewardInbox();
+        var to2 = lines.First(l => l.to == 2);
+        var (reply, take, why) = inbox.Hear(1, 1, to2.text, 0);
+        Check(take != null && take.Value.Hash == rifle.Hash && reply != null && why == null, "the guest takes it");
+        var again = inbox.Hear(1, 1, to2.text, 10);
+        Check(again.take == null && again.reply == reply, "a repeat is answered, not taken again");
+        Check(o.Hear(3, reply) == null && o.Hear(2, reply) != null && o.Waiting == 1, "the answer settles only that guest's");
+        Check(inbox.Hear(4, 1, to2.text.Replace(to2.text.Split(' ')[1], "abc"), 20).take == null, "not from the host: nothing");
+        var gaveUp = new System.Collections.Generic.List<(byte to, Goods g)>();
+        o.Due(RewardOutbox.GiveUpMs, id => true, gaveUp);
+        Check(o.Waiting == 0 && gaveUp.Count == 1 && gaveUp[0].to == 3, "unanswered 2 minutes: given up");
+        o.Add(5, rifle, 0); o.Due(1, id => false, gaveUp);
+        Check(o.Waiting == 0, "a guest who left: given up");
+        // The hour's budget, whatever the host sends.
+        var money = new Goods(GoodsKind.Money, 0, 500_00);
+        inbox = new RewardInbox();
+        int got = 0;
+        for (int i = 1; i <= 12; i++) { var r = inbox.Hear(1, 1, "reward " + i.ToString("x") + " " + GoodsCatalog.GoodsText(money), i * 200); got += r.take?.Count ?? 0; Check(r.reply != null, "always answered"); }
+        Check(got == RewardInbox.Budget(GoodsKind.Money), "$5,000 an hour at most: " + got);
+        Check(inbox.Hear(1, 1, "reward 99 " + GoodsCatalog.GoodsText(money), RewardInbox.HourMs + 5000).take != null, "the next hour, again");
+        Check(inbox.Hear(1, 1, "reward 98 1 0 99999", RewardInbox.HourMs + 6000).take == null, "over a reward's cap: refused");
+        Check(inbox.Hear(1, 1, "reward 97 5 " + GoodsCatalog.Hex(GoodsCatalog.Joaat("kit_pouch_remedies")) + " 1", RewardInbox.HourMs + 7000).take != null, "a satchel is shared");
+    }
 
     // ---- update check ----
     static void UpdateVersions()

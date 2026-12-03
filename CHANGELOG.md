@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Shared rewards: what the host's character gains, each guest in the mission
+  party gets too, once: a mission's weapons, ammo, satchel items and satchels,
+  and cash made outside a mission (the money a mission pays was already
+  shared). Each reward is capped, a guest's game takes at most an hour's
+  budget of each kind, and goods the mod moved itself (gifts, trades) don't
+  count. A guest in the host's story keeps them when going back to their own
+  story (like anything bought there). Horses, clothes, camp upgrades and story
+  items aren't shared. Host and guests need it (older versions ignore it; no
+  protocol change). [Gameplay] SharedRewards=No turns it off. From the
+  community build. Not tested in game.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
