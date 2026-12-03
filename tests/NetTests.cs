@@ -167,6 +167,8 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("friendly fire: both need it, near and up only, damage capped, told apart from NPC hits, flag round trip", FriendlyFireRulesHold);
+        Run("friendly fire: the host's setting counts for everyone, said when it changes", FriendlyFireFollowsHost);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3918,40 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void FriendlyFireRulesHold()
+    {
+        Check(FriendlyFireRules.Mutual(true, PoseFlags.FriendlyFire | PoseFlags.Aiming), "both on: it applies");
+        Check(!FriendlyFireRules.Mutual(false, PoseFlags.FriendlyFire) && !FriendlyFireRules.Mutual(true, PoseFlags.Aiming), "one side off (or an older build): never");
+        Check(!FriendlyFireRules.Mutual(true, (PoseFlags)(512 | 1024)), "the community build's cover bits aren't friendly fire");
+        var a = new Vec3(0, 0, 0);
+        Check(FriendlyFireRules.CanAccept(true, false, false, a, new Vec3(100, 0, 0)), "a partner's shot from 100 m lands");
+        Check(!FriendlyFireRules.CanAccept(true, false, false, a, new Vec3(FriendlyFireRules.MaxRange + 1, 0, 0)), "farther than any shot: dropped");
+        Check(!FriendlyFireRules.CanAccept(false, false, false, a, a) && !FriendlyFireRules.CanAccept(true, true, false, a, a) && !FriendlyFireRules.CanAccept(true, false, true, a, a),
+              "not both on, already down, or busy (a table, a cutscene): dropped");
+        Check(FriendlyFireRules.EffectiveDamage(40, 0) == 40 && FriendlyFireRules.EffectiveDamage(0, 0) == 0 && FriendlyFireRules.EffectiveDamage(-5, 0) == 0, "damage as it came");
+        Check(FriendlyFireRules.EffectiveDamage(40, Hit.HeadBone) == FriendlyFireRules.HeadshotMinDamage, "a head shot does at least the minimum");
+        Check(FriendlyFireRules.EffectiveDamage(5000, 0) == Hit.MaxDamage && Hit.Sane((short)FriendlyFireRules.EffectiveDamage(5000, Hit.HeadBone)), "never more than a gun can (a sane hit)");
+        Check(FriendlyFireRules.IsPartnerShot(new Hit { EntityId = 0, Weapon = Hit.FriendlyFireFlag }), "a partner's shot");
+        Check(!FriendlyFireRules.IsPartnerShot(new Hit { EntityId = 0, Weapon = 0 }) && !FriendlyFireRules.IsPartnerShot(new Hit { EntityId = 0, Weapon = 1u }), "an NPC's hit on us (ragdolled or not) isn't");
+        Check(!FriendlyFireRules.IsPartnerShot(new Hit { EntityId = 7, Weapon = 0x169F59F7 }), "a hit on an NPC isn't, whatever the weapon");
+        var bytes = Protocol.HitPacket(new Hit { Seq = 3, EntityId = 0, Damage = 55, Bone = Hit.HeadBone, Weapon = Hit.FriendlyFireFlag }, 2);
+        var p = Protocol.Read(bytes, bytes.Length);
+        Check(p != null && p.Type == PacketType.Hit && FriendlyFireRules.IsPartnerShot(p.Hit) && p.Hit.Damage == 55 && p.Hit.Bone == Hit.HeadBone, "the hit round trip keeps the mark");
+        var s = new PlayerState { Seq = 1, Pose = PoseFlags.FriendlyFire | PoseFlags.Aiming };
+        bytes = Protocol.State(s);
+        Check(Protocol.Read(bytes, bytes.Length).State.Pose == (PoseFlags.FriendlyFire | PoseFlags.Aiming), "the setting rides in the state");
+    }
+
+    static void FriendlyFireFollowsHost()
+    {
+        Check(FriendlyFireRules.Effective(true, true, null) && !FriendlyFireRules.Effective(false, true, PoseFlags.FriendlyFire), "the host: its own setting");
+        Check(FriendlyFireRules.Effective(false, false, PoseFlags.FriendlyFire) && !FriendlyFireRules.Effective(true, false, PoseFlags.Aiming), "a guest: the host's, whatever its own");
+        Check(!FriendlyFireRules.Effective(true, false, null), "a guest before the host's state (or with no host): off");
+        var h = new HostFriendlyFire();
+        Check(h.Heard(false) == 0 && h.Heard(false) == 0 && h.Heard(true) == 1 && h.Heard(true) == 0 && h.Heard(false) == -1, "said when it changes");
+        h.Reset();
+        Check(h.Heard(true) == 1, "on when first heard: said");
     }
 }

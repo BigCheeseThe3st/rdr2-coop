@@ -355,6 +355,7 @@ namespace RDR2Coop.Net
         public const int HeadBone = 21030;   // SKEL_Head
         public const short Kill = short.MaxValue;   // we killed our copy outright (fists, a finishing move): the owner's NPC dies too
         public const int MaxDamage = 1000;          // no gun does more
+        public const uint FriendlyFireFlag = 2u;    // EntityId 0 (a hit on a player): the sender's own shot, not an NPC's (FriendlyFire.cs; 1 is the community build's ragdoll flag)
         /// <summary>A hit's damage worth applying: a gun's, or the kill marker. Anything else is a bad packet.</summary>
         public static bool Sane(short damage) => damage >= 1 && (damage <= MaxDamage || damage == Kill);
     }

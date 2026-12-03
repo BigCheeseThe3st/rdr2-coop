@@ -43,6 +43,8 @@ namespace RDR2Coop.Net
         Ragdoll = 64,
         Diving = 128,      // a dive: into water, or the sprinting dive (0.9.0-beta.8.4; older versions ignore it)
         Evading = 256,     // diving out of the way of a horse, wagon or train
+        // 512 and 1024: cover in the IceMunkz community build (#44); left free so the two builds agree.
+        FriendlyFire = 2048, // [Gameplay] FriendlyFire in this game (the host's, which every game follows): partners only hurt each other when both say so (older versions ignore it)
     }
 
     [Flags]

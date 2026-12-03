@@ -20,6 +20,9 @@ namespace RDR2Coop.Mod
         int _horse;
         uint _horseModel;
         int _blip;
+        int _threatBlip;   // friendly fire: the red arc on the minimap's edge towards them
+        string _name;
+        static uint _pvpGroup;
         long _lastTaskMs;
         bool _standing, _horseStanding;
         // Our player sitting behind this stand-in (ride double): the game threw them off within a second or two when
@@ -31,6 +34,7 @@ namespace RDR2Coop.Mod
         bool _carrying;
         bool _wasMounted;
         bool _catchHits;
+        bool _friendlyFire;
         readonly PuppetAim _aim = new PuppetAim();   // their aim and shots (AimShots.cs)
         public readonly Carrying Carried = new Carrying();   // what they carry (Carrying.cs)
 
@@ -53,13 +57,15 @@ namespace RDR2Coop.Mod
             PED.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(ped, 1);   // never: on or off a horse is their game's call (it threw riders off at speed)
             ENTITY.SET_ENTITY_CAN_BE_DAMAGED(ped, false);
             PED.SET_PED_CAN_BE_TARGETTED(ped, false);
+            PED.SET_PED_CONFIG_FLAG(ped, 249, true);   // PCF_BlockWeaponSwitching: a hit (an NPC's, or friendly fire) mustn't disarm it
+            WEAPON.SET_PED_DROPS_WEAPONS_WHEN_DEAD(ped, false);
             PED.SET_PED_RELATIONSHIP_GROUP_HASH(ped, MISC.GET_HASH_KEY("PLAYER"));
 
             int blip = MAP.BLIP_ADD_FOR_ENTITY(MISC.GET_HASH_KEY("BLIP_STYLE_FRIENDLY"), ped);
             if (blip != 0) MAP._SET_BLIP_NAME(blip, name);
             Blips.Note(blip);
 
-            return new Puppet { PedModel = requested, _ped = ped, _blip = blip };
+            return new Puppet { PedModel = requested, _ped = ped, _blip = blip, _name = name };
         }
 
         // The weapon in their hand (0 or unarmed: empty hands). Given with no ammo:
@@ -154,6 +160,56 @@ namespace RDR2Coop.Mod
             _lastTaskMs = Peds.Steer(_ped, s.Position, s.Velocity, s.Heading, false, _lastTaskMs, ref _standing, now);
         }
 
+        static unsafe uint PvpGroup()
+        {
+            if (_pvpGroup != 0) return _pvpGroup;
+            uint g = 0;
+            PED.ADD_RELATIONSHIP_GROUP("COOP_PVP", &g);
+            uint player = MISC.GET_HASH_KEY("PLAYER");
+            PED.SET_RELATIONSHIP_BETWEEN_GROUPS(6, g, player);   // hate both ways: the red reticle, lock-on and the hit direction
+            PED.SET_RELATIONSHIP_BETWEEN_GROUPS(6, player, g);
+            return _pvpGroup = g;
+        }
+
+        // Friendly fire on with this partner (both of us have it): the stand-in can be aimed at and our hits on it are
+        // caught (SetCatchHits), with an enemy blip. Off: the friendly stand-in it was. From Erekle2909's fork.
+        public void SetFriendlyFire(bool on)
+        {
+            if (!Exists) return;
+            if (on) PED.SET_PED_CAN_BE_TARGETTED(_ped, true);   // each time: a duel's end (Duels.Release) turns it off
+            if (on == _friendlyFire) return;
+            _friendlyFire = on;
+            PED.SET_PED_CAN_BE_TARGETTED(_ped, on);
+            PED.SET_PED_CONFIG_FLAG(_ped, 233, on);   // PCF_PedIsEnemyToPlayer
+            PED.SET_PED_RELATIONSHIP_GROUP_HASH(_ped, on ? PvpGroup() : MISC.GET_HASH_KEY("PLAYER"));
+            if (!on) Blips.Remove(ref _threatBlip);
+            Blips.Remove(ref _blip);
+            _blip = MAP.BLIP_ADD_FOR_ENTITY(MISC.GET_HASH_KEY(on ? "BLIP_STYLE_ENEMY" : "BLIP_STYLE_FRIENDLY"), _ped);
+            if (_blip != 0) { if (!string.IsNullOrEmpty(_name)) MAP._SET_BLIP_NAME(_blip, _name); Blips.Note(_blip); }
+        }
+
+        // RDR2's red threat arc on the minimap's edge, pointing at this stand-in (they shot us). BLIP_STYLE_ENEMY_PASSIVE_THREAT
+        // has no dot and fades in 3 s; put 80 m along their direction so the rim shows even when they're within the radar.
+        public void FlashThreat(Vector3 mePos)
+        {
+            if (!Exists) return;
+            var dir = Position - mePos;
+            dir.Z = 0f;
+            float len = dir.Length();
+            if (len < 0.1f) return;
+            Blips.Remove(ref _threatBlip);
+            _threatBlip = MAP.BLIP_ADD_FOR_COORDS(MISC.GET_HASH_KEY("BLIP_STYLE_ENEMY_PASSIVE_THREAT"), mePos + dir * (80f / len));
+            if (_threatBlip != 0) Blips.Mine.Add(_threatBlip);
+        }
+
+        // Damage since the last call, split: our NPCs' (theirs to feel when our game runs their area) and our own
+        // player's (friendly fire). Nothing while hits aren't caught.
+        public void TakeHitsSplit(int myPed, out int npcDamage, out int myDamage, out int bone, ICollection<int> ignoreAlso = null)
+        {
+            npcDamage = 0; myDamage = 0; bone = 0;
+            if (_catchHits && Exists) Peds.TakeTrappedSplit(_ped, myPed, out npcDamage, out myDamage, out bone, ignoreAlso);
+        }
+
         // Damage our NPCs did to the puppet since the last call (our own shots
         // don't count), for that player to take.
         public int TakeHits(int myPed, out int bone, ICollection<int> ignoreAlso = null)
@@ -218,18 +274,14 @@ namespace RDR2Coop.Mod
             _horseModel = 0;
         }
 
-        public unsafe void Delete()
+        public void Delete()
         {
             Carried.Delete();
-            if (_blip != 0 && MAP.DOES_BLIP_EXIST(_blip))
-            {
-                int blip = _blip;
-                MAP.REMOVE_BLIP(&blip);
-            }
+            Blips.Remove(ref _threatBlip);
+            Blips.Remove(ref _blip);
             DeleteHorse();
             Peds.Delete(_ped);
             _ped = 0;
-            _blip = 0;
         }
     }
 }
