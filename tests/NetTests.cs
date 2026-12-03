@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("reconnect: a short blip keeps the session, the line counts up, back with the host, a refusal and a new join say nothing", ReconnectLines);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,24 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void ReconnectLines()
+    {
+        Check(ServerLink.TimeoutMs == 8000, "the link waits 8 s (the server keeps a seat 10 s) before ending the session");
+        var w = new ReconnectWatch();
+        Check(!w.Waiting && w.Line(0) == null && w.Back() == null, "a first join: nothing to say but the usual");
+        w.Lost("server not answering", "Ann", 1000);
+        Check(w.Waiting && w.Line(13_500) == "Co-op: reconnecting to Ann... (12 s)", "counts up: " + w.Line(13_500));
+        w.Lost("the server forgot us", "Bob", 5000);
+        Check(w.Line(6000).Contains("Ann") && w.Line(6000).Contains("(5 s)"), "a second drop on the way back keeps the first clock and host");
+        Check(w.Line(1000 + ReconnectWatch.LongMs + 120_000).Contains("3 min") && w.Line(1000 + ReconnectWatch.LongMs).Contains("may have closed"), "after a minute: calmer, says why");
+        Check(w.Back() == "Co-op: back with Ann" && !w.Waiting && w.Back() == null, "back once");
+        w.Lost("refused: wrong password", "Ann", 0);
+        Check(!w.Waiting, "a refusal isn't retried: no reconnect line");
+        w.Lost("server not answering", null, 0);
+        Check(w.Line(0).Contains("the host") && w.Back() == "Co-op: reconnected", "no host name known");
+        w.Lost("server not answering", "A\nnn<", 0); w.Cancel();
+        Check(!w.Waiting && w.Back() == null, "a new join cancels it");
     }
 }

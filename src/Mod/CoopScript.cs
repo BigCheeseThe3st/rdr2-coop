@@ -118,6 +118,9 @@ namespace RDR2Coop.Mod
         string _travelName = "";
         long _lastRevivePrompt;
         bool _enrageNoticeShown;
+        readonly ReconnectWatch _reconnect = new ReconnectWatch();   // a dropped guest's "reconnecting..." line (src/Net/Reconnect.cs)
+        string _hostNameSeen = "";
+        long _reconnectSaidMs;
         long _lastLookCheck;
         readonly LookSender _lookSender = new LookSender();
         int _sendEveryMs = 33, _smoothingMs = 70;
@@ -346,11 +349,14 @@ namespace RDR2Coop.Mod
 
         void Connect(string server, int port, string password)
         {
+            _reconnect.Cancel();   // a new join (another game, or our own server): not the old one coming back
             _link = new ServerLink(_name, _preferHost, password, server, port, _listServer.Length > 0 ? _listServer : null, Log) { Build = BuildInfo.Version + " " + LogSender.Build };
 
             _link.Joined += () =>
             {
-                Say($"Co-op: joined {server} as player {_link.MyId}");
+                string back = _reconnect.Back();   // after a drop: "back with <host>" instead of a first join's line
+                if (back != null) { Say(back); Log("reconnected after a drop"); }
+                else Say($"Co-op: joined {server} as player {_link.MyId}");
                 Log($"joined {server}:{port} as player {_link.MyId}, host {_link.HostId}");
             };
             _link.RosterChanged += OnRoster;
@@ -358,6 +364,7 @@ namespace RDR2Coop.Mod
             {
                 ClearSession();
                 Say("Co-op: " + reason);
+                if (_builtIn == null) _reconnect.Lost(reason, _hostNameSeen, _clock.ElapsedMilliseconds);
                 Log("disconnected: " + reason);
             };
             _link.StateReceived += (from, s, at) =>
@@ -678,6 +685,12 @@ namespace RDR2Coop.Mod
             }
             Trace("tick: poll");
             _link.Poll(now);
+            if (_link.State == LinkState.Connected && !_link.IAmHost && _link.HostId != 0) { string hn = _link.NameOf(_link.HostId); if (hn != "?") _hostNameSeen = hn; }
+            if (_reconnect.Waiting && _link.State != LinkState.Connected && now - _reconnectSaidMs >= 2500)
+            {
+                if (_link.State == LinkState.Closed) _reconnect.Cancel();   // refused on the way back: its own message said why
+                else { _reconnectSaidMs = now; Say(_reconnect.Line(now)); }   // again every 2.5 s: it counts up
+            }
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back

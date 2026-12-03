@@ -57,6 +57,9 @@ PLAYING TOGETHER
      in the browser; they still need your password to join. It drops off a
      few minutes after your game closes.
   If the host's game closes, the session ends for everyone until it's back.
+  Dropped connection: a blip of up to 8 seconds carries on as if nothing
+     happened. After that your game keeps trying by itself ("reconnecting to
+     <host>... 12 s") and says "back with <host>" when it's in.
   Nobody can host (the router won't open the port)? Start a free dedicated
      server from the Discord (see HELP below): in #find-a-partner, open
      "Dedicated servers (start one here)", press Start a dedicated server and

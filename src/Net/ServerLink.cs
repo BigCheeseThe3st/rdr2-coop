@@ -23,7 +23,11 @@ namespace RDR2Coop.Net
     public sealed class ServerLink : IDisposable
     {
         public const int DefaultPort = 27460;
-        public const int TimeoutMs = 5000;
+        // Silence before we call the link lost and end the session. The server keeps a quiet player's seat for 10 s
+        // (Relay.TimeoutS), so a blip shorter than this (Wi-Fi, a Tailscale route change) carries on where it was
+        // instead of tearing everything down; it was 5 s, which ended sessions the server would have kept.
+        public const int TimeoutMs = 8000;
+        const int JoinGraceMs = 5000;       // a challenge this soon after joining is a late one from the join itself
         const int HelloEveryMs = 1000;      // while joining
         const int KeepaliveEveryMs = 2000;  // once in: the server answers with Welcome
         const int StallMs = 1000;           // no Poll for this long: the game isn't ticking
@@ -303,7 +307,7 @@ namespace RDR2Coop.Net
                     // The server only challenges an address it doesn't know: it dropped us (a dead
                     // link, a restart). Start again cleanly instead of rejoining with stale puppets,
                     // copies and area owner. Not in the first seconds: a late challenge from joining.
-                    if (State == LinkState.Connected && nowMs - _connectedMs > TimeoutMs) Drop("the server forgot us", nowMs);
+                    if (State == LinkState.Connected && nowMs - _connectedMs > JoinGraceMs) Drop("the server forgot us", nowMs);
                     lock (_helloLock) _lastHelloTick = Environment.TickCount;   // this Auth answers it: no second Hello for a second
                     Send(Protocol.Auth(p.Nonce, _password));
                     return;
