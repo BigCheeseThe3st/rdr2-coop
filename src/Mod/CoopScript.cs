@@ -118,6 +118,8 @@ namespace RDR2Coop.Mod
         string _travelName = "";
         long _lastRevivePrompt;
         bool _enrageNoticeShown;
+        LastGame _lastGame = new LastGame();   // the last friend's game we joined: "Rejoin <host>'s game" (src/Net/LastGame.cs)
+        string _linkTo = ""; int _linkPort;
         long _lastLookCheck;
         readonly LookSender _lookSender = new LookSender();
         int _sendEveryMs = 33, _smoothingMs = 70;
@@ -166,6 +168,8 @@ namespace RDR2Coop.Mod
             _hostPort = runServer ? port : ini.Get("Coop", "HostPort", ServerLink.DefaultPort);
             if (!ServerLink.UsablePort(_hostPort)) { Log($"settings: HostPort {_hostPort} isn't a port (1-65535): using {ServerLink.DefaultPort}"); _hostPort = ServerLink.DefaultPort; }
             _hostPassword = runServer ? password : ini.Get("Coop", "HostPassword", "");
+            _lastGame = LastGame.Load(ini.Get("Coop", "LastJoinServer", ""), ini.Get("Coop", "LastJoinPort", ServerLink.DefaultPort), ini.Get("Coop", "LastJoinPassword", ""),
+                                      ini.Get("Coop", "LastJoinHost", ""), runServer, server, port, password);
             if (runServer)
             {
                 _builtIn = StartOwnServer(password);
@@ -213,6 +217,10 @@ namespace RDR2Coop.Mod
             Contests.Register("shooting", () => new Shooting(), Shootings.Setup, Shootings.View);
             Func<byte, int> standIn = id => _remotes.TryGetValue(id, out var sr) && sr.Puppet != null && sr.Puppet.Exists ? sr.Puppet.Handle : 0;   // a partner's stand-in here (0: none), for the duel to aim at
             Contests.Register("duel", () => new Duel(), done => Duels.Setup(done, _link, standIn), (c, now) => Duels.View(c, now, standIn));
+            ServerBrowser.Extras.Add(new MenuExtra(
+                () => _lastGame.MenuLabel(_builtIn != null, _linkTo, _linkPort, _link != null && _link.State != LinkState.Closed),
+                () => { Log($"browser: rejoining {(_lastGame.Host.Length > 0 ? _lastGame.Host + "'s game" : "the last game")}"); SwitchTo(new Room { Name = _lastGame.Host, Address = _lastGame.Server, Port = _lastGame.Port }, _lastGame.Password); },
+                help: () => "Back to the game you last joined, with the code you used then. No need to ask for it again."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _pings.MenuLabel(_link), () => _pings.Request(), help: () => "Marks the spot you're looking at, so your partners can see where you mean."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _gifts.MenuLabel(_link), () => _gifts.MenuAct(_link), help: () => "Give some of your money to a partner, up to $10,000 at a time."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _gamePoker.MenuLabel(_link), () => _gamePoker.MenuAct(_link), help: () => "Take a card player's seat at the host's poker table: the game deals you in and you play their chips."));
@@ -346,6 +354,8 @@ namespace RDR2Coop.Mod
 
         void Connect(string server, int port, string password)
         {
+            _linkTo = server; _linkPort = port;
+            if (_lastGame.Joined(server, port, password)) SaveLastGame();
             _link = new ServerLink(_name, _preferHost, password, server, port, _listServer.Length > 0 ? _listServer : null, Log) { Build = BuildInfo.Version + " " + LogSender.Build };
 
             _link.Joined += () =>
@@ -550,6 +560,17 @@ namespace RDR2Coop.Mod
             Connect(room.Address, room.Port, password);
         }
 
+        // The last game we joined, kept apart from Server/Password (hosting overwrites those).
+        void SaveLastGame()
+        {
+            try
+            {
+                Ini.SetCoop(_iniPath, new Dictionary<string, string> { { "LastJoinServer", _lastGame.Server }, { "LastJoinPort", _lastGame.Port.ToString() },
+                                                                       { "LastJoinPassword", _lastGame.Password }, { "LastJoinHost", _lastGame.Host } });
+            }
+            catch (Exception e) { Log("couldn't save the last game to the settings file: " + e.Message); }
+        }
+
         bool IsOwnServer(Room r)
         {
             var b = _builtIn;
@@ -678,6 +699,7 @@ namespace RDR2Coop.Mod
             }
             Trace("tick: poll");
             _link.Poll(now);
+            if (_link.State == LinkState.Connected && !_link.IAmHost && _link.HostId != 0 && _lastGame.Same(_linkTo, _linkPort) && _lastGame.SawHost(_link.NameOf(_link.HostId))) SaveLastGame();
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back

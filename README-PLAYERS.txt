@@ -57,6 +57,8 @@ PLAYING TOGETHER
      in the browser; they still need your password to join. It drops off a
      few minutes after your game closes.
   If the host's game closes, the session ends for everyone until it's back.
+  Rejoin <host>'s game (co-op menu): back to the last friend's game you
+     joined, with the code you used, after you hosted your own or were refused.
   Nobody can host (the router won't open the port)? Start a free dedicated
      server from the Discord (see HELP below): in #find-a-partner, open
      "Dedicated servers (start one here)", press Start a dedicated server and

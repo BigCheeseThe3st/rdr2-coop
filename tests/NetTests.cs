@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("last game: kept apart from hosting, the host's name learned, the rejoin row only when it helps", LastGameRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,21 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void LastGameRules()
+    {
+        var g = LastGame.Load("", 0, "", "", false, "100.64.1.2", 27460, "pw");
+        Check(g.Known && g.Server == "100.64.1.2" && g.Port == 27460 && g.Password == "pw" && g.Host == "", "an ini from before: the guest's Server= is the last game");
+        Check(!LastGame.Load("", 0, "", "", true, "127.0.0.1", 27460, "pw").Known, "a host's ini: no last game");
+        Check(g.MenuLabel(false, "100.64.1.2", 27460, true) == null, "in it (or reconnecting to it): no row");
+        Check(g.MenuLabel(true, "127.0.0.1", 27460, true) == "Rejoin your last game", "hosting our own: the row");
+        Check(g.MenuLabel(false, "100.64.1.2", 27460, false) == "Rejoin your last game", "refused or closed: the row");
+        Check(g.SawHost("Ann") && !g.SawHost("Ann") && !g.SawHost("?") && g.MenuLabel(true, "", 0, true) == "Rejoin Ann's game", "the host's name, once");
+        Check(!g.Joined("127.0.0.1", 27460, "mine") && g.Server == "100.64.1.2" && g.Host == "Ann", "hosting our own doesn't replace it");
+        Check(!g.Joined("100.64.1.2", 27460, "pw2") && g.Host == "Ann" && g.Password == "pw2", "the same game again: the name stays, a new password kept");
+        Check(g.Joined("100.64.9.9", 27460, "x") && g.Host == "" && g.Server == "100.64.9.9", "another game: its host is learned afresh");
+        var saved = LastGame.Load("100.64.9.9", 27461, "x", "Bob\n=", true, "127.0.0.1", 27460, "mine");
+        Check(saved.Known && saved.Port == 27461 && saved.Host == "Bob", "saved values win, names cleaned");
     }
 }
