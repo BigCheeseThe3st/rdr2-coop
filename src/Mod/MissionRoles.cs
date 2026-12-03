@@ -65,8 +65,11 @@ namespace RDR2Coop.Mod
                 foreach (int i in MissionMap.Indices(s))
                 {
                     if (i >= count) break;
+                    // The slot's lower half: the game leaves leftovers in the upper half of a 4-byte answer (braithwaites2
+                    // held its wagon marker 0x8402 as 0x1A400008402), so slots with any were skipped before. Entity
+                    // handles are small positive ints. From Erekle2909's fork.
                     int h = (int)(uint)_buf[i];
-                    if (h <= 0 || (_buf[i] >> 32) != 0) continue;   // entity handles are small positive ints
+                    if (h <= 0 || h >= 0x1000000) continue;
                     _roles[h] = _roles.TryGetValue(h, out var r) ? r | s.Role : s.Role;
                     if (s.Names.Length > 0) _names[h] = s.Names;
                 }

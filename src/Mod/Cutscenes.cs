@@ -41,6 +41,8 @@ namespace RDR2Coop.Mod
         ulong[] _mem;
         uint _listHash;
         int _listSlot = -1;   // where the mission keeps the playing list (the slot after it: queued phases)
+        int _listTries;       // looked for again (once a send) while not found: the scene can be stored a moment after it starts
+        const int MaxListTries = 6;
         readonly List<string> _castNames = new List<string>();   // the stage engine's cast registry: the names its scenes use
         readonly ulong[] _phaseBuf = new ulong[53];
 
@@ -60,6 +62,8 @@ namespace RDR2Coop.Mod
         readonly HashSet<string> _playedLists = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long _endedMs = -1;
         float _rate = 1f;
+        string _madeWith, _remadeLabel;   // the list our scene was made with; the label we made again with the host's list
+        int _remakes;
 
         static string ActiveLabel(bool hosting, int rosterCount)
         {
@@ -89,6 +93,7 @@ namespace RDR2Coop.Mod
             if (label != _preparedLabel)
             {
                 _preparedLabel = label;
+                _listTries = 0;
                 _list = PlaybackList(mission, scene, label) ?? "NormalStart";
                 owned?.ForceNext();
             }
@@ -122,7 +127,16 @@ namespace RDR2Coop.Mod
             if (label != _preparedLabel)
             {
                 _preparedLabel = label;
+                _listTries = 0;
                 _list = PlaybackList(mission, scene, label) ?? "NormalStart";
+            }
+            else if (_listSlot < 0 && _listTries < MaxListTries && ANIMSCENE._GET_ANIM_SCENE_TIME(scene) < 6f)
+            {
+                // Not found yet (the stage engine stores the scene a moment after it starts): looked for again while the
+                // scene is young; a list found now goes out as List, and guests make their scene again with it.
+                _listTries++;
+                string found = PlaybackList(mission, scene, label);
+                if (found != null && found != _list) { CoopScript.Log($"cutscene: {label}'s playback list found on try {_listTries + 1}: '{found}' (was '{_list}')"); _list = found; }
             }
             var m = new CutsceneMsg { Label = label, List = _list, Time = ANIMSCENE._GET_ANIM_SCENE_TIME(scene) };
             ReadPhases(scene, label, m);
@@ -155,13 +169,29 @@ namespace RDR2Coop.Mod
 
         // The playback list the mission chose ("NormalStart", "MultiStart"): the stage engine keeps its scene as
         // { label (4 slots), handle, second handle, playback list (8 slots) } in the mission's statics (seen in
-        // mudtown3 at slot 9546); found by the handle with the label 4 slots before it. Null when not found (other builds, no script memory).
+        // mudtown3 at slot 9546); found by the handle with the label 4 slots before it. A mission's opening cutscene
+        // (MUD3_INT) is its intro script's ("mudtown3_intro"), which runs before the mission's own and picks the list
+        // ("2-IfMUD2NotComplete", 77 s; "NormalStart" is 5.7 s and guests went black after it): both scripts are looked
+        // in (from Erekle2909's fork). Null when not found (other builds, no script memory, not stored yet: HostTick
+        // looks again).
         string PlaybackList(string mission, int scene, string label)
         {
             _listSlot = -1;
             _castNames.Clear();
             if (mission == null || !ScriptMemory.Check(ScriptMemory.GameDir())) return null;
-            uint hash = MISC.GET_HASH_KEY(mission);
+            foreach (string script in new[] { mission, MissionProbe.IntroScript(mission) })
+            {
+                string list = PlaybackListIn(script, scene, label, out bool found);
+                if (found) return list;
+            }
+            if (_listTries == 0) CoopScript.Log($"cutscene: {label}'s playback list not found in {mission}'s or its intro's memory: NormalStart");
+            return null;
+        }
+
+        string PlaybackListIn(string script, int scene, string label, out bool found)
+        {
+            found = false;
+            uint hash = MISC.GET_HASH_KEY(script);
             if (ScriptMemory.Info(hash, out int size, out int sp) <= 0) return null;
             int count = Math.Min(sp > 0 && sp <= size ? sp : size, 32768);
             if (_mem == null || _mem.Length < count) _mem = new ulong[count];
@@ -172,12 +202,12 @@ namespace RDR2Coop.Mod
                 if ((uint)_mem[i] == (uint)scene && Text(_mem, i - 4, 4) is string d && (d.Equals(label, StringComparison.OrdinalIgnoreCase) || d.Equals(dict, StringComparison.OrdinalIgnoreCase)))
                 {
                     string list = Text(_mem, i + 2, 8);
-                    CoopScript.Log($"cutscene: {mission} keeps {dict} at slot {i}, playback list '{list}'");
-                    _listHash = hash; _listSlot = i + 2;
-                    ReadCast(i - 4 - 800 + 13, count);
+                    CoopScript.Log($"cutscene: {script} keeps {dict} at slot {i}, playback list '{list}'");
+                    _listHash = hash; _listSlot = i + 2; found = true;
+                    // The cast registry: 800 slots before the label in a mission's stage block, 440 in an intro's.
+                    if (!ReadCast(i - 4 - 800 + 13, count)) ReadCast(i - 4 - 440 + 13, count);
                     return list.Length > 0 && list.All(c => c == '_' || c == '-' || char.IsLetterOrDigit(c)) ? list : null;   // e.g. 2-IfMUD2NotComplete
                 }
-            CoopScript.Log($"cutscene: {label}'s playback list not found in {mission}'s memory: NormalStart");
             return null;
         }
 
@@ -201,17 +231,21 @@ namespace RDR2Coop.Mod
         }
 
         // The stage engine's cast registry, 13 slots into its block (the label is at 800): 65 entries of 12 slots,
-        // the entity then its scene name (mudtown3: Arthur, Uncle, WAGON03X, MaryBeth, Horse_01^1, p_door33x...).
-        void ReadCast(int at, int count)
+        // the entity then its scene name (mudtown3: Arthur, Uncle, WAGON03X, MaryBeth, Horse_01^1, p_door33x...). An
+        // intro script's registry can hold another count (8 to 256 read). False when there's none at `at`.
+        bool ReadCast(int at, int count)
         {
             _castNames.Clear();
-            if (at < 0 || at + 1 + 65 * 12 > count || _mem[at] != 65) return;
-            for (int k = 0; k < 65; k++)
+            if (at < 0 || at >= count) return false;
+            int entries = (int)Math.Min(_mem[at], 256UL);
+            if (entries < 8 || at + 1 + entries * 12 > count) return false;
+            for (int k = 0; k < entries; k++)
             {
                 string n = Text(_mem, at + 1 + 12 * k + 1, 4);
                 if (n.Length > 0 && n.Length <= 48 && n.All(c => c == '_' || c == '^' || char.IsLetterOrDigit(c))) _castNames.Add(n);
             }
             CoopScript.Log($"cutscene: the mission's cast list: {string.Join(", ", _castNames)}");
+            return true;
         }
 
         static string Text(ulong[] mem, int at, int slots)
@@ -285,12 +319,23 @@ namespace RDR2Coop.Mod
                     given.Add(b.Part);
                 }
                 ANIMSCENE.LOAD_ANIM_SCENE(_scene);
+                if (_remadeLabel != _label) { _remadeLabel = _label; _remakes = 0; }
+                _madeWith = _last.List;
                 _createdMs = now; _started = false; _rate = 1f; _playing = _last.List; _requested.Clear(); _playedLists.Clear(); _playedLists.Add(_last.List); _endedMs = -1;
                 string note = plan.IncompleteCast ? "; incomplete non-host cast: scene creates native actors" : "";
                 CoopScript.Log($"cutscene: playing the host's {_label} here, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count}){note}");
                 return;
             }
             if (!ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("it went away"); return; }
+            // The host found its scene's real list after we made ours (an opening cutscene: MUD3_INT's 77 s
+            // "2-IfMUD2NotComplete", not the 5.7 s "NormalStart" ours ends at, black after): ours made again with it,
+            // a few seconds behind the host's at most (the host looks again only in the scene's first 6 s).
+            if (_last.List != _madeWith && !_playedLists.Contains(_last.List) && _remakes < 2)
+            {
+                _remakes++;
+                Stop($"the host's plays '{_last.List}', ours '{_madeWith}': making it again with the host's");
+                return;
+            }
             bool suppressedAdded = false;
             foreach (var p in _last.Parts)
             {

@@ -4,6 +4,14 @@ Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
 ## Unreleased - protocol 14
+- Stranger missions and Mudtown 3 for guests (from Erekle2909's fork). Not
+  tested in game yet. The 40 story and honour missions the game runs as
+  stranger (rcm_*) scripts now count as story missions: guests come along,
+  and cutscenes and companions work in them. Mudtown 3's opening cutscene
+  (played by its intro script, before the mission itself starts) plays on
+  guests' screens in full: its playback list is looked for in the intro's
+  memory too, again during the scene's first 6 s, and a guest who made the
+  scene with another list makes it again with the host's.
 - Up to 4 players, story and connection fixes (from Erekle2909's fork). Not
   tested in game yet.
   - Connections: a player back from a new port (a NAT rebind) gets their old

@@ -959,7 +959,7 @@ namespace RDR2Coop.Mod
 
             Melee.Tick(Sync.Brawling && !bubble && owner != myId);
 
-            if (_link.IAmHost) _cutscenes.PrepareHostParts(_missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, _link.Roster.Count, _owned);
+            if (_link.IAmHost) _cutscenes.PrepareHostParts(_missionProbe.Running ?? _missionProbe.Intro ?? MissionProbe.TestMission, _party.IsHosting, _link.Roster.Count, _owned);
             if (bubble)
             {
                 BubbleTick(me, myId, myPos, owner, puppets, others, now);
@@ -999,7 +999,7 @@ namespace RDR2Coop.Mod
             Trace("tick: party");
             _party.Tick(_link, TableGames.Busy ? null : hostState, now);   // at a table: no fading or fetching us
             Trace("tick: cutscenes");
-            if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
+            if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? _missionProbe.Intro ?? MissionProbe.TestMission, _party.IsHosting, now);
             else _cutscenes.GuestTick(_party.IsMember && _party.Near, bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now,
                                       hostState.HasValue && (hostState.Value.Flags & StateFlags.InCutscene) != 0);
             Trace("tick: enRage link");
