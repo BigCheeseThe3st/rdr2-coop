@@ -3,6 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0 (stable, 3 Dec 2026) - protocol 14
+The betas 0.9.0-beta.8.6 to 8.14 as the new stable version. New for stable players:
+- Join without port forwarding: friends can join a host whose router has no UPnP or whose
+  provider shares one internet address (CGNAT); the mod opens a path through both routers, or
+  goes through a relay when it can't. No settings to change.
+- F10 > Settings: change the everyday settings in game (shared slow motion, host pause, name
+  tags, chat, waypoints, your name...), saved to scripts\RDR2Coop.ini.
+- The host's pause menu pauses everyone ("The host paused the game"). [Gameplay]
+  HostPauseForAll=No turns it off.
+- One download: RDR2-Coop-<version>.zip holds everything (Windows RDR2CoopSetup.exe, Linux
+  setup.py, the server, the enRage co-op patch).
+- Fixes: a typo in Port/HostPort/Server no longer stops the mod at start; F10 never shows an
+  empty or 0.0.0.0 join address; clearer "online list unavailable" messages (and a retry);
+  settings writes stay in their own section.
+
 ## 0.9.0-beta.8.14 (beta, 3 Dec 2026) - protocol 14
 - A typo in scripts\RDR2Coop.ini no longer stops the mod from starting: a Port
   or HostPort that isn't a real port (like 220044) or a Server of 0 / 0.0.0.0
