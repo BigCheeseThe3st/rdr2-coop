@@ -118,6 +118,7 @@ namespace RDR2Coop.Mod
         string _travelName = "";
         long _lastRevivePrompt;
         bool _enrageNoticeShown;
+        readonly WaitLog _waits = new WaitLog();   // our black screens timed into the log (src/Net/WaitLog.cs)
         long _lastLookCheck;
         readonly LookSender _lookSender = new LookSender();
         int _sendEveryMs = 33, _smoothingMs = 70;
@@ -465,6 +466,8 @@ namespace RDR2Coop.Mod
         // Everything that belonged to the session we were in.
         void ClearSession()
         {
+            string waits = _waits.Summary(_clock.ElapsedMilliseconds);
+            if (waits != null) Log(waits);
             PickList.Close();
             _missionBlock.Restore();
             _party.Leave();
@@ -681,6 +684,8 @@ namespace RDR2Coop.Mod
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back
+            string waitLine = _waits.Sample(HostWorld.Swapping ? "taking in the host's story" : _party.CoverReason, now);
+            if (waitLine != null) Log(waitLine);
             SlowMo.Tick(_link, now);
 #if !NET48
             EnrageGuest.Tick(_link.State == LinkState.Connected && !_link.IAmHost && _link.Roster.Count > 1, now);
@@ -1293,6 +1298,7 @@ namespace RDR2Coop.Mod
         void OnAborted(object sender, EventArgs e)
         {
             _hostWorld?.OnAbort();   // never leave the player frozen behind a restore's black screen
+            try { string waits = _waits.Summary(_clock.ElapsedMilliseconds); if (waits != null) Log(waits); } catch (Exception) { }
             PickList.Close();
             _logs?.OnStop();
             foreach (var r in _remotes.Values) { r.Puppet?.Delete(); Blips.Remove(ref r.FarBlip); }

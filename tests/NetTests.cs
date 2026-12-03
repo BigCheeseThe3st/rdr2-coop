@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("waits: black screens timed, blips ignored, a session summary", WaitLogRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,20 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void WaitLogRules()
+    {
+        var w = new WaitLog();
+        Check(w.Sample(null, 0) == null && w.Sample("moving to the host", 1000) == null, "a wait starts: nothing yet");
+        string line = w.Sample(null, 4500);
+        Check(line == "wait: moving to the host took 3.5 s", "it ends: timed (" + line + ")");
+        w.Sample("black screen", 5000);
+        Check(w.Sample(null, 5000 + WaitLog.MinMs - 1) == null, "a blip isn't counted");
+        w.Sample("the host's cutscene or loading", 6000);
+        Check(w.Sample("moving to the host", 18000).Contains("cutscene or loading took 12.0 s"), "one wait straight into another: both timed");
+        string sum = w.Summary(19000);
+        Check(sum.Contains("moving to the host took 1.0 s") && sum.Contains("3 black screen(s)") && sum.Contains("16.5 s in all") && sum.Contains("longest 12.0 s (the host's cutscene or loading)"), "the summary, with one still running: " + sum);
+        Check(w.Summary(20000) == null, "counted afresh after it");
     }
 }

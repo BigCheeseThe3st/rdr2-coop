@@ -32,6 +32,9 @@ namespace RDR2Coop.Mod
         bool _hostOff;         // the host switched the party off: don't start it again until they switch it on
         readonly FollowPrompt _prompt = new FollowPrompt();
         bool _hidden;          // our screen is faded and we are frozen for the host's cutscene
+
+        /// <summary>What our black screen is up for now (null: it isn't), for the wait times in the log (src/Net/WaitLog.cs).</summary>
+        public string CoverReason => _hidden ? "the host's cutscene or loading" : null;
         int _lastCash = -1;
         readonly Random _rng = new Random();
 
