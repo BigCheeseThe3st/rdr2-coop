@@ -258,6 +258,7 @@ namespace RDR2Coop.Mod
             ENTITY.SET_ENTITY_COORDS(mover, at, false, false, false, false);
             for (int i = 0; i < 60 && !ENTITY.HAS_COLLISION_LOADED_AROUND_ENTITY(mover); i++) Script.Yield();
             CoopScript.Log($"party: moved next to the host at {at}");
+            HorseAlong.Follow("put next to the host");
         }
 
         static void Say(string text) { if (!TableGames.Hold(text)) RDR2.UI.Screen.DisplaySubtitle(text); }

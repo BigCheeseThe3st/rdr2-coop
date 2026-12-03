@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("horse comes along: only our own, free, alive and far horse, put behind us", HorseAlongHolds);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,20 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void HorseAlongHolds()
+    {
+        float far = HorseAlongRules.LeftBehindM + 1;
+        Check(HorseAlongRules.ShouldBring(true, false, true, false, false, false, far), "on foot, our horse far away: brought");
+        Check(!HorseAlongRules.ShouldBring(false, false, true, false, false, false, far), "switched off");
+        Check(!HorseAlongRules.ShouldBring(true, true, true, false, false, false, far), "riding: it came with us");
+        Check(!HorseAlongRules.ShouldBring(true, false, false, false, false, false, far) && !HorseAlongRules.ShouldBring(true, false, true, true, false, false, far), "gone or dead: left");
+        Check(!HorseAlongRules.ShouldBring(true, false, true, false, true, false, far) && !HorseAlongRules.ShouldBring(true, false, true, false, false, true, far), "someone on it, or tied to something: left");
+        Check(!HorseAlongRules.ShouldBring(true, false, true, false, false, false, HorseAlongRules.LeftBehindM), "near enough to whistle: left");
+        var (dx, dy) = HorseAlongRules.Spot(0f);
+        Check(dy < -3.5f && dx > 1f, $"facing north: behind (south) and to the right (east): {dx:0.0},{dy:0.0}");
+        (dx, dy) = HorseAlongRules.Spot(90f);   // facing west
+        Check(dx > 3.5f && dy > 1f, $"facing west: behind (east) and to the right (north): {dx:0.0},{dy:0.0}");
     }
 }

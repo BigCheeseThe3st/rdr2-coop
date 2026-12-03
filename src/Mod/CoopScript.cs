@@ -1350,6 +1350,7 @@ namespace RDR2Coop.Mod
             float z = 0f;
             if (MISC.GET_GROUND_Z_FOR_3D_COORD(at.X, at.Y, at.Z + 20f, &z, false))
                 ENTITY.SET_ENTITY_COORDS(mover, new Vector3(at.X, at.Y, z + 0.5f), false, false, false, false);
+            HorseAlong.Follow("travelled to " + name);
             CAM.DO_SCREEN_FADE_IN(600);
             Say("Co-op: travelled to " + name);
         }
