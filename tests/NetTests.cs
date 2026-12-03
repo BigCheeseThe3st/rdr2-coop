@@ -167,6 +167,10 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("team vote: skip passes on more skips than watches, a tie watches, early ends, silence abstains", SkipVoteRules);
+        Run("team vote: choice by most votes, the host breaks ties, nobody voted, leavers, cancel", ChoiceVoteRules);
+        Run("team vote: the wire round trips, older and broken texts are refused, kind 48", TeamVoteWire);
+        Run("team vote: choice texts from the catalog by statics, by keys alone, ambiguous, not a choice", ChoiceCatalogLookup);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1890,6 +1894,195 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    // ---- team votes (community build) ----
+    static void SkipVoteRules()
+    {
+        long t = 50000;
+        // Two players: the guest asks (their yes counts), the host says watch: a tie watches, at once.
+        var v = new TeamVote(1, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2 }, t);
+        Check(v.Options.Length == 2 && v.Options[0] == "Skip" && v.Options[1] == "Watch", "a skip vote's options");
+        Check(v.Cast(2, TeamVote.Skip) && !v.Tick(t), "one yes, the host still to answer: open");
+        Check(v.Cast(1, TeamVote.Watch) && v.Tick(t + 10) && v.Winner == TeamVote.Watch && v.End == VoteEnd.Votes, "1-1: watched");
+        Check(!v.Tick(t + 20) && !v.Cast(1, TeamVote.Skip), "over: told once, no more votes");
+
+        // Both say skip: skipped at once.
+        v = new TeamVote(2, VoteKind.Skip, 1, 1, null, new byte[] { 1, 2 }, t);
+        v.Cast(1, TeamVote.Skip); v.Cast(2, TeamVote.Skip);
+        Check(v.Tick(t) && v.Winner == TeamVote.Skip && v.End == VoteEnd.Votes, "2-0: skipped");
+
+        // The partner doesn't answer (away, or an older build): their silence doesn't count, 1-0 after 15 s.
+        v = new TeamVote(3, VoteKind.Skip, 1, 1, null, new byte[] { 1, 2 }, t);
+        v.Cast(1, TeamVote.Skip);
+        Check(!v.Tick(t + TeamVote.DurationMs - 1), "still waiting just before the time");
+        Check(v.Tick(t + TeamVote.DurationMs) && v.Winner == TeamVote.Skip && v.End == VoteEnd.Time, "no answer in 15 s: skipped");
+
+        // Three: one each way and one silent is a tie at the time: watched.
+        v = new TeamVote(4, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2, 3 }, t);
+        v.Cast(2, TeamVote.Skip); v.Cast(3, TeamVote.Watch);
+        Check(!v.Tick(t + 1000), "1-1 with one to answer: open");
+        Check(v.Tick(t + TeamVote.DurationMs) && v.Winner == TeamVote.Watch && v.End == VoteEnd.Time, "1-1 at the time: watched");
+
+        // Four: three skips settle it early, so do two watches (skip can't get past them).
+        v = new TeamVote(5, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2, 3, 4 }, t);
+        v.Cast(2, TeamVote.Skip); v.Cast(3, TeamVote.Skip);
+        Check(!v.Tick(t), "2-0 of 4: the other two could still tie it");
+        v.Cast(4, TeamVote.Skip);
+        Check(v.Tick(t) && v.Winner == TeamVote.Skip && v.End == VoteEnd.Votes, "3-0 of 4: skipped early");
+        v = new TeamVote(6, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2, 3, 4 }, t);
+        v.Cast(2, TeamVote.Skip); v.Cast(3, TeamVote.Watch); v.Cast(4, TeamVote.Watch);
+        Check(v.Tick(t) && v.Winner == TeamVote.Watch, "1-2 with one left: watched early");
+
+        // Who may vote: the party only; bad options refused; a leaver's vote goes with them.
+        v = new TeamVote(7, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2, 3 }, t);
+        Check(!v.Cast(9, TeamVote.Skip) && !v.Cast(2, 2) && !v.Cast(2, -1), "outsiders and bad options refused");
+        v.Cast(2, TeamVote.Skip); v.Cast(3, TeamVote.Skip);
+        v.SetEligible(new byte[] { 1, 3 });
+        Check(v.Counts[0] == 1 && v.Voted.SequenceEqual(new byte[] { 3 }) && v.Eligible.SequenceEqual(new byte[] { 1, 3 }), "the leaver's vote is gone");
+        Check(!v.Tick(t), "1-0 with the host to answer: open");
+        v.Cancel();
+        Check(v.Done && v.End == VoteEnd.Gone && v.Winner == -1 && !v.Tick(t + 1), "called off (the cutscene ended)");
+        bool settled;
+        Check(TeamVote.Decide(VoteKind.Skip, new[] { 0, 0 }, 0, -1, true, out settled) == TeamVote.Watch && settled, "everyone gone: watched");
+    }
+
+    static void ChoiceVoteRules()
+    {
+        long t = 90000;
+        var opts = new[] { "Take the lead [R]", "Send the gang [F]", "Wait" };
+        // Most votes wins; once everyone has voted it's over.
+        var v = new TeamVote(1, VoteKind.Choice, 1, 1, opts, new byte[] { 1, 2, 3 }, t);
+        Check(v.Options.SequenceEqual(opts), "the options as given");
+        v.Cast(1, 0); v.Cast(2, 1);
+        Check(!v.Tick(t), "1-1 with one to vote: open");
+        v.Cast(3, 0);
+        Check(v.Tick(t) && v.Winner == 0 && v.End == VoteEnd.Votes && v.Counts.SequenceEqual(new[] { 2, 1, 0 }), "2-1: the lead");
+
+        // A tie goes to the host's vote.
+        v = new TeamVote(2, VoteKind.Choice, 1, 1, opts, new byte[] { 1, 2, 3 }, t);
+        v.Cast(1, 1); v.Cast(2, 0);
+        Check(!v.Tick(t + 14000), "1-1, one silent: open till the time");
+        Check(v.Tick(t + TeamVote.DurationMs) && v.Winner == 1 && v.End == VoteEnd.Time, "1-1 at the time: the host's option");
+        // The host didn't vote: the first of the tied options (the mission's order).
+        v = new TeamVote(3, VoteKind.Choice, 1, 1, opts, new byte[] { 1, 2, 3 }, t);
+        v.Cast(2, 2); v.Cast(3, 1);
+        Check(v.Tick(t + TeamVote.DurationMs) && v.Winner == 1, "1-1 without the host: the first tied option");
+
+        // Nobody voted: no result (the host picks as before).
+        v = new TeamVote(4, VoteKind.Choice, 1, 1, opts, new byte[] { 1, 2 }, t);
+        Check(!v.Tick(t + 100) && v.Tick(t + TeamVote.DurationMs) && v.Winner == -1 && v.End == VoteEnd.Nobody, "no votes: no result");
+
+        // Early: the leader can't be caught.
+        v = new TeamVote(5, VoteKind.Choice, 2, 1, opts, new byte[] { 1, 2, 3, 4, 5 }, t);
+        v.Cast(2, 2); v.Cast(3, 2); v.Cast(4, 2);
+        Check(v.Tick(t) && v.Winner == 2 && v.End == VoteEnd.Votes, "3 of 5 for one option: decided early");
+
+        // A vote can change; a leaver's vote goes; a cancelled vote ends with nothing.
+        v = new TeamVote(6, VoteKind.Choice, 1, 1, opts, new byte[] { 1, 2, 3 }, t);
+        v.Cast(2, 0); v.Cast(2, 1);
+        Check(v.Counts.SequenceEqual(new[] { 0, 1, 0 }) && v.BallotOf(2) == 1, "the later vote counts");
+        v.SetEligible(new byte[] { 1, 3 });
+        Check(v.Counts.Sum() == 0 && v.BallotOf(2) == -1, "the leaver's vote is gone");
+        v.Cancel();
+        Check(v.End == VoteEnd.Gone && v.Winner == -1, "the prompts went away: called off");
+
+        // At most four options, each one line of at most 48 characters.
+        v = new TeamVote(7, VoteKind.Choice, 1, 1, new[] { "a\nb", new string('x', 60), "", "d", "e" }, new byte[] { 1 }, t);
+        Check(v.Options.Length == TeamVote.MaxOptions && v.Options[0] == "ab" && v.Options[1].Length == 48 && v.Options[2] == "?", "options cleaned and capped");
+        Check(v.LeftMs(t + 5000) == 10000 && v.LeftMs(t + 99999) == 0, "time left");
+    }
+
+    static void TeamVoteWire()
+    {
+        // A new kind; older builds read it as a kind they don't know.
+        var bytes = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.TeamVote, Text = "ask skip" }, Protocol.Broadcast);
+        var n = Protocol.Read(bytes, bytes.Length);
+        Check(n != null && (byte)n.Notice.Kind == 48 && n.Notice.Text == "ask skip", "notice kind 48 round trips");
+
+        long t = 1000;
+        var v = new TeamVote(77, VoteKind.Choice, 3, 1, new[] { "Choke [E]", "Spare [R]" }, new byte[] { 1, 3, 4 }, t);
+        v.Cast(3, 1);
+        var o = VoteMsg.Read(VoteMsg.OpenOf(v, t + 2500).Write());
+        Check(o != null && o.Word == VoteMsg.Open && o.Id == 77 && o.Kind == VoteKind.Choice && o.By == 3 && o.LeftMs == 12500, "open: header");
+        Check(o.Counts.SequenceEqual(new[] { 0, 1 }) && o.Voted.SequenceEqual(new byte[] { 3 }) && o.Eligible.SequenceEqual(new byte[] { 1, 3, 4 }), "open: tally and voters");
+        Check(o.Options.SequenceEqual(new[] { "Choke [E]", "Spare [R]" }), "open: options");
+
+        var s = new TeamVote(78, VoteKind.Skip, 2, 1, null, new byte[] { 1, 2 }, t);
+        var so = VoteMsg.Read(VoteMsg.OpenOf(s, t).Write());
+        Check(so != null && so.Kind == VoteKind.Skip && so.Voted.Length == 0 && so.Options.Length == 2, "open skip, nobody voted yet");
+
+        v.Cast(1, 1);
+        v.Cast(4, 0);
+        v.Tick(t);
+        var r = VoteMsg.Read(VoteMsg.ResultOf(v).Write());
+        Check(r != null && r.Word == VoteMsg.Result && r.Id == 77 && r.Option == 1 && r.End == VoteEnd.Votes && r.Counts.SequenceEqual(new[] { 1, 2 })
+              && r.Kind == VoteKind.Choice && r.Options[1] == "Spare [R]", "result round trips");
+        var c = new TeamVote(79, VoteKind.Choice, 1, 1, new[] { "a", "b" }, new byte[] { 1, 2 }, t);
+        c.Cancel();
+        r = VoteMsg.Read(VoteMsg.ResultOf(c).Write());
+        Check(r != null && r.Option == -1 && r.End == VoteEnd.Gone, "a called-off result");
+
+        var b = VoteMsg.Read(VoteMsg.BallotFor(77, 1).Write());
+        Check(b != null && b.Word == VoteMsg.Ballot && b.Id == 77 && b.Option == 1, "ballot");
+        Check(VoteMsg.Read(VoteMsg.AskSkip().Write())?.Word == VoteMsg.Ask, "ask");
+        var d = VoteMsg.Read(VoteMsg.DenySkip(true).Write());
+        Check(d != null && d.Word == VoteMsg.Deny && d.Watching && !VoteMsg.Read(VoteMsg.DenySkip(false).Write()).Watching, "deny, with and without watch");
+        Check(VoteMsg.Read("ask skip please, later fields") != null, "later fields are left for newer builds");
+
+        foreach (var bad in new[] { null, "", "hello", "ask", "deny", "ask choice", "ballot 1", "ballot x 1", "ballot 1 9", "ballot 1 -1",
+                                    "open 1 skip 2 1000 1,0 - -", "open 1 skip 2 1000 1,0 - -\nSkip\nWatch\nOther", "open 1 maybe 2 1000 1,0 - -\na\nb",
+                                    "open 1 choice 2 99999 1,0 - -\na\nb", "open 1 choice 2 1000 1,0,0 - -\na\nb", "open 1 choice 300 1000 1,0 - -\na\nb",
+                                    "open 1 choice 2 1000 1,0 1,x -\na\nb", "open 1 choice 2 1000 1,0 - -\na", "result 1 5 votes 1,0 choice\na\nb",
+                                    "result 1 0 open 1,0 choice\na\nb", "result 1 0 votes 1,0\na\nb", "result 1 2 votes 1,0 choice\na\nb" })
+            Check(VoteMsg.Read(bad) == null, "refused: " + (bad ?? "null"));
+    }
+
+    static void ChoiceCatalogLookup()
+    {
+        const uint Pos = 0xF63A17F9, Neg = 0x26A18F47, Rob = 0x9FA5AD07, Kill = 0x81B2E311, Release = 0x3C22EF0E;
+        Func<int, long?> Statics(params int[] pairs)
+        {
+            var d = new System.Collections.Generic.Dictionary<int, long>();
+            for (int i = 0; i + 1 < pairs.Length; i += 2) d[pairs[i]] = pairs[i + 1];
+            return k => d.TryGetValue(k, out long x) ? x : (long?)null;
+        }
+        var two = new[] { (5, Pos), (6, Neg) };
+        bool skip;
+        // odriscolls1 has two Pos/Neg pairs: the statics say which one is up.
+        var t = ChoiceCatalog.Lookup("odriscolls1", two, Statics(3481, 5, 3482, 6, 3483, 9, 3484, 10), out skip);
+        Check(!skip && t[0] == "Take the lead" && t[1] == "Send the gang", "the statics pick the pair");
+        t = ChoiceCatalog.Lookup("odriscolls1", two, Statics(3481, 2, 3482, 3, 3483, 5, 3484, 6), out skip);
+        Check(t[0] == "Advance" && t[1] == "Defend", "the other pair");
+        t = ChoiceCatalog.Lookup("odriscolls1", two, null, out skip);
+        Check(!skip && t[0] == "Take the lead / Advance" && t[1] == "Send the gang / Defend", "no script memory: both, by the keys");
+        t = ChoiceCatalog.Lookup("odriscolls1", two, Statics(3481, 30, 3482, 31, 3483, 32, 3484, 33), out skip);
+        Check(t[0] == "Take the lead / Advance", "statics that don't fit this build: by the keys");
+
+        // marston2's Speed Up / Slow Down steer a ride: no vote; Encourage / Reprimand are a choice.
+        ChoiceCatalog.Lookup("marston2", two, Statics(1338, 5, 1339, 6, 1429, 1, 1430, 2), out skip);
+        Check(skip, "speed prompts: not a choice");
+        t = ChoiceCatalog.Lookup("marston2", two, Statics(1338, 1, 1339, 2, 1429, 5, 1430, 6), out skip);
+        Check(!skip && t[0] == "Encourage" && t[1] == "Reprimand", "encourage or reprimand");
+        ChoiceCatalog.Lookup("marston2", two, null, out skip);
+        Check(skip, "can't tell them apart: no vote, to be safe");
+
+        t = ChoiceCatalog.Lookup("sadie5", new[] { (2, Rob), (3, Pos), (4, Neg) }, Statics(432, 2, 434, 3, 433, 4), out skip);
+        Check(!skip && t.SequenceEqual(new[] { "Sneak", "Threaten the gang", "Shoot the gang" }), "three options");
+        t = ChoiceCatalog.Lookup("winter1", new[] { (7, Kill), (8, Release) }, null, out skip);
+        Check(t[0] == "Choke" && t[1] == "Spare", "choke or spare");
+        t = ChoiceCatalog.Lookup("sadie2", two, Statics(1, 1), out skip);
+        Check(t[0] == "Question" && t[1] == "Threaten", "kept in a struct (no static): by the keys");
+        t = ChoiceCatalog.Lookup("not_a_mission", two, null, out skip);
+        Check(!skip && t.All(x => x == null), "unknown: Option 1, Option 2");
+        t = ChoiceCatalog.Lookup("odriscolls1", new[] { (5, Pos), (6, Kill) }, null, out skip);
+        Check(!skip && t.All(x => x == null), "keys no group has: unknown");
+
+        Check(ChoiceCatalog.IsChoiceControl(Pos) && ChoiceCatalog.IsChoiceControl(Kill), "reply and interrogation keys are choices");
+        Check(!ChoiceCatalog.IsChoiceControl(0x4CC0E2FE) && !ChoiceCatalog.IsChoiceControl(0xCDC4E4E9) && !ChoiceCatalog.IsChoiceControl(0x80F28E95),
+              "satchel, skip and player menu prompts are not");
+        Check(ChoiceCatalog.KeyName(Pos) == "R" && ChoiceCatalog.KeyName(Neg) == "F" && ChoiceCatalog.KeyName(1) == "the prompt's key", "key names");
+        Check(ChoiceCatalog.All.All(e => ChoiceCatalog.IsChoiceControl(e.Control) && e.Text.Length > 0 && e.Text.Length <= 48), "the catalog's own entries are choice keys with short texts");
+    }
 
     // ---- update check ----
     static void UpdateVersions()

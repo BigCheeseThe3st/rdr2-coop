@@ -3,6 +3,30 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Team votes in the host's story missions. Skipping a cutscene: with a
+  mission party, the host's skip key no longer skips alone; holding it (or a
+  guest holding Space/Enter while the host's cutscene plays) for a second
+  asks everyone: "<name> wants to skip - Y skip / N watch", 15 s. It's
+  skipped when more players say skip than watch; a tie watches, and a player
+  who doesn't answer doesn't count (so with two players: both say skip, or the
+  other doesn't object in 15 s). The host's game then skips the scene the way
+  the mission's own skip prompt does, and guests' copies end with it.
+  Mission choices: when the host's mission shows two or more choice prompts at
+  once (dialogue replies like "Take the lead" / "Send the gang", accept or
+  decline, choke or spare), every player sees the same options and votes with
+  1-4 (the host can also press the prompt itself); most votes wins, a tie goes
+  the host's way, nobody voting leaves it to the host. Meanwhile the host's
+  keys for those prompts are held off; then the mod presses the winning one for
+  the host, and if the game doesn't take that within 4 s the host is asked to
+  hold its key (the others stay blocked). The option texts come from a list
+  made from the decompiled mission scripts; unknown ones show as "Option 1".
+  Ordinary prompts (satchel, pick up, kick door) never start a vote. Older
+  versions ignore the votes and count as not answering (no protocol change).
+  [Gameplay] SkipVote=No / ChoiceVote=No turn them off. From the community
+  build. Not tested in game: whether the game takes a pressed-for-you prompt
+  is the big unknown.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

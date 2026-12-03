@@ -20,6 +20,8 @@ namespace RDR2Coop.Mod
         /// <summary>Copies and stand-ins a cutscene is playing here: MirrorWorld and Puppet leave them alone.</summary>
         public static readonly HashSet<int> Scripted = new HashSet<int>();
         public static bool Playing => _scene != 0 && _started;
+        /// <summary>Guest: a copy of the host's cutscene exists here (loading or playing).</summary>
+        public static bool Active => _scene != 0;
         /// <summary>Host: everything in the story cutscene playing here (OwnedWorld sends them first).</summary>
         public static readonly HashSet<int> HostParts = new HashSet<int>();
 
@@ -239,6 +241,18 @@ namespace RDR2Coop.Mod
             }
             float rate = CutsceneMsg.Rate(hostTime, ANIMSCENE._GET_ANIM_SCENE_TIME(_scene));
             if (Math.Abs(rate - _rate) > 0.05f) { ANIMSCENE.SET_ANIM_SCENE_RATE(_scene, rate); _rate = rate; }
+        }
+
+        /// <summary>Guest: the host's story cutscene is playing (their notices are coming), whether or not it plays here.</summary>
+        public bool HostLive(long now) => _last != null && !_last.End && now - _lastAtMs < CutsceneMsg.StaleMs;
+
+        /// <summary>Guest: the team voted to skip the host's cutscene (TeamVotes). Ours ends now and isn't started again;
+        /// MissionParty's black screen covers the second or so until the host's own ends.</summary>
+        public void SkipHere(string why)
+        {
+            string label = _label ?? _last?.Label;
+            Stop(why);
+            if (label != null) _failedLabel = label;   // not started again while the host's still says it
         }
 
         void Fail(string why)

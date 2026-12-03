@@ -96,6 +96,12 @@ IN GAME
   the host gets far away. Far from the host (hunting, say) you are asked first:
   "going to <host> in 30 s" - N keeps you where you are for 5 minutes, Y goes
   at once. The host can switch the party off and on in the co-op menu.
+  Team votes (new, not yet tried in game): in the host's missions, skipping a
+  cutscene asks everyone first - hold the skip key (Space) a second, then Y
+  skip / N watch; it skips when more say skip than watch. When the mission
+  offers a choice (how to answer someone, choke or spare), everyone votes with
+  1-4 within 15 s; most votes wins and a tie goes the host's way. SkipVote=No
+  or ChoiceVote=No in RDR2Coop.ini turns either off.
   Guests see where the host's story missions start: yellow markers named
   "<host>'s mission". In a mission party, get to one first and the host can
   press Y to join you there.

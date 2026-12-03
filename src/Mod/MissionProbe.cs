@@ -119,9 +119,8 @@ namespace RDR2Coop.Mod
             }
         }
 
-        // Log-only for now: the mission's interaction prompts (talk, loot...)
-        // as the shared prompt table holds them, to work out how a guest standing
-        // at one could press it.
+        // The mission's interaction prompts (talk, loot, choices...) as the shared prompt table holds them, logged;
+        // team votes (TeamVotes.cs) read the same table every tick through ReadPromptSlots.
         void ReadPrompts()
         {
             int count = Math.Min(GInt(PromptTable), 64);
@@ -140,6 +139,27 @@ namespace RDR2Coop.Mod
             _lastPrompts = line;
             CoopScript.Log($"mission prompts ({parts.Count} of {count} slots): {line}");
         }
+
+        /// <summary>One valid prompt in the shared prompt library's table (team votes, src/Mod/TeamVotes.cs).</summary>
+        internal struct PromptSlot { public int Slot, Prompt, Owner; public uint Control; public bool Active; }
+
+        // The table's slot n holds .f_3 the prompt, .f_4 its control and .f_16 the script thread that made it (the
+        // library's register function in the 1491.50 scripts). Every mission registers its prompts here, choices too.
+        internal static void ReadPromptSlots(List<PromptSlot> into)
+        {
+            into.Clear();
+            if (!GlobalsOk) return;
+            int count = Math.Min(GInt(PromptTable), 64);
+            for (int n = 0; n < count; n++)
+            {
+                int b = PromptTable + 1 + PromptSize * n, prompt = GInt(b + 3);
+                if (prompt == 0 || !HUD._UI_PROMPT_IS_VALID(prompt)) continue;
+                into.Add(new PromptSlot { Slot = n, Prompt = prompt, Control = (uint)GInt(b + 4), Owner = GInt(b + 16), Active = HUD._UI_PROMPT_IS_ACTIVE(prompt) });
+            }
+        }
+
+        /// <summary>The prompt in table slot n now (0: none): a vote's option is gone when this changes.</summary>
+        internal static int PromptIn(int n) => GlobalsOk && n >= 0 ? GInt(PromptTable + 1 + PromptSize * n + 3) : 0;
 
         // Globals read through their raw address: ScriptHookRDR2DotNet builds made after
         // its 2.2.0 release (still calling themselves 2.2.0) dropped Global.GetInt/GetFloat/GetVector3.
