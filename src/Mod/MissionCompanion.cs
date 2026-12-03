@@ -8,6 +8,8 @@
 // (Net/Companion.cs), so the wire only carries a NoticeKind.Companion "you play <name>".
 // Host side only: guests need nothing but the notice. The ped goes back to the mission when
 // the guest dies, leaves, is in a cutscene, the mission cuts to a scene, or the mission ends.
+// Only in fights, and never a companion in or near a vehicle (community build, from Erekle2909's fork): outside a
+// fight the mission's own walking, boarding and riding need its companions where it put them.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,22 +33,32 @@ namespace RDR2Coop.Mod
         }
 
         const float GuestRange = 100f;   // further from the host: their own area, not our mission
+        // Only in a fight, and never a companion in or near a wagon, boat or train (from Erekle2909's fork): a companion
+        // a guest played wasn't where the mission's own boarding and riding expected it, and the mission waited for it.
+        const float VehicleClearance = 6f;
         readonly Dictionary<byte, Taken> _taken = new Dictionary<byte, Taken>();   // guest -> the companion they play
 
-        public void HostTick(ServerLink link, MissionParty party, Func<byte, PlayerState?> stateOf, Func<byte, Puppet> puppetOf, long now)
+        // combat: we're in a fight, or one is going on near us.
+        public void HostTick(ServerLink link, MissionParty party, Func<byte, PlayerState?> stateOf, Func<byte, Puppet> puppetOf, bool combat, long now)
         {
-            bool on = link.IAmHost && Sync.CompanionPlay && party.IsHosting && MissionProbe.StoryMission && !MissionProbe.InMissionScene;
+            bool on = link.IAmHost && Sync.CompanionPlay && party.IsHosting && MissionProbe.StoryMission && !MissionProbe.InMissionScene && combat;
             if (!on)
             {
-                if (_taken.Count > 0) ReleaseAll(puppetOf, "the mission cut to a scene, ended, or the party is off");
+                if (_taken.Count > 0) ReleaseAll(puppetOf, combat ? "the mission cut to a scene, ended, or the party is off" : "the fight is over");
                 return;
             }
 
-            // The mission's allies in our group (Dutch, Bill...), alive and on their feet.
+            // The mission's allies in our group (Dutch, Bill...), alive, on their feet, fighting (or already played), clear of vehicles.
             int group = PLAYER.GET_PLAYER_GROUP(PLAYER.PLAYER_ID());
+            var mePos = Game.Player.Character.Position;
+            var vehicles = EntityScan.Vehicles(new[] { mePos }, GuestRange).Where(Peds.Exists).Select(Peds.Position).ToList();
+            var taken = new HashSet<int>(_taken.Values.Select(t => t.Ped));
             var comps = MissionRoles.Allies().Where(h => Peds.Exists(h) && PED.IS_PED_HUMAN(h) && !ENTITY.IS_ENTITY_DEAD(h)
-                                                         && PED.IS_PED_GROUP_MEMBER(h, group, false)).ToList();
-            var myPos = CoopScript.ToNet(Game.Player.Character.Position);
+                                                         && PED.IS_PED_GROUP_MEMBER(h, group, false)
+                                                         && !PED.IS_PED_IN_ANY_VEHICLE(h, false)
+                                                         && (taken.Contains(h) || PED.IS_PED_IN_COMBAT(h, 0))
+                                                         && !vehicles.Any(v => v.DistanceTo(Peds.Position(h)) < VehicleClearance)).ToList();
+            var myPos = CoopScript.ToNet(mePos);
             var guests = new List<byte>();
             foreach (byte id in party.Members)
             {
@@ -83,8 +95,8 @@ namespace RDR2Coop.Mod
             var t = new Taken { Ped = ped, Mount = PED.IS_PED_ON_MOUNT(ped) ? PED.GET_MOUNT(ped) : 0 };
             _taken[guest] = t;
             // Out of the world stream: its copy on the guests' screens would double the guest's own stand-in.
-            OwnedWorld.Skip.Add(ped);
-            if (t.Mount != 0) OwnedWorld.Skip.Add(t.Mount);
+            OwnedWorld.CompanionSkip.Add(ped);
+            if (t.Mount != 0) OwnedWorld.CompanionSkip.Add(t.Mount);
             string name = MissionRoles.NameOf(ped) ?? "a companion";
             link.SendNotice(guest, NoticeKind.Companion, name);
             Say($"Co-op: {link.NameOf(guest)} plays {name}");
@@ -97,8 +109,8 @@ namespace RDR2Coop.Mod
             if (!_taken.TryGetValue(guest, out var t)) return;
             _taken.Remove(guest);
             Unhide(t, puppetOf(guest));
-            OwnedWorld.Skip.Remove(t.Ped);
-            if (t.Mount != 0) OwnedWorld.Skip.Remove(t.Mount);
+            OwnedWorld.CompanionSkip.Remove(t.Ped);
+            if (t.Mount != 0) OwnedWorld.CompanionSkip.Remove(t.Mount);
             if (Peds.Exists(t.Ped))
             {
                 TASK.CLEAR_PED_TASKS(t.Ped, false, false);   // the mission's script tasks it again from here
@@ -118,8 +130,8 @@ namespace RDR2Coop.Mod
         {
             foreach (var t in _taken.Values)
             {
-                OwnedWorld.Skip.Remove(t.Ped);
-                if (t.Mount != 0) OwnedWorld.Skip.Remove(t.Mount);
+                OwnedWorld.CompanionSkip.Remove(t.Ped);
+                if (t.Mount != 0) OwnedWorld.CompanionSkip.Remove(t.Mount);
                 if (!Peds.Exists(t.Ped)) continue;
                 TASK.CLEAR_PED_TASKS(t.Ped, false, false);
                 PED.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(t.Ped, false);

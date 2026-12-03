@@ -18,13 +18,31 @@ namespace RDR2Coop.Mod
         // short wait so a bad model can't hang the game tick.
         public static bool Load(uint model)
         {
-            if (model == 0 || !new Model(model).IsInCdImage) return false;
-            if (!STREAMING.IS_MODEL_A_PED(model) && !STREAMING.IS_MODEL_A_VEHICLE(model)) return false;   // no props from the wire
+            if (!CanLoad(model)) return false;
             if (STREAMING.HAS_MODEL_LOADED(model)) return true;
             STREAMING.REQUEST_MODEL(model, false);
             for (int i = 0; i < 20 && !STREAMING.HAS_MODEL_LOADED(model); i++) Script.Yield();
             return STREAMING.HAS_MODEL_LOADED(model);
         }
+
+        // A ped or vehicle model the game files have (no props from the wire).
+        public static bool CanLoad(uint model) =>
+            model != 0 && new Model(model).IsInCdImage && (STREAMING.IS_MODEL_A_PED(model) || STREAMING.IS_MODEL_A_VEHICLE(model));
+
+        // Without waiting: asks for the model and says whether it's there this tick (a partner's stand-in and horse:
+        // the old wait of up to 20 frames inside the tick, for each, stuttered the game with three partners arriving).
+        // From Erekle2909's fork.
+        public static bool TryLoad(uint model)
+        {
+            if (!CanLoad(model)) return false;
+            if (STREAMING.HAS_MODEL_LOADED(model)) return true;
+            STREAMING.REQUEST_MODEL(model, false);
+            return STREAMING.HAS_MODEL_LOADED(model);
+        }
+
+        /// <summary>Spawn without waiting for the model: 0 while it streams in (try again next tick).</summary>
+        public static int TrySpawn(uint model, Vector3 at, float heading) =>
+            STREAMING.IS_MODEL_A_PED(model) && TryLoad(model) ? Spawn(model, at, heading) : 0;
 
         // A ped that only does what we tell it. 0 if the model isn't available.
         // Every ped the mod made (copies, stand-ins, their horses, wagon drivers, carried bodies, ambushers): mission
@@ -143,14 +161,29 @@ namespace RDR2Coop.Mod
             return sbyte.MinValue;
         }
 
-        // Puts `ped` in a seat unless it is already there; false while the seat is taken.
+        // Puts `ped` in a seat unless it is already there. A passenger seat someone else has here (four players on one
+        // coach: each game seats its own) gives the first free passenger seat instead; the driver's seat is never
+        // taken from anyone (false while it's taken). From Erekle2909's fork.
         public static bool SitIn(int ped, int vehicle, int seat)
         {
             if (!Exists(ped) || !Exists(vehicle)) return false;
-            if (seat < -1 || seat >= VEHICLE.GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(vehicle)) return false;   // a seat from the network it hasn't got
+            int max = VEHICLE.GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(vehicle);
+            if (seat < -1 || seat >= max) return false;   // a seat from the network it hasn't got
             int there = VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, seat);
             if (there == ped) return true;
-            if (there != 0) return false;
+            if (there != 0)
+            {
+                if (seat < 0) return false;
+                int free = -1;
+                for (int s = 0; s < max; s++)
+                {
+                    int occ = VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, s);
+                    if (occ == ped) return true;
+                    if (occ == 0 && free < 0) free = s;
+                }
+                if (free < 0) return false;
+                seat = free;
+            }
             PED.SET_PED_INTO_VEHICLE(ped, vehicle, seat);
             return true;
         }

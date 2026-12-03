@@ -394,8 +394,7 @@ namespace RDR2Coop.Net
                         break;
                     case PacketType.Notice:
                         w.Write((byte)p.Notice.Kind);
-                        var text = Encoding.UTF8.GetBytes(p.Notice.Text ?? "");
-                        if (text.Length > NoticeMsg.MaxBytes) Array.Resize(ref text, NoticeMsg.MaxBytes);
+                        var text = TrimUtf8(Encoding.UTF8.GetBytes(p.Notice.Text ?? ""), NoticeMsg.MaxBytes);
                         w.Write((ushort)text.Length);
                         w.Write(text);
                         break;
@@ -621,10 +620,19 @@ namespace RDR2Coop.Net
         static float Finite(float v) =>
             float.IsNaN(v) || float.IsInfinity(v) || Math.Abs(v) > WorldLimit ? throw new EndOfStreamException("bad number") : v;
 
+        // Trims UTF-8 bytes to at most maxLen without splitting a multi-byte character.
+        static byte[] TrimUtf8(byte[] bytes, int maxLen)
+        {
+            if (bytes.Length <= maxLen) return bytes;
+            int len = maxLen;
+            while (len > 0 && (bytes[len] & 0xC0) == 0x80) len--;
+            Array.Resize(ref bytes, len);
+            return bytes;
+        }
+
         static void WriteString(BinaryWriter w, string s)
         {
-            var bytes = Encoding.UTF8.GetBytes(s ?? "");
-            if (bytes.Length > MaxNameLength) Array.Resize(ref bytes, MaxNameLength);
+            var bytes = TrimUtf8(Encoding.UTF8.GetBytes(s ?? ""), MaxNameLength);
             w.Write((byte)bytes.Length);
             w.Write(bytes);
         }

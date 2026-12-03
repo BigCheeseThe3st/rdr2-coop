@@ -40,5 +40,10 @@ namespace RDR2Coop.Net
         /// while the host is in a story mission, shows the host's world only.</summary>
         public static bool StrictFollow(bool iAmHost, bool partyMember, bool hostInMission, bool nearHost) =>
             !iAmHost && partyMember && hostInMission && nearHost;
+
+        /// <summary>Host side of strict follow: while hosting a mission party inside a story mission, the host runs
+        /// its own full world (no bubble entity-cap halving or mirror skip clearing).</summary>
+        public static bool StrictFollowHost(bool iAmHost, bool partyHosting, bool inMission) =>
+            iAmHost && partyHosting && inMission;
     }
 }

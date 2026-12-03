@@ -55,6 +55,7 @@ namespace RDR2Coop.Mod
             public long LastSnapLogMs, LastSnapMs;
             public long FarSinceMs = -1;   // first moment of the current spell more than VehicleBlockedGap off
             public int Blip;
+            public bool Blipped;   // the owner's game marks it (a mission's wagon): a guest doesn't take its reins
         }
 
         // How copy vehicles follow the owner's: "drive" (an AI driver chases
@@ -299,7 +300,7 @@ namespace RDR2Coop.Mod
                         if (ped == 0)
                         {
                             if (_retry.Failed(e.Model, now, 5000))
-                                CoopScript.Log($"cannot spawn model {e.Model:X8} right now (the game holds {World.GetAllPeds().Length} people, {_hidden.Count} of ours hidden): trying again in 5 s");
+                                CoopScript.Log($"cannot spawn model {e.Model:X8} right now ({LiveHidden} of our own people hidden, {_mirrors.Count} copies): trying again in 5 s");
                             return;
                         }
                     }
@@ -506,7 +507,8 @@ namespace RDR2Coop.Mod
                 _vehicles[v.Id] = mv;
             }
             if (Cutscenes.Scripted.Contains(mv.Veh)) return;   // in the host's cutscene here
-            Blips.Sync(ref mv.Blip, mv.Veh, (v.Flags & VehicleFlags.Blipped) != 0, "BLIP_STYLE_OBJECTIVE");
+            mv.Blipped = (v.Flags & VehicleFlags.Blipped) != 0;
+            Blips.Sync(ref mv.Blip, mv.Veh, mv.Blipped, "BLIP_STYLE_OBJECTIVE");
 
             // We drive the copy ourselves: leave it to us (the owner's wagon won't follow yet).
             if (VEHICLE.GET_PED_IN_VEHICLE_SEAT(mv.Veh, -1) == PLAYER.PLAYER_PED_ID()) return;
@@ -764,6 +766,13 @@ namespace RDR2Coop.Mod
         public int VehicleHandle(ushort id) => id != 0 && _vehicles.TryGetValue(id, out var mv) && Peds.Exists(mv.Veh) ? mv.Veh
             : Sync.Trains && id != 0 && _trains.TryGetValue(id, out var mt) && Peds.Exists(mt.Train) ? mt.Train : 0;   // a train: its engine
 
+        /// <summary>A copy of a vehicle the owner's game has a marker on (a story mission's wagon or coach).</summary>
+        public bool IsBlippedVehicle(int handle)
+        {
+            foreach (var kv in _vehicles) if (kv.Value.Veh == handle) return kv.Value.Blipped;
+            return false;
+        }
+
         public ushort IdOfVehicle(int handle)
         {
             foreach (var kv in _vehicles) if (kv.Value.Veh == handle) return kv.Key;
@@ -963,6 +972,7 @@ namespace RDR2Coop.Mod
 
             bool inCutscene = Cutscenes.Active;
             var mePos = me.Position;
+            if (!inCutscene) LetGoFarHidden(mePos);
             int orphans = 0, hid = 0, removedHostile = 0;
             foreach (int h in EntityScan.Peds(new[] { mePos }, ClearRadius))
             {
@@ -1222,6 +1232,43 @@ namespace RDR2Coop.Mod
             return true;
         }
 
+        // Hidden people we've left far behind are let go (Net/HiddenPeople.cs), and handles of ones already gone
+        // forgotten: else they piled up for the whole session, frozen out of the game's reach, until new copies
+        // couldn't spawn (from Erekle2909's fork).
+        int _letGo, _forgotten;
+        long _letGoLogMs;
+
+        void LetGoFarHidden(Vector3 mePos)
+        {
+            if (_hidden.Count == 0) return;
+            foreach (int h in _hidden.ToList())
+            {
+                bool exists = Peds.Exists(h);
+                var fate = HiddenPeople.Decide(exists, exists ? Peds.Position(h).DistanceTo(mePos) : 0f);
+                if (fate == HiddenPeople.Fate.Keep) continue;
+                _hidden.Remove(h);
+                if (fate == HiddenPeople.Fate.Forget) { _forgotten++; continue; }
+                Unhide(h);
+                _letGo++;
+            }
+            long now = Environment.TickCount;
+            if ((_letGo > 0 || _forgotten > 0) && unchecked(now - _letGoLogMs) > 30000)
+            {
+                _letGoLogMs = now;
+                CoopScript.Log($"hidden people: let go {_letGo} far behind us, forgot {_forgotten} already gone ({_hidden.Count} still hidden)");
+                _letGo = _forgotten = 0;
+            }
+        }
+
+        static void Unhide(int h)
+        {
+            ENTITY.FREEZE_ENTITY_POSITION(h, false);
+            ENTITY.SET_ENTITY_COLLISION(h, true, true);
+            ENTITY.SET_ENTITY_VISIBLE(h, true);
+        }
+
+        int LiveHidden => _hidden.Count(Peds.Exists);
+
         void ShowHidden()
         {
             if (_hidden.Count == 0) return;
@@ -1229,9 +1276,7 @@ namespace RDR2Coop.Mod
             foreach (int h in _hidden)
             {
                 if (!Peds.Exists(h)) continue;
-                ENTITY.FREEZE_ENTITY_POSITION(h, false);
-                ENTITY.SET_ENTITY_COLLISION(h, true, true);
-                ENTITY.SET_ENTITY_VISIBLE(h, true);
+                Unhide(h);
                 back++;
             }
             CoopScript.Log($"our own script-made people back: {back} of {_hidden.Count} (the rest are gone)");

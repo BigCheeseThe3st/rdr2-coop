@@ -15,6 +15,19 @@ namespace RDR2Coop.Net
     public sealed class SaveGuard
     {
         public const string Marker = "hostworld-joined.txt";
+        public const string NoFolder = "no folder", NoSaves = "no saves", ManyProfiles = "many profiles";   // why no profile was found
+
+        /// <summary>What a guest is told when their saves can't be found (so can't be guarded): the host's story stays out
+        /// of their game, co-op itself goes on. Copies that aren't Steam, Epic or Rockstar's keep saves elsewhere.</summary>
+        public static string NoFolderNote(string why)
+        {
+            switch (why)
+            {
+                case NoSaves: return "Co-op: no saved game found yet, so the host's story stays off to keep your progress safe. Save once, then restart the game.";
+                case ManyProfiles: return "Co-op: more than one save profile is in use, so the host's story stays off to keep your saves safe. You still play together.";
+                default: return "Co-op: your copy keeps its saves outside Documents\\Rockstar Games, so the host's story stays off to keep them safe. You still play together.";
+            }
+        }
         public readonly string Profile, Backup;   // the game's profile folder; this join's backup folder
         readonly Dictionary<string, (long size, DateTime time)> _seen = new Dictionary<string, (long, DateTime)>();
         int _moved;

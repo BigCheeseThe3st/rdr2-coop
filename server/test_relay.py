@@ -209,6 +209,35 @@ class RelayTest(unittest.TestCase):
         r = roster(next(p for p, to in out if to == b and p[4] == R.ROSTER))
         self.assertEqual(r, [(1, R.HOST, "Host"), (2, R.GUEST, "Friend")])
 
+    def test_nat_rebind_replaces_the_old_seat_no_ghost(self):
+        a, b = ("1.1.1.1", 1), ("2.2.2.2", 2)
+        self.join("Host", a); self.join("Friend", b)
+        state = R.header(R.STATE, 0, R.BROADCAST) + b"s" * 40
+        self.r.handle(state, a)   # the host was heard just now
+        moved = ("1.1.1.1", 9)    # its NAT gave it a new port: the server challenges the "new" address
+        self.assertEqual(self.join("Host", moved), [], "held off while the old seat was heard under 2 s ago")
+        self.assertEqual(len(self.r.players), 2, "no ghost copy in the room")
+        self.clock.t += 2.5       # the old port is silent now
+        out = self.join("Host", moved)
+        self.assertEqual(self.welcome_of(out, moved), (1, 1), "same id, still the host")
+        r = roster(next(p for p, to in out if to == b and p[4] == R.ROSTER))
+        self.assertEqual(r, [(1, R.HOST, "Host"), (2, R.GUEST, "Friend")])
+
+    def test_same_name_on_one_network_still_gets_in(self):
+        a, b = ("127.0.0.1", 1), ("127.0.0.1", 2)   # a Playit tunnel: everyone comes from loopback
+        state = R.header(R.STATE, 0, R.BROADCAST) + b"s" * 40
+        self.join("User", a)
+        self.assertEqual(self.join("User", b), [], "first held off")
+        for _ in range(3):   # the first User keeps playing; the second retries once a second
+            self.clock.t += 1
+            self.r.handle(state, a)
+            self.assertEqual(self.join("User", b), [], "still held off")
+        self.clock.t += 1
+        self.r.handle(state, a)
+        out = self.join("User", b)
+        self.assertEqual(self.welcome_of(out, b), (2, 1), "a different player after the wait")
+        self.assertEqual(len(self.r.players), 2)
+
     def test_prefer_host_is_a_guest_on_a_first_join(self):
         self.join("Host", ("1.1.1.1", 1))
         c = ("3.3.3.3", 3)

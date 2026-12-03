@@ -22,7 +22,15 @@ namespace RDR2Coop.Mod
         enum Mode { None, Hosting, Member }
 
         const float FarDistance = Authority.LeaveRadius;   // past this we're out of the host's world anyway
-        const int MaxRewardCents = 50000;   // one payment: no story mission pays more than $500 at once
+        const int MaxRewardCents = 2500000;   // one payment: late-game story heists pay thousands (was $500; from Erekle2909's fork)
+        // A share of mission money goes out twice, RewardResendMs apart (UDP loses some); a guest takes the same amount
+        // again within RewardDedupMs as the repeat it is. From Erekle2909's fork.
+        const int RewardResendMs = 250, RewardDedupMs = 1500;
+        int _rewardResend;
+        long _rewardResendAt, _nowMs;
+        byte _myId;            // our player id: our own spot beside the host
+        int _lastReward;
+        long _lastRewardMs = -RewardDedupMs;
 
         Mode _mode;
         uint _partyId;
@@ -115,6 +123,8 @@ namespace RDR2Coop.Mod
                     Say($"Co-op: {link.NameOf(from)} stays where they are for now");
                     break;
                 case PartyKind.Reward when _mode == Mode.Member && from == _host && m.PartyId == _partyId && m.Amount > 0:
+                    if (m.Amount == _lastReward && _nowMs - _lastRewardMs < RewardDedupMs) break;   // the host's repeat of it
+                    _lastReward = m.Amount; _lastRewardMs = _nowMs;
                     int amount = Math.Min(m.Amount, MaxRewardCents);
                     if ((long)MONEY._MONEY_GET_CASH_BALANCE() + amount > int.MaxValue / 2) break;   // never near an overflow
                     MONEY._MONEY_INCREMENT_CASH_BALANCE(amount, MISC.GET_HASH_KEY("ADD_REASON_DEFAULT"));
@@ -132,6 +142,8 @@ namespace RDR2Coop.Mod
         // hostState: the host's latest state (null if we have none yet).
         public void Tick(ServerLink link, PlayerState? hostState, long now)
         {
+            _nowMs = now;
+            _myId = link.MyId;
             if (HostWorld.Swapping) return;   // the host's story is being swapped in: the screen and the player are the restore's
             if (_mode == Mode.Hosting)
             {
@@ -141,9 +153,15 @@ namespace RDR2Coop.Mod
                 // (shortcut: cash spent in the same tick as a Give stays counted as mod money, so that much mission money isn't shared).
                 int cash = MONEY._MONEY_GET_CASH_BALANCE(), rise = cash - _lastCash, share = rise - Money.Given;
                 Money.Given = Math.Max(0, Money.Given - Math.Max(0, rise));
+                if (_rewardResend > 0 && now >= _rewardResendAt)
+                {
+                    link.SendParty(new PartyMsg { Kind = PartyKind.Reward, PartyId = _partyId, Amount = _rewardResend });
+                    _rewardResend = 0;
+                }
                 if (_lastCash >= 0 && share > 0 && _members.Count > 0 && !Activities.Busy && MissionProbe.StoryMission)   // card winnings (the game's tables or the mod's) aren't mission money
                 {
                     link.SendParty(new PartyMsg { Kind = PartyKind.Reward, PartyId = _partyId, Amount = share });
+                    _rewardResend = share; _rewardResendAt = now + RewardResendMs;
                     CoopScript.Log($"party {_partyId}: shared ${share / 100.0:0.00}");
                 }
                 _lastCash = cash;
@@ -191,7 +209,7 @@ namespace RDR2Coop.Mod
             if (_hidden)
             {
                 // The cutscene or transition is over: join the host, then show.
-                if (me.Position.DistanceTo(CoopScript.ToGame(host.Position)) > 20f) MoveTo(host);
+                if (me.Position.DistanceTo(CoopScript.ToGame(host.Position)) > 20f) MoveTo(host, _myId);
                 Show();
                 return;
             }
@@ -199,7 +217,7 @@ namespace RDR2Coop.Mod
             {
                 CAM.DO_SCREEN_FADE_OUT(300);
                 for (int i = 0; i < 20 && !CAM.IS_SCREEN_FADED_OUT(); i++) Script.Yield();
-                MoveTo(host);
+                MoveTo(host, _myId);
                 CAM.DO_SCREEN_FADE_IN(800);
                 Say($"Co-op: brought you back to {link.NameOf(_host)}");
             }
@@ -244,20 +262,48 @@ namespace RDR2Coop.Mod
             Show();
             _members.Clear();
             _prompt.Reset();
+            _rewardResend = 0;
         }
 
-        // Next to the host (a couple of metres behind them), on the ground,
-        // horse and all if we ride.
-        internal static void MoveTo(PlayerState host)
+        // Next to the host (a couple of metres behind them), on the ground, horse and all if we ride. Each guest has its
+        // own spot by player id (Net/StoryMoves.cs): three guests landed on one point before (from Erekle2909's fork).
+        internal static void MoveTo(PlayerState host, byte myId)
         {
             var me = Game.Player.Character;
-            double r = host.Heading * Math.PI / 180.0;
-            var at = CoopScript.ToGame(host.Position) + new Vector3((float)Math.Sin(r) * 2.5f, (float)-Math.Cos(r) * 2.5f, 0f);
+            var (dx, dy) = StoryMoves.Beside(host.Heading, myId);
+            var at = CoopScript.ToGame(host.Position) + new Vector3(dx, dy, 0f);
+            EnsureWorldZone(at);
             STREAMING.REQUEST_COLLISION_AT_COORD(at);
             int mover = RideDouble.Mover(me);
             ENTITY.SET_ENTITY_COORDS(mover, at, false, false, false, false);
             for (int i = 0; i < 60 && !ENTITY.HAS_COLLISION_LOADED_AROUND_ENTITY(mover); i++) Script.Yield();
+            SnapToGround(mover, at);
             CoopScript.Log($"party: moved next to the host at {at}");
+        }
+
+        // Guarma is its own world zone: its horizon and sea on when we're put there, off again on the mainland (a guest
+        // moved to a host in Guarma fell into an empty ocean). From Erekle2909's fork.
+        static bool _inGuarma;
+
+        internal static void EnsureWorldZone(Vector3 target)
+        {
+            bool guarma = StoryMoves.IsGuarma(target.Y);
+            int water = guarma ? 1 : 0;
+            if (guarma == _inGuarma && WATER._GET_WORLD_WATER_TYPE() == water) return;
+            _inGuarma = guarma;
+            STREAMING._SET_GUARMA_WORLDHORIZON_ACTIVE(guarma);
+            WATER._SET_WORLD_WATER_TYPE(water);
+            CoopScript.Log($"party: world zone set to {(guarma ? "Guarma" : "the mainland")}");
+        }
+
+        // On the ground found at the spot: a move can leave us under it or high above it (from Erekle2909's fork).
+        static unsafe void SnapToGround(int mover, Vector3 target)
+        {
+            if (!Peds.Exists(mover)) return;
+            float gz = 0f;
+            if (MISC.GET_GROUND_Z_FOR_3D_COORD(target.X, target.Y, target.Z + 20f, &gz, false)
+                && StoryMoves.NeedsGroundSnap(Peds.Position(mover).Z, gz))
+                ENTITY.SET_ENTITY_COORDS(mover, new Vector3(target.X, target.Y, gz + 0.5f), false, false, false, false);
         }
 
         static void Say(string text) { if (!TableGames.Hold(text)) RDR2.UI.Screen.DisplaySubtitle(text); }

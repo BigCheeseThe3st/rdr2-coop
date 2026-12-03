@@ -3,6 +3,31 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Up to 4 players, story and connection fixes (from Erekle2909's fork). Not
+  tested in game yet.
+  - Connections: a player back from a new port (a NAT rebind) gets their old
+    seat back with the same id and role, without a ghost copy; two players of
+    the same name on one network still get in after a short wait; a dropped
+    host's role goes back only to the same name. A keepalive Hello gets the
+    Roster again (a lost one heals). Local tunnels get a higher hello limit.
+    Names and notices cut at the size limit never split a letter. A player
+    whose game restarted is no longer frozen out of world updates. The UPnP
+    lease is renewed on a clock that doesn't wrap after 24.9 days.
+  - Story: cutscenes of three or more parts go on to each next part; your
+    horse is hidden while you watch, and so are partners not in the scene. A
+    guest's retake of the host's world (camp moved) waits till the host is
+    out of their mission, cutscene or fade. Guests put next to the host each
+    get their own spot, on the ground, and Guarma's sea and horizon are
+    switched on there. In the host's story mission a guest doesn't take the
+    reins of the mission's wagon or the one the host drives. Companion play
+    only in fights and never near vehicles. The host's story mission with
+    guests sends its full world. A story mission failed with you alive shows
+    its fail screen. Mission money: up to $25,000 a payment, sent twice and
+    taken once. Hidden people far behind you are let go (they piled up until
+    copies couldn't spawn). NPC looks go to a newcomer who took a leaver's
+    place. No saves folder: the host's story stays off, and the game says why.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

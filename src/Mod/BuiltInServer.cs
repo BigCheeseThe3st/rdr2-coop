@@ -69,7 +69,8 @@ namespace RDR2Coop.Mod
             try
             {
                 if (upnp) OpenPort();
-                long nextRenew = Environment.TickCount + RenewMs;
+                var clock = System.Diagnostics.Stopwatch.StartNew();   // not TickCount: past 24.9 days of uptime it wraps and the lease was never renewed (from Erekle2909's fork)
+                long nextRenew = clock.ElapsedMilliseconds + RenewMs;
                 string lastError = "";
                 do
                 {
@@ -83,7 +84,7 @@ namespace RDR2Coop.Mod
                         else if (err == null && lastError != null) CoopScript.Log("listed online as '" + _roomName + "'");
                         lastError = err;
                     }
-                    if (_upnp != null && Environment.TickCount - nextRenew >= 0) { _upnp.Open(_port); nextRenew = Environment.TickCount + RenewMs; }   // keep the lease alive
+                    if (_upnp != null && clock.ElapsedMilliseconds >= nextRenew) { _upnp.Open(_port); nextRenew = clock.ElapsedMilliseconds + RenewMs; }   // keep the lease alive
                 }
                 while (!_stop.WaitOne(_listServer != null ? AnnounceMs : RenewMs));
             }

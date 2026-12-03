@@ -71,6 +71,16 @@ namespace RDR2Coop.Mod
         // mean the fight's over. partners: other players in the session. allOthersDown: every one of them is down.
         public void Tick(bool following, Vector3? ownerPos, bool combat, bool hold, string ownerName, int partners, bool allOthersDown, long now)
         {
+            // Our own story mission failed with us alive (its fail camera runs: an ally died, we left them...): the game's
+            // mission-failed screen and retry go ahead, never held back or lifted by us, and we're not left down under it
+            // (from Erekle2909's fork; a death of ours is still brought back below as before).
+            if (MissionProbe.StoryMission && !Me.IsDead && CAM.IS_DEATH_FAIL_CAMERA_RUNNING())
+            {
+                Guard(false);   // our story mission failed
+                _clearScreenUntil = -1;
+                if (IsDown) GetUp(null, "mission failed");
+                return;
+            }
             var me = Me;
             bool canRevive = partners > 0 && !allOthersDown && !_bledOut;
             Guard(canRevive && !_letGo && !_gaveUp);   // once given up on a death, the hold stays off until we're alive: switched back on every tick it held the game's respawn forever (players stuck dead, 31 Oct)

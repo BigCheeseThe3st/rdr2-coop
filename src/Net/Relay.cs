@@ -16,7 +16,12 @@ namespace RDR2Coop.Net
     public sealed class Relay
     {
         const int MaxPlayers = 4, MaxPending = 256, MaxPacket = 1400, MaxName = 32;
-        const double TimeoutS = 10.0, ChallengeTtlS = 10.0;
+        const double TimeoutS = 10.0, ChallengeTtlS = 10.0, StaleRebindS = 2.0;
+        // A player whose address changed (a NAT rebind: CGNAT, mobile data) joins again from a new port while its old seat
+        // was heard under StaleRebindS ago: held off this long (it retries every second) so the old seat goes stale and is
+        // replaced, instead of a ghost copy of the player sitting in the room for 10 s. Two different players with the same
+        // name on one network (a Playit tunnel: everyone comes from 127.0.0.1) still get in, after this wait.
+        const double RebindWaitS = 3.5;
         const double LostHostS = 120.0;   // a dropped host who prefers hosting gets the role back if it rejoins within this
         const byte Broadcast = 255, Guest = 0, Host = 1;
 
@@ -44,9 +49,10 @@ namespace RDR2Coop.Net
         readonly Dictionary<IPEndPoint, (byte[] nonce, bool preferHost, string name, string build, double expires)> _pending =
             new Dictionary<IPEndPoint, (byte[], bool, string, string, double)>();
         readonly Dictionary<IPAddress, List<double>> _helloTimes = new Dictionary<IPAddress, List<double>>();
+        readonly Dictionary<IPEndPoint, double> _heldSince = new Dictionary<IPEndPoint, double>();   // RebindWaitS: first held-off login per address
         readonly RandomNumberGenerator _rng = RandomNumberGenerator.Create();
         double _lastSweep;
-        (IPAddress ip, double until) _lostHost;   // the last host dropped while preferring the role
+        (IPAddress ip, string name, double until) _lostHost;   // the last host dropped while preferring the role
 
         public Relay(string password, Func<double> clock, Action<string> log, string roomName = null)
         {
@@ -104,7 +110,8 @@ namespace RDR2Coop.Net
             if (!_helloTimes.TryGetValue(ip, out var times)) _helloTimes[ip] = times = new List<double>();
             times.RemoveAll(t => now - t >= 10);
             times.Add(now);
-            return times.Count > 20;
+            int limit = IPAddress.IsLoopback(ip) ? 20 * MaxPlayers : 20;   // Playit / local tunnels share loopback across all players
+            return times.Count > limit;
         }
 
         // One packet in, the packets to send back out.
@@ -130,7 +137,7 @@ namespace RDR2Coop.Net
             }
 
             player.LastHeard = now;
-            if (type == PacketType.Hello) return new List<(byte[], IPEndPoint)> { (Welcome(player), addr) };   // our Welcome was lost
+            if (type == PacketType.Hello) return new List<(byte[], IPEndPoint)> { (Welcome(player), addr), (RosterPacket(), addr) };   // resend Welcome + Roster so dropped UDP Roster self-heals
             if (type == PacketType.Bye) return Drop(player, "left");
             switch (type)
             {
@@ -186,14 +193,31 @@ namespace RDR2Coop.Net
                 _log("wrong password from " + addr.Address);
                 return Reject(addr, "wrong password");
             }
+            // Reconnect / NAT rebind: if the same IP and name has a silent slot from an old port, evict it before the full check.
+            var same = _players.Values.FirstOrDefault(o => o.Addr.Address.Equals(addr.Address) && o.Name == pend.name);
+            var stale = same != null && now - same.LastHeard > StaleRebindS ? same : null;
+            if (same != null && stale == null)
+            {
+                if (!_heldSince.TryGetValue(addr, out double since)) _heldSince[addr] = since = now;
+                if (now - since < RebindWaitS) return None;   // its old seat may be about to go quiet: wait for the next try
+            }
+            _heldSince.Remove(addr);
+            bool wasHost = stale != null && stale.Role == Host;
+            byte oldId = stale?.Id ?? 0;
+            if (stale != null)
+            {
+                if (wasHost) stale.Role = Guest;   // no hand-over to someone else for the moment it takes to come back
+                Drop(stale, "replaced (it came back from a new address)");
+            }
             if (_players.Count >= MaxPlayers) return Reject(addr, "server full (4 players)");
             // The player set up as the host (PreferHost=Yes) gets the role back when it rejoins soon after
             // being dropped (a dead link, a suspended machine); the stand-in host hands it over. Not on a
-            // first join: a PreferHost player joining someone else's room stays a guest.
+            // first join: a PreferHost player joining someone else's room stays a guest. A replaced seat keeps its role.
             var host = HostPlayer();
-            bool takeHost = host == null || (pend.preferHost && !host.PreferHost && addr.Address.Equals(_lostHost.ip) && now <= _lostHost.until);
+            bool takeHost = host == null || wasHost || (pend.preferHost && !host.PreferHost && addr.Address.Equals(_lostHost.ip) && pend.name == _lostHost.name && now <= _lostHost.until);
             if (takeHost && host != null) { host.Role = Guest; _log($"{host.Name} (id {host.Id}) hands the host role back to {pend.name}"); }
-            var p = new Player { Id = FreeId(), Addr = addr, Name = pend.name, Role = takeHost ? Host : Guest,
+            byte id = oldId != 0 && !_players.Values.Any(o => o.Id == oldId) ? oldId : FreeId();   // a replaced seat keeps its id
+            var p = new Player { Id = id, Addr = addr, Name = pend.name, Role = takeHost ? Host : Guest,
                                  PreferHost = pend.preferHost, Build = pend.build, LastHeard = now };
             _players[addr] = p;
             _log($"{p.Name} joined as {(p.Role == Host ? "host" : "guest")} (id {p.Id}) from {addr.Address}" + (p.Build.Length > 0 ? $", mod {p.Build}" : ", mod older than 0.9.0-beta.7"));
@@ -216,7 +240,7 @@ namespace RDR2Coop.Net
         {
             _players.Remove(player.Addr);
             _log($"{player.Name} (id {player.Id}) {why}");
-            if (player.Role == Host && player.PreferHost) _lostHost = (player.Addr.Address, _clock() + LostHostS);
+            if (player.Role == Host && player.PreferHost) _lostHost = (player.Addr.Address, player.Name, _clock() + LostHostS);
             if (player.Role == Host && _players.Count > 0)
             {
                 // Hand the world to whoever prefers hosting, else the longest-joined guest.
@@ -239,6 +263,8 @@ namespace RDR2Coop.Net
                 output.AddRange(Drop(p, "timed out"));
             foreach (var a in _pending.Where(kv => now > kv.Value.expires).Select(kv => kv.Key).ToList())
                 _pending.Remove(a);
+            foreach (var a in _heldSince.Where(kv => now - kv.Value > 30).Select(kv => kv.Key).ToList())
+                _heldSince.Remove(a);
             return output;
         }
     }
@@ -251,7 +277,7 @@ namespace RDR2Coop.Net
         volatile bool _running = true;
 
         public int Port { get; }
-        public int PlayerCount => _relay.PlayerCount;
+        public int PlayerCount { get { lock (_relay) return _relay.PlayerCount; } }
         public Func<byte[], int, IPEndPoint, bool> Intercept;   // takes datagrams that aren't the game's (the rendezvous' STUN answers)
 
         public void SendRaw(byte[] data, IPEndPoint to)

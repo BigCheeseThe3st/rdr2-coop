@@ -40,13 +40,13 @@ namespace RDR2Coop.Mod
         public static Puppet Spawn(uint model, uint fallbackModel, Vector3 at, float heading, string name)
         {
             uint requested = model;   // compared next tick: the fallback must not look like a change
-            int ped = Peds.Spawn(model, at, heading);
-            if (ped == 0 && model != fallbackModel)
+            if (!Peds.CanLoad(model) || !STREAMING.IS_MODEL_A_PED(model))
             {
+                if (model == fallbackModel) return null;
                 CoopScript.Log($"model {model:X8} not available, using {fallbackModel:X8}");
                 model = fallbackModel;
-                ped = Peds.Spawn(model, at, heading);
             }
+            int ped = Peds.TrySpawn(model, at, heading);   // null while the model streams in: the caller tries next tick
             if (ped == 0) return null;
 
             ENTITY.SET_ENTITY_INVINCIBLE(ped, true);
@@ -166,8 +166,9 @@ namespace RDR2Coop.Mod
         {
             if (!Peds.Exists(_horse) || _horseModel != s.MountModel || !WaitingHorses.CanCarry(_horse, s.MountPosition))
             {
+                if (!Peds.TryLoad(s.MountModel)) return;   // streaming in: the old horse stays till the new one can come
                 DeleteHorse();
-                _horse = Peds.Spawn(s.MountModel, CoopScript.ToGame(s.MountPosition), s.MountHeading);
+                _horse = Peds.TrySpawn(s.MountModel, CoopScript.ToGame(s.MountPosition), s.MountHeading);
                 if (_horse == 0) return;
                 _horseModel = s.MountModel;
                 ENTITY.SET_ENTITY_INVINCIBLE(_horse, true);

@@ -45,6 +45,9 @@ namespace RDR2Coop.Mod
         /// <summary>Bubbles: what our mirrors of other games made (copies, their wagons, stand-in drivers, trains),
         /// set each tick. Never ours to send (it would echo back to its owner), never deleted as a stray copy.</summary>
         public static readonly HashSet<int> Skip = new HashSet<int>();
+        /// <summary>Companion play: the mission companions (and their horses) guests play now, never sent. Apart from
+        /// Skip, which bubbles rebuild every tick (it dropped them). From Erekle2909's fork.</summary>
+        public static readonly HashSet<int> CompanionSkip = new HashSet<int>();
 
         public void ForceNext() => _forceNext = true;
 
@@ -79,7 +82,7 @@ namespace RDR2Coop.Mod
             foreach (int h in EntityScan.Peds(scanAt, EntitySelector.Radius))
             {
                 if (skip.Contains(h) || !Peds.Exists(h) || PED.IS_PED_A_PLAYER(h)) continue;
-                if (Skip.Contains(h)) continue;   // a linked game's copy (bubbles): theirs, not ours
+                if (Skip.Contains(h) || CompanionSkip.Contains(h)) continue;   // a companion a guest plays: not sent either   // a linked game's copy (bubbles): theirs, not ours
                 if (MirrorWorld.IsCopyGroup(h)) { Peds.Delete(h); continue; }   // a leftover copy (live ones are in Skip, above) is not one of our NPCs: never sent, removed
                 // Harnessed draft horses come with the copy of their wagon.
                 if (PED._GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(h) != 0) continue;
@@ -98,7 +101,9 @@ namespace RDR2Coop.Mod
 
             var points = new List<Vec3>(followerPositions) { CoopScript.ToNet(me.Position) };
             // Bubbles: every linked game sends its own world, so each sends less the more there are (all of it to one, half to three).
-            var picked = EntitySelector.Pick(candidates, points, MirrorWorld.Bubbles ? WorldSnapshot.MaxEntities * 2 / (followers.Count + 1) : WorldSnapshot.MaxEntities);
+            // Never less in a story mission: its enemies are what guests most need to see (from Erekle2909's fork).
+            int cap = MirrorWorld.Bubbles && !MissionProbe.StoryMission ? WorldSnapshot.MaxEntities * 2 / (followers.Count + 1) : WorldSnapshot.MaxEntities;
+            var picked = EntitySelector.Pick(candidates, points, cap);
             // Migration (bubbles, [Gameplay] EntityMigration): an ambient person a follower brawls with is
             // granted to them; out on loan, it leaves our stream (the holder's world carries it).
             if (MirrorWorld.Bubbles && Sync.EntityMigration && followers.Count > 0)
@@ -110,7 +115,7 @@ namespace RDR2Coop.Mod
             foreach (var p in followers.Values) playerVehicles.Add(Peds.VehicleOf(p.Handle));
             var carriers = new HashSet<int>(picked.Select(Peds.VehicleOf));
             var vehicleCandidates = new List<VehicleCandidate>();
-            var allVehicles = EntityScan.Vehicles(scanAt, 300f).Where(v => !Skip.Contains(v)).ToList();   // wide: a train's engine can be far from its carriages; never a linked game's copies
+            var allVehicles = EntityScan.Vehicles(scanAt, 300f).Where(v => !Skip.Contains(v) && !CompanionSkip.Contains(v)).ToList();   // wide: a train's engine can be far from its carriages; never a linked game's copies
             foreach (int vh in allVehicles)
             {
                 if (!Peds.Exists(vh) || VEHICLE.IS_THIS_MODEL_A_TRAIN(ENTITY.GET_ENTITY_MODEL(vh))) continue;   // trains: later
@@ -149,7 +154,7 @@ namespace RDR2Coop.Mod
             }
             CoopScript.Trace("owned: send");
             link.SendWorld(new WorldSnapshot { Seq = ++_seq, Entities = list, Vehicles = vehicles, Trains = trains });
-            SendLooks(link, picked, list, followers.Count, now);
+            SendLooks(link, picked, list, followers.Keys, now);
             SendNames(link, picked, list, now);
         }
 
@@ -248,12 +253,15 @@ namespace RDR2Coop.Mod
         // every snapshot, so each NPC's once, then again only if it changed (one
         // re-check per second, round the list). All again when a player joins.
         readonly Dictionary<ushort, uint> _lookSent = new Dictionary<ushort, uint>();
-        int _lookFollowers = -1, _lookCheck;
+        // Who had our NPCs' looks: all again when that changes (by who, not how many: one leaving as another came kept
+        // the count, and the newcomer never got them; from Erekle2909's fork).
+        readonly HashSet<byte> _lookFollowers = new HashSet<byte>();
+        int _lookCheck;
         long _lastLookCheckMs;
 
-        void SendLooks(ServerLink link, List<int> handles, List<EntityState> states, int followers, long now)
+        void SendLooks(ServerLink link, List<int> handles, List<EntityState> states, ICollection<byte> followers, long now)
         {
-            if (followers != _lookFollowers || _lookSent.Count > 400) { _lookSent.Clear(); _lookFollowers = followers; }
+            if (!_lookFollowers.SetEquals(followers) || _lookSent.Count > 400) { _lookSent.Clear(); _lookFollowers.Clear(); _lookFollowers.UnionWith(followers); }
             int recheck = now - _lastLookCheckMs > 1000 && states.Count > 0 ? _lookCheck++ % states.Count : -1;
             if (recheck >= 0) _lastLookCheckMs = now;
             for (int i = 0; i < states.Count && i < handles.Count; i++)
@@ -501,7 +509,9 @@ namespace RDR2Coop.Mod
             return _combat;
         }
 
-        public void ApplyHit(Hit hit, Puppet shooter)
+        // allPuppets: every partner's stand-in here, so an NPC fighting any of them counts as an enemy (an ally check that
+        // looked at the shooter alone let guests' shots on enemies fighting another guest pass as hits on allies).
+        public void ApplyHit(Hit hit, Puppet shooter, IEnumerable<Puppet> allPuppets = null)
         {
             // Out on loan (migration): the holder's game decides; the hit goes there under its own id.
             if (_migratedTo.TryGetValue(hit.EntityId, out var loan))
@@ -517,7 +527,7 @@ namespace RDR2Coop.Mod
             int inflictor = shooter?.Handle ?? 0;
             if (MissionProbe.StoryMission || MissionRoles.Known(ped))   // stranger missions and encounters the map knows too
             {
-                bool hostile = IsHostile(ped, me, shooter != null ? new[] { shooter } : new Puppet[0]);
+                bool hostile = IsHostile(ped, me, allPuppets ?? (shooter != null ? new[] { shooter } : new Puppet[0]));
                 bool ally = MissionAlly(ped, me, hostile, out int rel);
                 LogMissionHit(ped, rel, hostile, ally);
                 if (ally) return;

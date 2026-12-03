@@ -92,6 +92,28 @@ namespace RDR2Coop.Net
         public const int SendEveryMs = 500, SumsEveryMs = 5000, PiecesPerTick = 24;
         const int DiffLineBytes = 1000;
 
+        /// <summary>The next round of full-world pieces (every 100 ms): at most max in all, taken in turn from each guest's
+        /// queue, starting after the one served last (offset). Emptied queues go. Before, each guest got PiecesPerTick
+        /// a round, so three guests joining at once sent three times as many (from Erekle2909's fork).</summary>
+        public static List<(byte to, string piece)> NextPieces(Dictionary<byte, Queue<string>> outgoing, ref int offset, int max = PiecesPerTick)
+        {
+            var round = new List<(byte, string)>();
+            var ids = outgoing.Keys.OrderBy(k => k).ToList();
+            if (ids.Count == 0) { offset = 0; return round; }
+            int i = offset % ids.Count;
+            while (round.Count < max && ids.Count > 0)
+            {
+                if (i >= ids.Count) i = 0;
+                byte id = ids[i];
+                var q = outgoing[id];
+                if (q.Count > 0) round.Add((id, q.Dequeue()));
+                if (q.Count == 0) { outgoing.Remove(id); ids.RemoveAt(i); }
+                else i++;
+            }
+            offset = ids.Count > 0 ? i % ids.Count : 0;
+            return round;
+        }
+
         public static byte[] Pack(ulong[] world)
         {
             var raw = new byte[world.Length * 8];

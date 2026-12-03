@@ -28,7 +28,8 @@ namespace RDR2Coop.Net
         const int KeepaliveEveryMs = 2000;  // once in: the server answers with Welcome
         const int StallMs = 1000;           // no Poll for this long: the game isn't ticking
 
-        public LinkState State { get; private set; } = LinkState.Connecting;
+        volatile LinkState _state = LinkState.Connecting;
+        public LinkState State { get => _state; private set => _state = value; }
         public string Name { get; }
         public string Build { get; set; } = "";   // the mod version and build, told to the server at login (its join log)
         public byte MyId { get; private set; }
@@ -316,6 +317,7 @@ namespace RDR2Coop.Net
                     {
                         _seenHits.Clear();
                         _seenOrder.Clear();
+                        _assembler.Clear();
                         State = LinkState.Connected;
                         _connectedMs = nowMs;
                         Joined?.Invoke();
@@ -327,10 +329,11 @@ namespace RDR2Coop.Net
                     return;
                 case PacketType.Roster:
                     foreach (var gone in Roster.Where(o => !p.Roster.Exists(n => n.Id == o.Id))) _assembler.Forget(gone.Id);
+                    bool changed = RosterDiffers(Roster, p.Roster);
                     Roster = p.Roster;
                     var host = p.Roster.Find(e => e.Role == PlayerRole.Host);
                     HostId = host.Id;
-                    RosterChanged?.Invoke();
+                    if (changed) RosterChanged?.Invoke();
                     return;
             }
 
@@ -354,12 +357,21 @@ namespace RDR2Coop.Net
             return true;
         }
 
+        static bool RosterDiffers(List<RosterEntry> a, List<RosterEntry> b)
+        {
+            if (a.Count != b.Count) return true;
+            for (int i = 0; i < a.Count; i++)
+                if (a[i].Id != b[i].Id || a[i].Role != b[i].Role || a[i].Name != b[i].Name) return true;
+            return false;
+        }
+
         void Drop(string reason, long nowMs)
         {
             State = LinkState.Connecting;
             MyId = 0;
             HostId = 0;
             Roster = new List<RosterEntry>();
+            _assembler.Clear();
             Disconnected?.Invoke(reason);
         }
 

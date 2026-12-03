@@ -244,11 +244,17 @@ namespace RDR2Coop.Net
         readonly Dictionary<byte, Pending> _bySender = new Dictionary<byte, Pending>();
         readonly Dictionary<byte, uint> _lastDone = new Dictionary<byte, uint>();
 
+        const uint SeqResetGap = 100;   // sender restarted (e.g. crash/rejoin with same id): seq jumped back well past normal reordering
+
         public bool Add(byte from, WorldSnapshot part, out WorldSnapshot whole)
         {
             whole = default(WorldSnapshot);
             if (part.PartCount == 0 || part.Part >= part.PartCount) return false;
-            if (_lastDone.TryGetValue(from, out var done) && part.Seq <= done) return false;
+            if (_lastDone.TryGetValue(from, out var done) && part.Seq <= done)
+            {
+                if (done - part.Seq > SeqResetGap) { _lastDone.Remove(from); _bySender.Remove(from); }
+                else return false;
+            }
             if (!_bySender.TryGetValue(from, out var p) || part.Seq > p.Seq)
                 _bySender[from] = p = new Pending { Seq = part.Seq, Parts = new WorldSnapshot[part.PartCount] };
             else if (part.Seq < p.Seq || p.Parts.Length != part.PartCount) return false;
@@ -277,6 +283,12 @@ namespace RDR2Coop.Net
         {
             _bySender.Remove(from);
             _lastDone.Remove(from);
+        }
+
+        public void Clear()
+        {
+            _bySender.Clear();
+            _lastDone.Clear();
         }
     }
 
