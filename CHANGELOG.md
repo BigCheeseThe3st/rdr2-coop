@@ -3,6 +3,24 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
+Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
+game yet: please send logs (and #bug-reports) if anything is off.
+- Guests now get up to 192 of the host's NPCs (was 48), from up to 424 m away
+  (was 120 m): in a big shootout or a busy town the guest sees every enemy, not
+  only the nearest 48. Uses more upload for the host (about 4x in a big fight).
+  Ideas from a community fork.
+- Mission enemies fight guests too: a story mission's enemies (and its people
+  who dislike you) attack the guest on the guest's screen before the fight
+  reaches them, so guests can take part in mission gunfights. Mission allies
+  never turn on guests. NPCs in a fight are sent first.
+- A body that's dead in the host's game no longer jumps back up on the guest's
+  screen when the host's game reports it alive for a single moment; it needs
+  two readings in a row.
+- Pause: ANY player's pause menu now pauses every game ("<name> paused the
+  game"), not only the host's. Players on 0.9.0 still only follow the host's.
+  [Gameplay] HostPauseForAll=No (or F10 > Settings) turns it off for you.
+
 ## 0.9.0 (stable, 3 Dec 2026) - protocol 14
 The betas 0.9.0-beta.8.6 to 8.14 as the new stable version. New for stable players:
 - Join without port forwarding: friends can join a host whose router has no UPnP or whose

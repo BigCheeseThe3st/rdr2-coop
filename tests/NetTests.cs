@@ -33,7 +33,7 @@ static class NetTests
         Run("ini reader handles the shipped settings file", IniShippedFile);
         Run("settings typos in Port/Server are refused, not a crash at start", UsableSettings);
         Run("world snapshot round trip, compact encoding precision", WorldRoundTrip);
-        Run("oversized world snapshot is cut to 48", WorldCapped);
+        Run("oversized world snapshot is cut to 192", WorldCapped);
         Run("48 NPCs + 16 vehicles split into packets under the budget", WorldSplitsAcrossPackets);
         Run("far-apart areas split by origin range", WorldFarApartSplits);
         Run("trains round trip with NPCs and vehicles", TrainsRoundTrip);
@@ -2286,8 +2286,9 @@ static class NetTests
     static void WorldCapped()
     {
         var list = new System.Collections.Generic.List<EntityState>();
-        for (ushort i = 1; i <= 70; i++) list.Add(Ent(i, i));
-        Check(Wire(new WorldSnapshot { Seq = 1, Entities = list }, out _).Entities.Count == 48, "capped at 48");
+        for (ushort i = 1; i <= 230; i++) list.Add(Ent(i, i));
+        Check(Wire(new WorldSnapshot { Seq = 1, Entities = list }, out var parts).Entities.Count == WorldSnapshot.MaxEntities, "capped at " + WorldSnapshot.MaxEntities);
+        Check(parts.Count <= WorldSnapshot.MaxParts, "a full snapshot fits the part limit: " + parts.Count);
     }
 
     static void WorldSplitsAcrossPackets()
@@ -2637,7 +2638,7 @@ static class NetTests
 
     static void SelectorPicks()
     {
-        var all = new[] { C(1, 50), C(2, 10), C(3, 200), C(4, 30, mount: 5), C(5, 31), C(6, 5) };
+        var all = new[] { C(1, 50), C(2, 10), C(3, 500), C(4, 30, mount: 5), C(5, 31), C(6, 5) };
         var origin = new[] { new Vec3(0, 0, 0) };
         var p = EntitySelector.Pick(all, origin, 24);
         Check(string.Join(",", p) == "6,2,5,4,1", "order: " + string.Join(",", p));

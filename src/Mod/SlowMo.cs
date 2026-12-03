@@ -14,10 +14,12 @@ namespace RDR2Coop.Mod
     static class SlowMo
     {
         public static bool On = true;
-        public static bool HostPause = true;   // [Gameplay] HostPauseForAll (Takeo's idea, 2 Dec 2026): the host's pause menu pauses every game
+        public static bool HostPause = true;   // [Gameplay] HostPauseForAll (Takeo's idea, 2 Dec 2026; any player's since 0.9.1-beta.1): a pause menu pauses every game
         const int PauseEveryMs = 1000, PauseLapseMs = 3000;
-        static long _hostPausedAt = -1, _pauseSentAt;
+        static readonly System.Collections.Generic.Dictionary<byte, long> _pausedAt = new System.Collections.Generic.Dictionary<byte, long>();   // player -> their last "1"
+        static long _pauseSentAt;
         static bool _pauseSent, _pausedByHost;
+        static string _pauseLine = "";
         const float DeadEyeScale = 0.35f;   // shortcut: Dead Eye's pace when our frame times can't show it; tune from logs
         const int MaxLogged = 400;
         static readonly SlowMoShare _share = new SlowMoShare();
@@ -32,11 +34,11 @@ namespace RDR2Coop.Mod
 
         public static void OnNotice(byte from, string text, long now) { if (On) _share.OnNotice(from, text, now); }
 
-        // The host's "1" while its pause menu is open (every second), "0" when it closes.
+        // A player's "1" while their pause menu is open (every second), "0" when it closes.
         public static void OnPause(byte from, string text, ServerLink link, long now)
         {
-            if (!HostPause || from != link.HostId || link.IAmHost) return;
-            _hostPausedAt = (text ?? "").StartsWith("1") ? now : -1;
+            if (!HostPause || from == link.MyId) return;
+            if ((text ?? "").StartsWith("1")) _pausedAt[from] = now; else _pausedAt.Remove(from);
         }
 
         public static void Tick(ServerLink link, long now)
@@ -92,32 +94,41 @@ namespace RDR2Coop.Mod
         static void Pause(ServerLink link, long now)
         {
             bool connected = link.State == LinkState.Connected && link.Roster.Count > 1;
-            if (connected && link.IAmHost)
+            if (connected)
             {
                 bool paused = HUD.IS_PAUSE_MENU_ACTIVE();
                 if (paused && (!_pauseSent || now - _pauseSentAt >= PauseEveryMs))
                 {
-                    if (!_pauseSent) Log("the host (us) paused: every player's game pauses");
+                    if (!_pauseSent) Log("we paused: every player's game pauses");
                     link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "1");
                     _pauseSent = true; _pauseSentAt = now;
                 }
-                else if (!paused && _pauseSent) { Log("the host (us) is back: every game runs again"); link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0"); _pauseSent = false; }
+                else if (!paused && _pauseSent) { Log("we're back: every game runs again"); link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0"); _pauseSent = false; }
             }
-            else _pauseSent = false;
+            else { _pauseSent = false; _pausedAt.Clear(); }
 
-            bool pause = connected && !link.IAmHost && _hostPausedAt >= 0 && now - _hostPausedAt <= PauseLapseMs && !HUD.IS_PAUSE_MENU_ACTIVE();
+            foreach (var gone in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(_pausedAt, kv => now - kv.Value > PauseLapseMs)))
+            {
+                _pausedAt.Remove(gone.Key);   // no word for 3 s (left, crashed): stops pausing us
+                Log("no word from a pausing player for 3 s");
+            }
+            bool pause = connected && _pausedAt.Count > 0 && !HUD.IS_PAUSE_MENU_ACTIVE();
             if (pause)
             {
-                if (!_pausedByHost) Log("the host paused the game: ours pauses too");
+                if (!_pausedByHost)
+                {
+                    byte who = System.Linq.Enumerable.First(_pausedAt.Keys);
+                    _pauseLine = (who == link.HostId ? "The host" : link.NameOf(who)) + " paused the game";
+                    Log("a player paused the game: ours pauses too");
+                }
                 _pausedByHost = true;
                 MISC.SET_TIME_SCALE(0f);
-                const string line = "The host paused the game";
-                Ui.Text(line, 0.5f - line.Length * 0.00875f * 0.55f, 0.45f, 0.55f, Color.FromArgb(255, 235, 225, 200));
+                Ui.Text(_pauseLine, 0.5f - _pauseLine.Length * 0.00875f * 0.55f, 0.45f, 0.55f, Color.FromArgb(255, 235, 225, 200));
             }
             else if (_pausedByHost)
             {
-                Log(_hostPausedAt < 0 ? "the host is back: ours runs again" : "no word from the host for 3 s: ours runs again");
-                _pausedByHost = false; _hostPausedAt = -1;
+                Log("everyone's back: ours runs again");
+                _pausedByHost = false;
                 MISC.SET_TIME_SCALE(1f);
                 _applied = 1f;
             }

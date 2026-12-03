@@ -77,7 +77,7 @@ namespace RDR2Coop.Net
 
     public static class EntitySelector
     {
-        public const float Radius = 120f;
+        public const float Radius = 424f;   // 120 m until 0.9.1-beta.1
         public const float DeadRadius = 50f;
         public const float KeyRadius = 300f;
 

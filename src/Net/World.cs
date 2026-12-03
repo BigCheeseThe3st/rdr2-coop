@@ -224,7 +224,7 @@ namespace RDR2Coop.Net
         public List<EntityState> Entities;
         public List<VehicleState> Vehicles;
         public List<TrainState> Trains;
-        public const int MaxEntities = 48;
+        public const int MaxEntities = 192;   // 48 until 0.9.1-beta.1: a big gunfight now reaches the guests whole
         public const int MaxParts = 16;   // more than a full snapshot ever needs
         public const int MaxVehicles = 16;
         public const int MaxTrains = 4;
