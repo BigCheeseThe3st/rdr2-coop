@@ -168,6 +168,14 @@ IN GAME
   T opens the chat: type a message and press Enter, and everyone in the
   session sees it for 10 seconds (partners need 0.8.0 too; [Keys] Chat= in
   RDR2Coop.ini changes the key).
+  Name tags (new, not yet tried in game): your partners' names float over them
+  in the game's own lettering, with their honor after the name ("Pete - High
+  honor"). Hold aim at a partner with your hands empty and the game's lock-on
+  prompt names them too; with enRage on the host, its people are named that
+  way as well, and guests see under their names whose nemesis they are, their
+  rank and their traits (F11 lists the traits too). NativeNameTags,
+  HonorOnTags, LockOnNames (under [Visuals]) and GuestNemesisTraits (under
+  [Gameplay]) in RDR2Coop.ini turn each off.
   Next to a partner on their horse, F (the mount button) sits you behind them;
   dismount to get off. RideDouble= under [Keys] gives it a key of its own.
 

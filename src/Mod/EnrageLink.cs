@@ -1,7 +1,9 @@
 // enRage (with its unofficial co-op patch) in the host's game talks to the
 // other players through us: its news and grudge notices are queued in the
 // script domain and sent to the right player, and a guest's F11 asks the
-// host's enRage which nemeses hold a grudge against them.
+// host's enRage which nemeses hold a grudge against them. With [Gameplay] GuestNemesisTraits
+// the copies' name tags get a second line (whose nemesis, rank, traits: notice NemesisTags,
+// src/Net/NemesisTag.cs, traits from EnrageTraits) and the F11 list each nemesis's traits.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -23,6 +25,8 @@ namespace RDR2Coop.Mod
         long _panelUntil;
         Dictionary<ushort, string> _names = new Dictionary<ushort, string>();
         byte _namesFrom;
+        Dictionary<ushort, NemesisTag.Entry> _tags = new Dictionary<ushort, NemesisTag.Entry>();
+        byte _tagsFrom;
 
         public EnrageLink()
         {
@@ -37,26 +41,70 @@ namespace RDR2Coop.Mod
         /// <summary>enRage is installed here but stopped while we're a guest (EnrageGuest): F11 asks the host's.</summary>
         public static bool StoppedForGuest { get; set; }
 
-        // Name tags over the copies of the area owner's named NPCs.
+        // Name tags over the copies of the area owner's named NPCs; with GuestNemesisTraits a second line (whose
+        // nemesis, rank, traits), and with LockOnNames the name on the game's lock-on prompt too.
         public void DrawNames(byte owner, Func<ushort, int> handleOf)
         {
             if (owner != _namesFrom || _names.Count == 0) return;
             var me = RDR2.Game.Player.Character.Position;
+            bool tags = Sync.GuestNemesisTraits && owner == _tagsFrom;
             foreach (var kv in _names)
             {
                 int h = handleOf(kv.Key);
                 if (h == 0) continue;
+                LockOnNames.Name(h, NameTag.Clean(kv.Value));
                 var at = Peds.Position(h);
                 if (at.DistanceTo(me) > 30f || !RDR2.Native.ENTITY.IS_ENTITY_ON_SCREEN(h)) continue;
-                DrawTag(kv.Value, at + new RDR2.Math.Vector3(0f, 0f, 1.1f));
+                DrawTag(kv.Value, tags && _tags.TryGetValue(kv.Key, out var t) ? NemesisTag.Line(t) : null, at + new RDR2.Math.Vector3(0f, 0f, 1.1f));
             }
         }
 
-        static unsafe void DrawTag(string text, RDR2.Math.Vector3 at)
+        static unsafe void DrawTag(string text, string under, RDR2.Math.Vector3 at)
         {
             float x = 0f, y = 0f;
             if (!RDR2.Native.GRAPHICS.GET_SCREEN_COORD_FROM_WORLD_COORD(at, &x, &y)) return;
-            Ui.Text(text, x - text.Length * 0.0028f, y, 0.32f, Color.FromArgb(235, 240, 225, 200));   // roughly centred over them
+            Ui.Tag(text, x, y, 0.32f, Color.FromArgb(235, 240, 225, 200));   // roughly centred over them
+            if (!string.IsNullOrEmpty(under)) Ui.Tag(under, x, y + 0.028f, 0.25f, Color.FromArgb(225, 225, 170, 120));
+        }
+
+        // The tags and traits for the copies (owner side, from OwnedWorld.SendNames every 3 s): sent when they change,
+        // and every 15 s for partners who joined since. Each player's nemesis lines are asked of enRage every 10 s.
+        public struct Named { public ushort Id; public int Handle; public string Name; }
+        static string _tagsSent = "";
+        static long _tagsSentMs, _listsMs = long.MinValue / 2;
+        static List<KeyValuePair<string, string[]>> _lists = new List<KeyValuePair<string, string[]>>();
+
+        public static void SendTags(ServerLink link, List<Named> named, long now)
+        {
+            if (!Sync.GuestNemesisTraits) return;
+            var listFor = AppDomain.CurrentDomain.GetData(ListKey) as Func<string, string[]>;
+            if (listFor != null && now - _listsMs > 10000)
+            {
+                _listsMs = now;
+                var lists = new List<KeyValuePair<string, string[]>>();
+                foreach (var p in link.Roster)
+                {
+                    try { lists.Add(new KeyValuePair<string, string[]>(p.Name, listFor(p.Name) ?? new string[0])); }
+                    catch (Exception) { }   // enRage's answer for one player: the others still count
+                }
+                _lists = lists;
+            }
+            var people = new List<KeyValuePair<ushort, NemesisTag.Entry>>();
+            foreach (var n in named)
+            {
+                string tag = NemesisTag.TagFor(n.Name, _lists);
+                var e = EnrageTraits.ForPed(n.Handle, now) ?? EnrageTraits.ForLine(n.Name, now);
+                string more = e?.Tag ?? "";
+                if (tag.Contains(", rank "))   // the list's rank wins over a rank enRage's record shows
+                    more = string.Join(", ", more.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0 && !x.StartsWith("rank ", StringComparison.OrdinalIgnoreCase)));
+                tag = string.Join(", ", new[] { tag, more }.Where(x => !string.IsNullOrEmpty(x)));
+                people.Add(new KeyValuePair<ushort, NemesisTag.Entry>(n.Id, new NemesisTag.Entry { Tag = tag, Traits = e?.Traits ?? new string[0] }));
+            }
+            string text = NemesisTag.Encode(people);
+            if (text == _tagsSent && (text.Length == 0 || now - _tagsSentMs < 15000)) return;
+            _tagsSent = text;
+            _tagsSentMs = now;
+            link.SendNotice(Protocol.Broadcast, NoticeKind.NemesisTags, text);
         }
 
         public void Tick(ServerLink link, bool downed, long now)
@@ -86,6 +134,7 @@ namespace RDR2Coop.Mod
                     string[] lines = list == null ? new[] { "enRage (with the co-op patch) isn't running in the host's game." }
                                                   : list(link.NameOf(from));
                     if (lines.Length == 0) lines = new[] { "No nemesis holds a grudge against you yet." };
+                    else if (list != null && Sync.GuestNemesisTraits) lines = WithTraits(lines, now);
                     link.SendNotice(from, NoticeKind.Nemeses, string.Join("\n", lines));
                     break;
                 case NoticeKind.Encounter when from == link.HostId:   // a nemesis comes for us out here
@@ -100,6 +149,10 @@ namespace RDR2Coop.Mod
                         .Select(l => (ok: ushort.TryParse(l.Substring(0, l.IndexOf('=')), out ushort id), id, name: l.Substring(l.IndexOf('=') + 1)))
                         .Where(t => t.ok).GroupBy(t => t.id).ToDictionary(g => g.Key, g => g.First().name);
                     break;
+                case NoticeKind.NemesisTags:
+                    _tagsFrom = from;
+                    _tags = NemesisTag.Parse(m.Text);
+                    break;
                 case NoticeKind.Nemeses when from == link.HostId:
                     _panel = new[] { "Your nemeses (in " + link.NameOf(from) + "'s enRage world)" }.Concat(m.Text.Split('\n')).ToArray();
                     _panelUntil = now + PanelMs;
@@ -107,7 +160,33 @@ namespace RDR2Coop.Mod
             }
         }
 
-        public void Clear() => _far.Clear();
+        public void Clear()
+        {
+            _far.Clear();
+            _tags = new Dictionary<ushort, NemesisTag.Entry>();
+            _tagsSent = "";
+            EnrageTraits.Clear();
+        }
+
+        // A guest's F11 list from our enRage, each nemesis followed by his traits (when enRage's own records show
+        // them), kept under a notice's size: traits are left out before the list itself is ever cut.
+        static string[] WithTraits(string[] lines, long now)
+        {
+            int budget = NoticeMsg.MaxBytes - System.Text.Encoding.UTF8.GetByteCount(string.Join("\n", lines));
+            var result = new List<string>();
+            foreach (var l in lines)
+            {
+                result.Add(l);
+                var e = EnrageTraits.ForLine(l, now);
+                if (e == null || e.Value.Traits.Length == 0) continue;
+                string t = "    " + NemesisTag.Line(new NemesisTag.Entry { Tag = "", Traits = e.Value.Traits });
+                int n = System.Text.Encoding.UTF8.GetByteCount(t) + 1;
+                if (n > budget) continue;
+                budget -= n;
+                result.Add(t);
+            }
+            return result.ToArray();
+        }
 
         // Guest's key: ask the host's enRage. False when enRage runs here.
         public bool RequestList(ServerLink link)

@@ -24,6 +24,7 @@ namespace RDR2Coop.Mod
         const int LookMs = 200;
         static readonly Random Rng = new Random();
         static int _standIn;   // the other's stand-in, made targetable while we duel (0: none)
+        public static int StandIn => _standIn;
         static long _lookedMs = -LookMs;
         static bool _wasShooting, _logged;
 

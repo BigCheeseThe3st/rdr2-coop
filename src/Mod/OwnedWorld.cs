@@ -228,12 +228,16 @@ namespace RDR2Coop.Mod
             _lastNamesMs = now;
             if (!(AppDomain.CurrentDomain.GetData("rdr2coop.nameOf") is Func<int, string> nameOf)) return;
             var lines = new List<string>();
+            var named = new List<EnrageLink.Named>();
             for (int i = 0; i < states.Count && i < handles.Count; i++)
             {
                 if (states[i].Dead) continue;
                 string n = nameOf(handles[i]);
-                if (!string.IsNullOrEmpty(n)) lines.Add(states[i].Id + "=" + n.Replace("\n", " "));
+                if (string.IsNullOrEmpty(n)) continue;
+                lines.Add(states[i].Id + "=" + n.Replace("\n", " "));
+                named.Add(new EnrageLink.Named { Id = states[i].Id, Handle = handles[i], Name = n });
             }
+            EnrageLink.SendTags(link, named, now);   // [Gameplay] GuestNemesisTraits: the tags and traits as well
             string text = string.Join("\n", lines);
             if (text == _namesSent) return;
             _namesSent = text;

@@ -61,6 +61,32 @@ namespace RDR2Coop.Mod
             Function.Call(BgDisplayText, new InputArgument(s), x, y);
         }
 
+        // A tag over someone's head ([Visuals] NativeNameTags): the game's body font with a soft dark shadow, the way the
+        // game letters its own overhead text, centred on x (a width guess: the game has no text-width native for this).
+        // No: the plain font, as before.
+        public static void Tag(string text, float x, float y, float scale, Color c)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            float w = text.Length * (Visuals.NativeNameTags ? 0.0080f : 0.00875f) * scale;
+            if (!Visuals.NativeNameTags) { Text(text, x - w, y, scale, c); return; }
+            float o = 0.0012f * scale / 0.4f;
+            Text(text, x - w + o, y + o * 1.6f, scale, Color.FromArgb(c.A * 3 / 5, 0, 0, 0), BodyFont);
+            Text(text, x - w, y, scale, c, BodyFont);
+        }
+
+        // Strings a native keeps after the call (a ped's prompt name): never freed, one copy each; past 512 none.
+        static readonly Dictionary<string, IntPtr> Kept = new Dictionary<string, IntPtr>();
+        public static IntPtr Keep(string s)
+        {
+            if (Kept.TryGetValue(s, out var p)) return p;
+            if (Kept.Count >= 512) return IntPtr.Zero;
+            var bytes = Encoding.UTF8.GetBytes(s + "\0");
+            p = Marshal.AllocHGlobal(bytes.Length);
+            Marshal.Copy(bytes, 0, p, bytes.Length);
+            Kept[s] = p;
+            return p;
+        }
+
         // Inside Centered(), the 1280x720 grid is a 16:9 area in the middle of a wider screen (an ultrawide one stretched
         // the co-op menu across all of it); outside it, the grid is the whole screen as before.
         static float _k = 1f;

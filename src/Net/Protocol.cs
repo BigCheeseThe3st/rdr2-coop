@@ -133,7 +133,12 @@ namespace RDR2Coop.Net
         // Shared slow motion: one player's Dead Eye or weapon wheel slows every game (2 Dec 2026, src/Net/SlowMoShare.cs).
         SlowMo = 27,
         // The host's pause menu pauses every game: "1" every second while open, "0" when closed (Takeo, 2 Dec 2026).
-        Pause = 28 }
+        Pause = 28,
+        // 40 and up: the IceMunkz community build's kinds, the same numbers here so the two agree.
+        // A player's own news for partners' name tags, now "honor=<value>" every 10 s (src/Net/Honor.cs).
+        PlayerInfo = 51,
+        // The area owner's enRage tags and traits for the copies of its named people (src/Net/NemesisTag.cs).
+        NemesisTags = 52 }
 
     public struct NoticeMsg
     {

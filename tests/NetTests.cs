@@ -22,6 +22,8 @@ static class NetTests
         Run("long names are cut to 32 bytes", LongNames);
         Run("party list: compass, distance, health, states, hostile names", PartyListLines);
         Run("name tags: ~codes~ out, long names cut, smaller further away", NameTagText);
+        Run("honor on name tags: the game's 16 steps, labels, the notice round trip, junk refused", HonorOnTags);
+        Run("nemesis tags: round trip, cleaned, under a notice's size, ranks and whose nemesis from enRage's lines", NemesisTags);
         Run("interpolates between snapshots", InterpolatesMidpoint);
         Run("heading blends the short way round", HeadingWrap);
         Run("stale and duplicate snapshots are dropped", DropsStale);
@@ -2105,6 +2107,60 @@ static class NetTests
         Check(NameTag.Scale(0) == 0.40f && NameTag.Scale(5000) == 0.24f, "size clamped near and far");
         Near(NameTag.Scale(NameTag.Range), 0.24f, "smallest at the range", 0.001f);
         Check(NameTag.Scale(10) > NameTag.Scale(20) && NameTag.Scale(20) > NameTag.Scale(30), "smaller further away");
+    }
+
+    static void HonorOnTags()
+    {
+        // The game's own steps (event_area_appleseed_stg4 func_1022): 1 at -320 or less, 8 just below 0, 9 for 0..79, 16 at 320 up.
+        Check(Honor.Rank(-1000) == 1 && Honor.Rank(-320) == 1 && Honor.Rank(-319) == 2 && Honor.Rank(-80) == 7, "the low end");
+        Check(Honor.Rank(-79) == 8 && Honor.Rank(-1) == 8 && Honor.Rank(0) == 9 && Honor.Rank(40) == 9 && Honor.Rank(79) == 9, "the middle");
+        Check(Honor.Rank(80) == 10 && Honor.Rank(279) == 14 && Honor.Rank(280) == 15 && Honor.Rank(320) == 16 && Honor.Rank(5000) == 16, "the high end");
+        for (int raw = -400; raw <= 400; raw++) Check(Honor.Rank(raw) <= Honor.Rank(raw + 1), "never lower for more honor: " + raw);
+        Check(Honor.Label(16) == "High honor" && Honor.Label(11) == "Good honor" && Honor.Label(9) == "Neutral honor"
+              && Honor.Label(6) == "Poor honor" && Honor.Label(1) == "Low honor", "labels");
+        Check(Honor.TryParse(Honor.Wire(-123), out int raw2) && raw2 == -123, "round trip");
+        Check(Honor.Wire(999999) == "honor=10000", "a junk value is clamped when sent");
+        Check(!Honor.TryParse("honor=99999", out _) && !Honor.TryParse("honor=abc", out _) && !Honor.TryParse("", out _) && !Honor.TryParse(null, out _), "junk refused");
+        Check(Honor.TryParse("bounty=5\nhonor=200", out int raw3) && raw3 == 200, "a later build's other fields are skipped");
+        Check(!Honor.TryParse("posse=Bob", out _), "no honor in it: nothing");
+    }
+
+    static void NemesisTags()
+    {
+        var people = new[]
+        {
+            new System.Collections.Generic.KeyValuePair<ushort, NemesisTag.Entry>(7, new NemesisTag.Entry { Tag = "Nemesis of Bob, rank 3", Traits = new[] { "Hot headed", "Drunk", "Drunk" } }),
+            new System.Collections.Generic.KeyValuePair<ushort, NemesisTag.Entry>(9, new NemesisTag.Entry { Tag = "~r~Odd|tag\nhere", Traits = new[] { "a,b", "", "x=y" } }),
+            new System.Collections.Generic.KeyValuePair<ushort, NemesisTag.Entry>(11, new NemesisTag.Entry { Tag = "", Traits = new string[0] }),
+        };
+        string text = NemesisTag.Encode(people);
+        var back = NemesisTag.Parse(text);
+        Check(back.Count == 2 && !back.ContainsKey(11), "nothing to say about 11: left out");
+        Check(back[7].Tag == "Nemesis of Bob, rank 3" && back[7].Traits.SequenceEqual(new[] { "Hot headed", "Drunk" }), "tag keeps its comma; a repeated trait once");
+        Check(back[9].Tag == "Odd tag here" && back[9].Traits.SequenceEqual(new[] { "a b", "x y" }), "codes, separators and line breaks out: " + back[9].Tag + " / " + string.Join(";", back[9].Traits));
+        Check(NemesisTag.Line(back[7]) == "Nemesis of Bob, rank 3 - Hot headed, Drunk", "the line under the name: " + NemesisTag.Line(back[7]));
+        Check(NemesisTag.Line(new NemesisTag.Entry { Tag = "", Traits = new[] { "Drunk" } }) == "Drunk" && NemesisTag.Line(new NemesisTag.Entry { Tag = "T" }) == "T", "tag or traits alone");
+        Check(NemesisTag.Line(new NemesisTag.Entry { Tag = new string('t', 60), Traits = Enumerable.Repeat(new string('x', 24), 6).ToArray() }).Length == NemesisTag.MaxLine, "a long line is cut");
+        Check(NemesisTag.Parse("junk\n=x|y\n70000=a|b\n5=|\n5=first|\n5=second|").Count == 1 && NemesisTag.Parse("5=first|\n5=second|")[5].Tag == "first", "bad lines skipped, the first for an id wins");
+
+        var many = Enumerable.Range(1, 200).Select(i => new System.Collections.Generic.KeyValuePair<ushort, NemesisTag.Entry>((ushort)i,
+            new NemesisTag.Entry { Tag = "Nemesis of Somebody, rank 9", Traits = new[] { "Hot headed", "Sharpshooter" } }));
+        string big = NemesisTag.Encode(many);
+        Check(System.Text.Encoding.UTF8.GetByteCount(big) <= NoticeMsg.MaxBytes && NemesisTag.Parse(big).Count > 10, "kept under a notice's size, whole lines only");
+
+        Check(NemesisTag.RankIn("RANK 4 Bill Pike - hates you") == 4 && NemesisTag.RankIn("Bill Pike (rank 12)") == 12 && NemesisTag.RankIn("Bill Pike") == 0
+              && NemesisTag.RankIn("Frank Ranking 5") == 0, "ranks read from enRage's lines");
+        var lists = new[]
+        {
+            new System.Collections.Generic.KeyValuePair<string, string[]>("Bob", new[] { "RANK 3 Bill Pike", "Jo Lee (rank 1)" }),
+            new System.Collections.Generic.KeyValuePair<string, string[]>("Ann", new[] { "Bill Pike (rank 5)" }),
+            new System.Collections.Generic.KeyValuePair<string, string[]>("Cy", null),
+        };
+        Check(NemesisTag.TagFor("Bill Pike", lists) == "Nemesis of Bob & Ann, rank 5", "on two lists: both, the higher rank: " + NemesisTag.TagFor("Bill Pike", lists));
+        Check(NemesisTag.TagFor("jo lee", lists) == "Nemesis of Bob, rank 1", "case ignored");
+        Check(NemesisTag.TagFor("Bill", lists) == "Nemesis of Bob & Ann, rank 5", "a first name matches as a whole word");
+        Check(NemesisTag.TagFor("Pik", lists) == "" && NemesisTag.TagFor("Al", lists) == "" && NemesisTag.TagFor("Sam Hill", lists) == "" && NemesisTag.TagFor("Bill Pike", null) == "",
+              "part of a word, a very short name, nobody's nemesis, no lists: no tag");
     }
 
     // ---- interpolation ----

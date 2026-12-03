@@ -12,6 +12,9 @@ namespace RDR2Coop.Mod
         public static bool Stance = true;     // crouching, jumping, climbing, swimming, falling
         public static bool Carrying = true;   // bodies, hogtied people, pelts and carcasses they carry
         public static bool Names = true;      // their name over their head
+        public static bool NativeNameTags = true;   // name tags in the game's own font with a shadow (No: the plain font, as before)
+        public static bool HonorOnTags = true;      // a partner's honor after their name (sent by their game, notice PlayerInfo)
+        public static bool LockOnNames = true;      // locking on shows the game's own name prompt: partners' names, enRage's names
         public static bool Wear = true;       // wet, dirty or bloody clothes
         public static bool Emotes = true;     // emotes, sitting and other actions
         public static bool GameFont = true;   // the co-op menu in the game's own fonts (No: the plain font; a translation mod can blank them)
@@ -19,7 +22,9 @@ namespace RDR2Coop.Mod
         public static void Load(Ini ini)
         {
             Aiming = On(ini, "Aiming"); Horses = On(ini, "Horses"); Stance = On(ini, "Stance");
-            Carrying = On(ini, "Carrying"); Names = On(ini, "Names"); Wear = On(ini, "Wear"); Emotes = On(ini, "Emotes");
+            Carrying = On(ini, "Carrying"); Names = On(ini, "Names");
+            NativeNameTags = On(ini, "NativeNameTags"); HonorOnTags = On(ini, "HonorOnTags"); LockOnNames = On(ini, "LockOnNames");
+            Wear = On(ini, "Wear"); Emotes = On(ini, "Emotes");
             // True/False like enRage's own GameFont (players copy that line); No and 0 count as False too.
             var font = ini.Get("Visuals", "GameFont", "True").Trim().ToLowerInvariant();
             GameFont = !(font.StartsWith("f") || font.StartsWith("n") || font == "0");
@@ -45,6 +50,7 @@ namespace RDR2Coop.Mod
         public static bool Brawling = true;      // an NPC brawling with a player brawls with them in every game (0.9.0-beta.8.7)
         public static bool Lasso = true;         // lassoed NPCs show on the rope, and a guest's lasso catches the real NPC (0.9.0-beta.8.7)
         public static bool Talk = true;          // greet / antagonize / defuse reach the owner's real NPC (0.9.0-beta.8.7)
+        public static bool GuestNemesisTraits = true;   // the full enRage tag and traits over copies of the host's named people, and in F11 (src/Net/NemesisTag.cs)
 
         public static void Load(Ini ini)
         {
@@ -57,7 +63,7 @@ namespace RDR2Coop.Mod
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
             CompanionPlay = ini.Get("Gameplay", "CompanionPlay", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for (8.8)
             EntityMigration = ini.Get("Gameplay", "EntityMigration", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
-            Brawling = On(ini, "Brawling"); Lasso = On(ini, "Lasso"); Talk = On(ini, "Talk");
+            Brawling = On(ini, "Brawling"); Lasso = On(ini, "Lasso"); Talk = On(ini, "Talk"); GuestNemesisTraits = On(ini, "GuestNemesisTraits");
             ServerLink.ForceRelay = ini.Get("Testing", "JoinVia", "").Trim().Equals("relay", StringComparison.OrdinalIgnoreCase);
             Puppet.CarrySteer = ini.Get("Testing", "RideDoubleSteer", "rider").Trim().ToLowerInvariant();   // a stand-in's horse with our player behind: rider | horse | none
             Puppet.CarryGroup = ini.Get("Testing", "RideDoubleGroup", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);

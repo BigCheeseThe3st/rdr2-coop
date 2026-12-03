@@ -99,6 +99,7 @@ namespace RDR2Coop.Mod
         readonly MissionCompanion _companions = new MissionCompanion();   // guests play the mission's companions on the host's screen
         readonly Chat _chat = new Chat();
         readonly EnrageLink _enrage = new EnrageLink();   // run from the tick: waiting inside a key handler isn't safe
+        readonly HonorShare _honor = new HonorShare();    // partners' honor on their name tags ([Visuals] HonorOnTags)
         readonly EnvSync _env = new EnvSync();
         readonly PartyList _partyList = new PartyList();
         readonly Scoreboard _scoreboard = new Scoreboard();   // the session's kills, downs, revives, winnings, contest wins
@@ -378,6 +379,7 @@ namespace RDR2Coop.Mod
             _link.NoticeReceived += (from, n) =>
             {
                 if (n.Kind == NoticeKind.Chat) { _chat.OnNotice(from, n, _link, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.PlayerInfo) { _honor.OnNotice(from, n.Text); return; }
                 if (n.Kind == NoticeKind.Clock) { if (from == _link.HostId && !_link.IAmHost) _env.OnClock(n.Text, _owner == _link.HostId); return; }
                 if (n.Kind == NoticeKind.Waypoint) { _waypoints.OnNotice(from, n.Text, _link); return; }
                 if (n.Kind == NoticeKind.Explosion) { _explosions.OnNotice(from, n.Text, _clock.ElapsedMilliseconds); return; }
@@ -476,6 +478,8 @@ namespace RDR2Coop.Mod
             _assist.Clear();
             _ride.Clear();
             _enrage.Clear();
+            _honor.Clear();
+            LockOnNames.Clear();
             _waypoints.Clear();
             _explosions.Clear();
             _law.Clear();
@@ -578,6 +582,7 @@ namespace RDR2Coop.Mod
                 _owned.DropGuest(id, _clock.ElapsedMilliseconds);   // its migration loans end (its mirror's Clear hands the peds back)
                 _remotes[id].Puppet?.Delete();
                 Blips.Remove(ref _remotes[id].FarBlip);
+                _honor.Forget(id);
                 _remotes.Remove(id);
             }
             _waypoints.OnRoster(ids);
@@ -945,7 +950,12 @@ namespace RDR2Coop.Mod
             _enrage.Tick(_link, _down.IsDown, now);
             if (bubble) { if (_linked.Contains(_link.HostId) && !TableGames.Busy) _enrage.DrawNames(_link.HostId, BubbleMirror(_link.HostId).HandleOf); }
             else if (owner != myId && !TableGames.Busy) _enrage.DrawNames(owner, _mirror.HandleOf);
-            if (Visuals.Names && !TableGames.Busy && !Cutscenes.Playing) NameTags.Draw(puppets, _link.NameOf, me.Position);   // off the card game's view and cutscenes
+            if (Visuals.Names && !TableGames.Busy && !Cutscenes.Playing) NameTags.Draw(puppets, _link.NameOf, me.Position,   // off the card game's view and cutscenes
+                _honor.Of);
+            Trace("tick: honor and lock-on names");
+            _honor.Tick(_link, now);
+            LockOnNames.Puppets(puppets, _link.NameOf, me.Handle, now);
+            LockOnNames.HostTarget(now);
             Trace("tick: waypoints");
             _waypoints.Tick(_link, now);
             Trace("tick: mission assist");
@@ -1175,7 +1185,7 @@ namespace RDR2Coop.Mod
         }
 
         // The weapon in our hand (unarmed, or one in a holster, counts as none).
-        static unsafe uint WeaponInHand(int ped)
+        internal static unsafe uint WeaponInHand(int ped)
         {
             uint w = 0;
             if (!WEAPON.GET_CURRENT_PED_WEAPON(ped, &w, true, 0, false)) return 0;
