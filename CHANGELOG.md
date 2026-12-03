@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.2 (beta, 3 Dec 2026) - protocol 14
+- Same as beta.1, with more detail in the log when an NPC dies on a guest's
+  screen but not the host's (seen mostly in random encounters: robberies,
+  ambushes, prison wagons): what killed it, which game script owns it, fire,
+  vehicle, distance. A body the host's game stands back up is now logged as
+  that, not as a death. Nothing else changes; please keep sending logs.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

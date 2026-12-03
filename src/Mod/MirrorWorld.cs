@@ -240,6 +240,16 @@ namespace RDR2Coop.Mod
         // vanish ("they fall off the map") and pop up again. Its trap and tasks are set again on the next update.
         const int CorpseAliveReadings = 2;
 
+        // Beta evidence (3 Dec: copies dying on guests only, in random events, killer unknown): what killed it and where.
+        static unsafe string DeathDetail(Mirror m, EntityState e)
+        {
+            ulong* arg = stackalloc ulong[4];
+            var me = Game.Player.Character;
+            return $" [model {e.Model:X8}, cause {PED.GET_PED_CAUSE_OF_DEATH(m.Ped):X8}, script {ENTITY._GET_ENTITY_SCRIPT(m.Ped, arg):X8}, " +
+                   $"on fire {FIRE.IS_ENTITY_ON_FIRE(m.Ped)}, in vehicle {PED.IS_PED_IN_ANY_VEHICLE(m.Ped, false)}, owner action {e.Action}, " +
+                   $"hostile {(e.Flags & EntityFlags.Hostile) != 0}, {Peds.Position(m.Ped).DistanceTo(me.Position):0} m from us]";
+        }
+
         static bool Revive(Mirror m)
         {
             PED.RESURRECT_PED(m.Ped);
@@ -343,6 +353,7 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (deadHere && m.SeenDead && ++m.AliveReadings < CorpseAliveReadings) return;   // the owner's dead flag flickered: wait for a second reading
+            bool ownerRevived = deadHere && m.SeenDead;   // the owner said dead, now says alive: not a death of ours
             m.SeenDead = false;
             if (deadHere)
             {
@@ -351,8 +362,10 @@ namespace RDR2Coop.Mod
                 if (now - _deadLogMs > 1000)
                 {
                     _deadLogMs = now;
-                    string what = m.KillSentMs > 0 ? $"copy {e.Id} we killed is still alive in the owner's game after {KillWaitMs / 1000} s"
+                    string what = ownerRevived ? $"copy {e.Id} is alive again in the owner's game after it said dead"
+                                : m.KillSentMs > 0 ? $"copy {e.Id} we killed is still alive in the owner's game after {KillWaitMs / 1000} s"
                                                    : $"copy {e.Id} died in our game but not in the owner's, and not by us (source {PED.GET_PED_SOURCE_OF_DEATH(m.Ped)})";
+                    what += DeathDetail(m, e);
                     bool back = Revive(m);
                     CoopScript.Log(what + (back ? ": back on its feet where it fell" : ": the game won't revive it: removed, respawns"));
                     if (back) return;
