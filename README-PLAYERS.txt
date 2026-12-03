@@ -57,6 +57,8 @@ PLAYING TOGETHER
      in the browser; they still need your password to join. It drops off a
      few minutes after your game closes.
   If the host's game closes, the session ends for everyone until it's back.
+  Different builds: when a partner's co-op build isn't the same as yours,
+     both games say so once on screen. Update both, or some things won't work.
   Nobody can host (the router won't open the port)? Start a free dedicated
      server from the Discord (see HELP below): in #find-a-partner, open
      "Dedicated servers (start one here)", press Start a dedicated server and

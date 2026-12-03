@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("builds: told every 10 s, a differing build said once, a silent partner taken as older only while playing, short names", BuildCheckRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,32 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void BuildCheckRules()
+    {
+        var b = new BuildCheck("0.9.0-beta.8.8-community.5-test3");
+        Check(b.Mine == "0.9.0-beta.8.8-community.5-test3" && BuildCheck.Short(b.Mine) == "community.5-test3" && BuildCheck.Short("0.9.1-beta.1") == "0.9.1-beta.1", "short names");
+        Check(!b.SendDue(1, 0) && b.SendDue(2, 0) && !b.SendDue(2, 5000) && b.SendDue(2, 10_000), "sent every 10 s, only with someone here");
+        b.SendSoon();
+        Check(b.SendDue(2, 10_001), "a newcomer hears it at once");
+        Check(b.Heard(2, "Pete", "0.9.0-beta.8.8-community.5-test3") == null, "the same build: nothing");
+        string line = b.Heard(2, "Pete", "0.9.0-beta.8.8-community.5-test2");
+        Check(line != null && line.Contains("Pete has community.5-test2") && line.Contains("you have community.5-test3"), "a differing build said: " + line);
+        Check(b.Heard(2, "Pete", "0.9.0-beta.8.8-community.5-test2") == null, "said once, not every 10 s");
+        Check(b.Heard(2, "Pete", "  ") == null && BuildCheck.Clean("a<b>\nc" + new string('x', 100)).Length == BuildCheck.MaxLength, "empty ignored, text cleaned and capped");
+        var peers = new System.Collections.Generic.List<(byte, string, bool)> { (2, "Pete", true), (3, "Old", true), (4, "Loading", false) };
+        Check(b.Tick(peers, 0).Count == 0 && b.Tick(peers, BuildCheck.QuietAfterMs - 1).Count == 0, "not yet");
+        var said = b.Tick(peers, BuildCheck.QuietAfterMs);
+        Check(said.Count == 1 && said[0].Contains("Old has an older co-op build"), "a partner playing 25 s without a build: older (" + string.Join(" / ", said) + ")");
+        Check(b.Tick(peers, BuildCheck.QuietAfterMs * 3).Count == 0, "said once; a loading partner's clock doesn't run");
+        peers = new System.Collections.Generic.List<(byte, string, bool)> { (2, "Pete", true) };
+        b.Tick(peers, 100_000);
+        peers.Add((3, "Old", true));
+        b.Tick(peers, 100_001);
+        Check(b.Tick(peers, 100_001 + BuildCheck.QuietAfterMs).Count == 1, "left and came back: checked again");
+        b.Clear();
+        Check(b.Heard(2, "Pete", "0.9.0-beta.8.8-community.5-test2") != null, "a new session: said again");
+        Check((byte)NoticeKind.Build == 55, "notice kind 55");
     }
 }

@@ -118,6 +118,8 @@ namespace RDR2Coop.Mod
         string _travelName = "";
         long _lastRevivePrompt;
         bool _enrageNoticeShown;
+        readonly BuildCheck _builds = new BuildCheck(BuildInfo.Version);   // differing builds said on screen (src/Net/BuildCheck.cs)
+        long _buildTickMs;
         long _lastLookCheck;
         readonly LookSender _lookSender = new LookSender();
         int _sendEveryMs = 33, _smoothingMs = 70;
@@ -378,6 +380,7 @@ namespace RDR2Coop.Mod
             _link.NoticeReceived += (from, n) =>
             {
                 if (n.Kind == NoticeKind.Chat) { _chat.OnNotice(from, n, _link, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.Build) { string line = _builds.Heard(from, _link.NameOf(from), n.Text); if (line != null) { Say(line); Log($"build: {_link.NameOf(from)} has {BuildCheck.Clean(n.Text)}, we have {_builds.Mine}"); } return; }
                 if (n.Kind == NoticeKind.Clock) { if (from == _link.HostId && !_link.IAmHost) _env.OnClock(n.Text, _owner == _link.HostId); return; }
                 if (n.Kind == NoticeKind.Waypoint) { _waypoints.OnNotice(from, n.Text, _link); return; }
                 if (n.Kind == NoticeKind.Explosion) { _explosions.OnNotice(from, n.Text, _clock.ElapsedMilliseconds); return; }
@@ -465,6 +468,7 @@ namespace RDR2Coop.Mod
         // Everything that belonged to the session we were in.
         void ClearSession()
         {
+            _builds.Clear();
             PickList.Close();
             _missionBlock.Restore();
             _party.Leave();
@@ -581,6 +585,7 @@ namespace RDR2Coop.Mod
                 _remotes.Remove(id);
             }
             _waypoints.OnRoster(ids);
+            _builds.SendSoon();   // newcomers hear our build at once
             _tables.OnRoster(ids);
             _scoreboard.OnRoster(ids);
             _contests.OnRoster(ids, _link, _clock.ElapsedMilliseconds);
@@ -678,6 +683,14 @@ namespace RDR2Coop.Mod
             }
             Trace("tick: poll");
             _link.Poll(now);
+            if (_link.State == LinkState.Connected && now - _buildTickMs >= 1000)
+            {
+                _buildTickMs = now;
+                if (_builds.SendDue(_link.Roster.Count, now)) _link.SendNotice(Protocol.Broadcast, NoticeKind.Build, _builds.Mine);
+                var buildPeers = _link.Roster.Where(e => e.Id != _link.MyId)
+                    .Select(e => (e.Id, e.Name, _remotes.TryGetValue(e.Id, out var br) && br.HasLast && now - br.HeardMs < 3000)).ToList();
+                foreach (var line in _builds.Tick(buildPeers, now)) { Say(line); Log("build: " + line); }
+            }
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back

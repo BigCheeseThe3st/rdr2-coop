@@ -133,7 +133,11 @@ namespace RDR2Coop.Net
         // Shared slow motion: one player's Dead Eye or weapon wheel slows every game (2 Dec 2026, src/Net/SlowMoShare.cs).
         SlowMo = 27,
         // The host's pause menu pauses every game: "1" every second while open, "0" when closed (Takeo, 2 Dec 2026).
-        Pause = 28 }
+        Pause = 28,
+        // A game's co-op build (the VERSION file), to everyone every 10 s: differing builds are said on screen
+        // (src/Net/BuildCheck.cs). Older builds ignore it, and a partner who never sends one is taken as older.
+        // 55: the number the IceMunkz community build uses for it (its own kinds are 40-55), so the two agree.
+        Build = 55 }
 
     public struct NoticeMsg
     {
