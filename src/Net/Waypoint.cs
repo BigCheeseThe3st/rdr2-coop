@@ -30,7 +30,7 @@ namespace RDR2Coop.Net
         // player's own waypoint always wins), we aren't the host, and no story mission of ours
         // could be using the GPS.
         public static Vec3? Follow(bool iAmHost, Vec3? hosts, bool ownWaypoint, bool inMission) =>
-            iAmHost || ownWaypoint || inMission ? null : hosts;
+            Objectives.Route(iAmHost, ownWaypoint, inMission, null, default(Vec3), hosts);
 
         // NaN and infinity fail the range check too.
         static bool Num(string s, out float v) =>

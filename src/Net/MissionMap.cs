@@ -75,6 +75,16 @@ namespace RDR2Coop.Net
             for (int i = 0; i < s.Count; i++) yield return s.Start + i * s.Stride;
         }
 
+        /// <summary>A handle (entity or marker) from a script static, or 0 for a value that isn't one. A mission stores what
+        /// a native gave it in a whole 8-byte slot, and the game leaves leftovers in the upper half of a 4-byte answer (seen
+        /// 1 Dec in braithwaites2: its wagon marker 0x8402 held as 0x1A400008402). The script itself only ever uses the lower
+        /// half, so that's the handle; game handles are positive and well under 2^24. (From Erekle2909's fork.)</summary>
+        public static int Handle(ulong v)
+        {
+            int h = (int)(uint)v;
+            return h > 0 && h < 0x1000000 ? h : 0;
+        }
+
         /// <summary>The side a mission gives someone: Ally or Enemy when the map is sure, None when it isn't
         /// (not in the map, neutral, or a slot that changes side: the game's own relationship decides then).</summary>
         public static MissionRole Side(MissionRole r)

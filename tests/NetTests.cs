@@ -167,6 +167,8 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("mission objectives: table, picking, notice and GPS route (from Erekle2909's fork), kind 49", ObjectiveTests);
+        Run("mission card: notice round trip, cleaning, the host's stale line, the guest's title and objective once each, kind 50", MissionCardTests);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3918,127 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void ObjectiveTests()
+    {
+        var t = Objectives.Parse(new[] { "a|143?", "b|49,194+6x3?", "bad", "c|x,5+0x2,7+2x99", "d|10,10?" });
+        Func<ObjectiveSlot[], string> show = s => string.Join(",", s.Select(x => x.Index + (x.OffEntitiesOnly ? "?" : "")));
+        Check(show(t["a"]) == "143?" && show(t["b"]) == "49,194?,200?,206?" && t["c"].Length == 0 && show(t["d"]) == "10?", "table parse: " + show(t["b"]));
+        Check(Objectives.Slots("mudtown3").Any(x => x.Index == 143 && !x.OffEntitiesOnly)
+              && Objectives.Slots("mudtown3").Any(x => x.Index == 144 && x.OffEntitiesOnly)
+              && Objectives.Slots("mudtown1").Any(x => x.Index == 394 && !x.OffEntitiesOnly)
+              && Objectives.Slots("utopia2").Any(x => x.Index == 93 && !x.OffEntitiesOnly)
+              && Objectives.Slots("marston1").Any(x => x.Index == 541 && !x.OffEntitiesOnly)
+              && Objectives.Slots("marston1").Any(x => x.Index == 993 && !x.OffEntitiesOnly)
+              && Objectives.Slots("winter4").Any(x => x.Index == 237 && !x.OffEntitiesOnly)
+              && Objectives.Slots("marston5_1").Any(x => x.Index == 49)
+              && Objectives.Slots("rcm_dutch11").Length > 0,
+              "known slots incl. mudtown1, utopia2, marston1 993, winter4, and story rcm_*");
+        Check(ObjectiveData.Lines.Length == 93 && ObjectiveData.Lines.Select(l => l.Split('|')[0]).Distinct().Count() == 93, "93 missions in the table, each once");
+        var g1 = new[] { new Vec3(0, 0, 0), new Vec3(100, 0, 0) };
+        Check(!Objectives.Changed(g1, new[] { new Vec3(3, 0, 0), new Vec3(100, 4, 0) }) && Objectives.Changed(g1, new[] { new Vec3(30, 0, 0), new Vec3(100, 0, 0) })
+              && Objectives.Changed(g1, new[] { new Vec3(0, 0, 0) }), "a goal moved a little is the same goal");
+        Check(!Objectives.Changed(new[] { new Vec3(0, 0, 0) }, new[] { new Vec3(9.99f, 0, 0) })
+              && Objectives.Changed(new[] { new Vec3(0, 0, 0) }, new[] { new Vec3(10f, 0, 0) })
+              && Objectives.Changed(new[] { new Vec3(0, 0, 0) }, new[] { new Vec3(6f, 8f, 0) }), "moving-goal 10 m boundary");
+        Check(!Objectives.Changed(new[] { new Vec3(0, 0, 0) }, new[] { new Vec3(0, 0, 50) }), "2D distance: Z-only move keeps marker");
+        Check(Objectives.Changed(g1, new[] { new Vec3(100, 0, 0), new Vec3(0, 0, 0) }), "reordered goals count as changed");
+        Check(!Objectives.Changed(new Vec3[0], new Vec3[0]) && Objectives.Changed(new Vec3[0], new[] { new Vec3(1, 0, 0) }), "empty goal transitions");
+        Check(Objectives.Slots("nope").Length == 0 && Objectives.Slots(null).Length == 0, "unknown mission");
+        Check(Objectives.LooksLikeMarker(139267) && !Objectives.LooksLikeMarker(0) && !Objectives.LooksLikeMarker(-5) && !Objectives.LooksLikeMarker(0x1000000L)
+              && !Objectives.LooksLikeMarker(0x100000000L), "marker handle shape");
+        Check(MissionMap.Handle(0x1A400008402UL) == 0x8402 && MissionMap.Handle(0x7FFFFFFF00000001UL) == 1 && MissionMap.Handle(0xFFFFFFFFUL) == 0
+              && MissionMap.Handle(0x40490FDB) == 0, "a handle is the slot's lower half: leftovers above it don't hide it, floats aren't handles");
+
+        var host = new Vec3(0, 0, 0);
+        var picked = Objectives.Pick(new[] { new Vec3(5, 0, 0), new Vec3(14.9f, 0, 0), new Vec3(15f, 0, 0), new Vec3(16.9f, 0, 0), new Vec3(17f, 0, 0),
+                                              new Vec3(0, 0, 0), new Vec3(200, 50, 3), new Vec3(float.NaN, 1, 1), new Vec3(20001f, 0, 0),
+                                              new Vec3(300, 0, 0), new Vec3(400, 0, 0) }, host);
+        Check(picked.Count == Objectives.Max && picked[0].X == 15f && picked[1].X == 17f && picked[2].X == 200f && picked[3].X == 300f,
+              "pick: near-host 15 m, dedupe 2 m, origin/NaN/out-of-bounds left out, capped at 4: " + string.Join(";", picked.Select(p => p.X)));
+
+        var goals = new System.Collections.Generic.List<Vec3> { new Vec3(-325.2f, 802f, 118f), new Vec3(10, 20, 30) };
+        var back = Objectives.Decode(Objectives.Encode(goals));
+        Check(back != null && back.Count == 2 && Math.Abs(back[0].X + 325.2f) < 0.06f && back[1].Z == 30, "notice round trip: " + Objectives.Encode(goals));
+        Check(Objectives.Decode("goal 1 2 3\ngoal 4 5 6\ngoal 7 8 9\ngoal 10 11 12\ngoal 13 14 15")?.Count == Objectives.Max, "decode caps at 4 goals");
+        Check(Objectives.Decode("")?.Count == 0 && Objectives.Decode(null)?.Count == 0, "empty: no objective now");
+        Check(Objectives.Decode("goal 1 2") == null && Objectives.Decode("goal 1 2 NaN") == null && Objectives.Decode("goal 1 2 99999") == null
+              && Objectives.Decode("walk 1 2 3") == null, "bad notices refused");
+
+        var me = new Vec3(0, 0, 0);
+        var objs = new System.Collections.Generic.List<Vec3> { new Vec3(500, 0, 0), new Vec3(50, 0, 0) };
+        Check(Objectives.Route(false, false, false, objs, me, new Vec3(9, 9, 9))?.X == 50, "route: the nearest objective before the host's waypoint");
+        Check(Objectives.Route(false, false, false, new Vec3[0], me, new Vec3(9, 9, 9))?.X == 9, "route: the host's waypoint without objectives");
+        Check(Objectives.Route(true, false, false, objs, me, null) == null && Objectives.Route(false, true, false, objs, me, null) == null
+              && Objectives.Route(false, false, true, objs, me, null) == null, "route: none for the host, over our own waypoint, or in our own mission");
+
+        var bytes = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Objective, Text = Objectives.Encode(goals) }, Protocol.Broadcast);
+        var n = Protocol.Read(bytes, bytes.Length);
+        Check(n != null && (byte)n.Notice.Kind == 49 && Objectives.Decode(n.Notice.Text)?.Count == 2, "notice kind 49 round trips");
+    }
+
+    static void MissionCardTests()
+    {
+        var c = new MissionCard { Mission = "saloon1", Label = "SAL1", Title = "A Quiet Time", Objective = "Ride to the saloon in Valentine" };
+        var back = MissionCard.Read(c.Write());
+        Check(back != null && !back.End && back.Mission == "saloon1" && back.Label == "SAL1" && back.Title == "A Quiet Time"
+              && back.Objective == "Ride to the saloon in Valentine", "round trip: " + c.Write().Replace('\n', '|'));
+        var bare = MissionCard.Read(new MissionCard { Mission = "rcm_dutch11" }.Write());
+        Check(bare != null && bare.Label == null && bare.Title == "" && bare.Objective == "", "no label, title or objective: " + new MissionCard { Mission = "rcm_dutch11" }.Write());
+        Check(MissionCard.Read("end").End && MissionCard.Read("end\nmore later").End, "end");
+        Check(MissionCard.Read("") == null && MissionCard.Read(null) == null && MissionCard.Read("mission saloon1") == null
+              && MissionCard.Read("mission saloon1 SAL-1") == null && MissionCard.Read("mission sal~oon1 SAL1") == null
+              && MissionCard.Read("mission ../x SAL1") == null && MissionCard.Read("card saloon1 SAL1") == null, "bad notices refused (a label is letters, digits and _)");
+        var newer = MissionCard.Read("mission saloon1 SAL1 extra\nsomething new\nobjective Go");
+        Check(newer != null && newer.Objective == "Go", "fields a newer build adds are skipped");
+        Check(MissionCard.LabelOk("SAL1") && MissionCard.LabelOk("MISSION_NAME_15") && !MissionCard.LabelOk("SIXTEEN_CHARS_XX") && !MissionCard.LabelOk("")
+              && !MissionCard.LabelOk(null) && !MissionCard.LabelOk("A B") && MissionCard.LabelOk("sal1") && !MissionCard.LabelOk("SAL~1"), "labels");
+        Check(MissionCard.Clean("Ride to the ~o~saloon~s~ in <C>Valentine</C>") == "Ride to the saloon in CValentine/C"
+              && MissionCard.Clean("  two\nlines\t ") == "two lines" && MissionCard.Clean(null) == "" && MissionCard.Clean("open ~ code") == "open"
+              && MissionCard.Clean(new string('x', 400)).Length == MissionCard.MaxText, "cleaning: colour codes, markup, control characters, length");
+
+        // Host: the objective log's line from before the mission isn't this mission's.
+        var src = new CardSource();
+        Check(src.Next(null, null, null, "Old line") == null, "no mission: nothing");
+        Check(src.Next("saloon1", "SAL1", "A Quiet Time", "Old line").Objective == "", "a mission starting: the line already there is the last mission's");
+        Check(src.Next("saloon1", "SAL1", "A Quiet Time", "Old line").Objective == "", "... until it changes");
+        var first = src.Next("saloon1", "SAL1", "A Quiet Time", "Ride to the saloon");
+        Check(first.Objective == "Ride to the saloon" && first.Label == "SAL1" && first.Title == "A Quiet Time", "the mission's own line");
+        Check(src.Next("saloon1", "SAL1", "A Quiet Time", "Old line").Objective == "Old line", "after that every line counts");
+        Check(src.Next("saloon1", "bad label", "", "x").Label == null, "a bad label isn't sent");
+        var midway = new CardSource();
+        Check(midway.Next("saloon1", "SAL1", "", "Find Lenny").Objective == "Find Lenny", "the mod started mid-mission: the line is current");
+
+        // Guest: the title once, each objective once, the latest only.
+        var w = new CardWatch();
+        long t = 100000;
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Ride"), t);
+        Check(w.TitleDue && w.ObjectiveDue && w.Card.Objective == "Ride", "a new mission: title and objective due");
+        w.TitleShown(); w.ObjectiveShown();
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Ride"), t + 5000);
+        Check(!w.TitleDue && !w.ObjectiveDue, "the host's repeat: nothing new");
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Find Lenny"), t + 10000);
+        Check(!w.TitleDue && w.ObjectiveDue && w.Card.Objective == "Find Lenny", "a new objective");
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Go inside"), t + 11000);
+        Check(w.ObjectiveDue && w.Card.Objective == "Go inside", "waiting through a cutscene: the latest line");
+        w.ObjectiveShown();
+        w.Heard(MissionCard.Read("mission saloon1 SAL1"), t + 12000);
+        Check(!w.ObjectiveDue, "no objective now: nothing to show");
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Go inside"), t + 13000);
+        Check(w.ObjectiveDue, "a line that comes back is shown again");
+        w.ObjectiveShown();
+        w.Heard(MissionCard.Read("mission saloon1 SAL1\nobjective Go inside"), t + 13000 + MissionCard.StaleMs + 1);
+        Check(w.TitleDue, "the same mission after the host went quiet: its title again (a replay)");
+        w.Heard(MissionCard.Read("mission mudtown1 MUD1"), t + 40000);
+        Check(w.TitleDue && !w.ObjectiveDue && w.Card.Mission == "mudtown1", "another mission: its title");
+        w.Heard(MissionCard.Over, t + 41000);
+        Check(!w.TitleDue && !w.ObjectiveDue && w.Card == null, "end: nothing waits");
+        w.Heard(null, t);
+        Check(w.Card == null, "a bad notice changes nothing");
+
+        var bytes = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.MissionCard, Text = c.Write() }, Protocol.Broadcast);
+        var n = Protocol.Read(bytes, bytes.Length);
+        Check(n != null && (byte)n.Notice.Kind == 50 && MissionCard.Read(n.Notice.Text)?.Objective == c.Objective, "notice kind 50 round trips");
     }
 }

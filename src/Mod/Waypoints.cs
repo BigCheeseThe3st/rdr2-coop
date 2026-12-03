@@ -1,7 +1,8 @@
 // Shared map waypoints (0.8.0, [Convenience] Waypoint). Twice a second we look at our
 // own map waypoint and tell the others when it's set, moved or cleared (and every 10 s
 // again, for lost packets and late joiners). Each partner's waypoint is a named marker on
-// our map, and the host's is also our GPS route while we have no waypoint of our own.
+// our map, and the host's is also our GPS route while we have no waypoint of our own. Inside the host's story mission
+// the route goes to the nearest of the host's objectives instead ([Gameplay] GuestObjectives, MissionObjectives.cs).
 // Scripts can't place the player's waypoint in RDR2, so that route is a GPS route we draw
 // and remove ourselves: a waypoint the player set is never touched.
 using System;
@@ -63,9 +64,11 @@ namespace RDR2Coop.Mod
                 m.Moved = false;
             }
 
-            var want = WaypointNotice.Follow(link.IAmHost, _marks.TryGetValue(link.HostId, out var host) ? host.At : (Vec3?)null,
-                                             own, MissionProbe.StoryMission);
-            if (Nullable.Equals(want, _route)) return;
+            // The nearest of the host's mission objectives (MissionObjectives), else the host's waypoint.
+            var want = Objectives.Route(link.IAmHost, own, MissionProbe.StoryMission, MissionObjectives.Goals,
+                                        CoopScript.ToNet(Peds.Position(PLAYER.PLAYER_PED_ID())),
+                                        _marks.TryGetValue(link.HostId, out var host) ? host.At : (Vec3?)null);
+            if (want == null ? _route == null : _route != null && Near(want.Value, _route.Value)) return;   // a goal on the move: not a new route every second
             ClearRoute();
             if (want == null) return;
             var to = want.Value;
@@ -73,7 +76,7 @@ namespace RDR2Coop.Mod
             MAP.ADD_POINT_TO_GPS_MULTI_ROUTE(to.X, to.Y, to.Z, false);
             MAP.SET_GPS_MULTI_ROUTE_RENDER(true);
             _route = want;
-            CoopScript.Log($"GPS route to {link.NameOf(link.HostId)}'s waypoint at {to}");
+            CoopScript.Log($"GPS route to {link.NameOf(link.HostId)}'s {(MissionObjectives.Goals.Count > 0 ? "objective" : "waypoint")} at {to}");
         }
 
         // A partner's waypoint, or (empty text) they cleared it. The markers are made in Tick,
@@ -107,12 +110,14 @@ namespace RDR2Coop.Mod
             _marks.Remove(id);
         }
 
+        static bool Near(Vec3 a, Vec3 b) => Math.Abs(a.X - b.X) < Objectives.Moved && Math.Abs(a.Y - b.Y) < Objectives.Moved;
+
         void ClearRoute()
         {
             if (_route == null) return;
             MAP.CLEAR_GPS_MULTI_ROUTE();
             _route = null;
-            CoopScript.Log("GPS route to the host's waypoint removed");
+            CoopScript.Log("GPS route to the host's waypoint or objective removed");
         }
     }
 }

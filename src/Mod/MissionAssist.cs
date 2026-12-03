@@ -6,6 +6,8 @@
 // prompt and only moves if they press Y. Guests can't do a mission step (talk,
 // open, pick up) for the host: the prompt only answers the host's own buttons
 // where the host stands, and the scene after it moves the host's character.
+// Inside a running mission the host's objectives are MissionObjectives' (src/Net/Objective.cs) and its title and
+// objective line MissionCards' (src/Net/MissionCard.cs).
 using System;
 using System.Collections.Generic;
 using System.Linq;

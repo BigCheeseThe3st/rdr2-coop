@@ -99,6 +99,14 @@ IN GAME
   Guests see where the host's story missions start: yellow markers named
   "<host>'s mission". In a mission party, get to one first and the host can
   press Y to join you there.
+  Inside the host's running mission (new, not yet tried in game), a guest in
+  the mission party sees where the mission sends you as yellow "<host>'s
+  objective" markers on the map, with a GPS route to the nearest while you
+  have no waypoint of your own (a few missions aren't covered yet: follow the
+  host there). When the host's mission starts you see its name, and at each
+  new objective the objective line ("Ride to the saloon in Valentine"), as a
+  line on screen. GuestObjectives=No or MissionCard=No under [Gameplay] in
+  RDR2Coop.ini (or F10 > Settings) turns either off.
   F10 twice opens the co-op menu: the mission party switch (host), host
   your own game again after joining someone else's, and the server browser.
   When a newer version is out, the mod says so (it checks at the start and

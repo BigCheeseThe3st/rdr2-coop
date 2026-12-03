@@ -3,6 +3,22 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Guests see the host's mission objectives: inside the host's story mission
+  (and 21 story stranger missions), a guest in the mission party gets yellow
+  "<host>'s objective" markers on the map where the mission sends them, with
+  a GPS route to the nearest while they have no waypoint of their own. A few
+  missions aren't in the table yet. [Gameplay] GuestObjectives=No turns it
+  off. From Erekle2909's fork.
+- The host's mission name and objective line for guests: when the host's
+  mission starts, a guest sees its name, and at each new objective the
+  objective line, as a line on screen once no cutscene or fade is up.
+  [Gameplay] MissionCard=No turns it off. It doesn't use the game's own
+  mission card: those calls need hand-built memory blocks, and one wrong
+  pointer there closes the game.
+- Two new notices (Objective = 49, MissionCard = 50); older builds ignore
+  them. Not tested in game yet. From the community build (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.
