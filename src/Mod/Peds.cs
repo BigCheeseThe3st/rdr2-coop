@@ -11,7 +11,7 @@ namespace RDR2Coop.Mod
 {
     static class Peds
     {
-        public const float TeleportDistance = 8f;   // further than this: snap, don't walk
+        public const float TeleportDistance = Steering.TeleportDistance;   // further than this: snap, don't walk
         public static int RetaskEveryMs = 150;      // re-issuing a task every frame resets its animation
 
         // Model streaming is asynchronous; ask and check, giving up after a
@@ -60,32 +60,40 @@ namespace RDR2Coop.Mod
         public static void Delete(int ped)
         {
             Ours.Remove(ped);
+            _orders.Remove(ped);
             if (Exists(ped)) Entity.FromHandle(ped)?.Delete();
         }
 
-        // Walks, runs or rides `ped` towards a networked position. Horses use
-        // wider gait bands. Returns the new last-task time.
+        // A horse's last order (where to, at what pace), so it is re-ordered only when that changes (Net/PuppetMotion.cs).
+        struct Order { public Vector3 Ahead; public float Blend; public long At; }
+        static readonly Dictionary<int, Order> _orders = new Dictionary<int, Order>();
+
+        // Walks, runs or rides `ped` towards a networked position. The pace follows their speed (a jog gets a
+        // jog), a little faster when behind and slower when ahead, so it settles where they are instead of
+        // overshooting. Horses use wider gait bands. Returns the new last-task time.
         // standing: whether the ped already has its standing order (callers
         // reset lastTaskMs to 0 after giving it any other task).
         public static long Steer(int ped, Vec3 position, Vec3 velocity, float heading, bool horse, long lastTaskMs, ref bool standing, long now)
         {
             var target = CoopScript.ToGame(position);
-            float gap = Position(ped).DistanceTo(target);
+            var at = Position(ped);
+            float gap = at.DistanceTo(target);
             float speed = velocity.Length;
             if (lastTaskMs == 0) standing = false;
 
             // Far behind: jump there where nobody sees it; in view, run to catch up
             // (unless it's hopelessly far).
             float snapAt = TeleportDistance * (horse ? 2f : 1f);
-            if (gap > snapAt && (gap > snapAt * 4f || !ENTITY.IS_ENTITY_ON_SCREEN(ped)))
+            if (Steering.ShouldSnap(gap, horse, ENTITY.IS_ENTITY_ON_SCREEN(ped)))
             {
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
                 standing = false;
+                _orders.Remove(ped);
                 return 0;
             }
             if (now - lastTaskMs < RetaskEveryMs) return lastTaskMs;
 
-            if (speed < 0.3f && gap < (horse ? 1f : 0.6f))
+            if (Steering.Arrived(speed, gap, horse))
             {
                 // One standing order, then leave it be so its idle animations
                 // play; turn (walking round, not spinning) only when the
@@ -95,16 +103,29 @@ namespace RDR2Coop.Mod
                 else if (!standing) TASK.TASK_STAND_STILL(ped, -1);
                 else return lastTaskMs;
                 standing = true;
+                _orders.Remove(ped);   // moving again is a new order, whatever the last one was
                 return now;
             }
 
-            // Aim a little ahead so the ped doesn't stop and start between
-            // snapshots. Blend 1 = walk, 2 = run/canter, 3 = sprint/gallop.
-            var ahead = CoopScript.ToGame(position + velocity * (horse ? 0.6f : 0.5f));
+            // Aim a little ahead so the ped doesn't stop and start between snapshots. Blend 1 = walk, 2 = run/canter,
+            // 3 = sprint/gallop, and in between for paces in between (Gait.MoveBlend).
+            float flat = (float)System.Math.Sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y);
+            float behind = flat >= Gait.StillSpeed ? ((target.X - at.X) * velocity.X + (target.Y - at.Y) * velocity.Y) / flat : gap;   // metres it trails them along their way
+            var ahead = CoopScript.ToGame(position + velocity * Steering.Lead(horse));
             float blend = gap > snapAt ? 3f
-                        : horse ? (speed > 9f ? 3f : speed > 3.5f ? 2f : 1f)
-                                : (speed > 5.5f ? 3f : speed > 2.2f ? 2f : 1f);
+                        : !Interpolator.Smooth ? (horse ? (speed > 9f ? 3f : speed > 3.5f ? 2f : 1f) : (speed > 5.5f ? 3f : speed > 2.2f ? 2f : 1f))   // [Visuals] SmoothMovement=No: the old three bands
+                        : Gait.MoveBlend(Steering.DesiredSpeed(flat, behind, gap, horse), horse);
+            if (horse && Interpolator.Smooth && lastTaskMs != 0 && _orders.TryGetValue(ped, out var was) && was.At == lastTaskMs)   // still our order (no other task since)
+            {
+                float turn = Steering.Turn(Steering.HeadingOf(was.Ahead.X - at.X, was.Ahead.Y - at.Y), Steering.HeadingOf(ahead.X - at.X, ahead.Y - at.Y));
+                if (!Steering.HorseRetask(now - lastTaskMs, RetaskEveryMs, turn, blend - was.Blend)) return lastTaskMs;   // same way, same pace: let it run
+            }
             TASK.TASK_GO_STRAIGHT_TO_COORD(ped, ahead, blend, -1, heading, horse ? 0.5f : 0.2f, 0);
+            if (horse)
+            {
+                if (_orders.Count > 512) _orders.Clear();   // handles of peds gone some other way
+                _orders[ped] = new Order { Ahead = ahead, Blend = blend, At = now };
+            }
             standing = false;
             return now;
         }

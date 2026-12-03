@@ -67,23 +67,33 @@ namespace RDR2Coop.Mod
         // False while the weapon's model is still loading.
         public bool ShowWeapon(uint weapon)
         {
-            uint unarmed = MISC.GET_HASH_KEY("WEAPON_UNARMED");
+            uint unarmed = Unarmed;
             if (weapon == 0 || weapon == unarmed || !WEAPON.IS_WEAPON_VALID(weapon))
             {
                 WEAPON.SET_CURRENT_PED_WEAPON(_ped, unarmed, true, 0, false, false);
                 return true;
             }
             if (!WEAPON._HAS_WEAPON_ASSET_LOADED(weapon)) { WEAPON._REQUEST_WEAPON_ASSET(weapon, 31, false); return false; }
+            if (WEAPON._IS_WEAPON_HOLSTER_STATE_CHANGING(_ped)) return false;   // drawing or putting away: look again next try, not a miss
             // Checked, not assumed: the stand-in often stayed empty-handed (a partner's Cattleman, M1899 and lasso, 30 Oct:
             // "can't see his friend's weapons"); given with ammo, and after a few misses taken away and given afresh.
-            if (!WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false) || _equipMisses > 0)
-                WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, 100, true, false, 0, false, 0.5f, 1f, 0, false, 0f, false);
+            // Infinite ammo: a thrown weapon (dynamite, fire bottles) with none left can't be held (2 Dec: dynamite never
+            // showed). Thrown ones are never taken away: each take-away emptied its hand again. Unlocks ignored, as for
+            // NPC copies: a guest can carry a gun the host's story hasn't unlocked yet.
+            bool thrown = WEAPON._IS_WEAPON_THROWABLE(weapon);
+            if (!WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false) || (_equipMisses > 0 && !thrown))
+            {
+                WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, thrown ? 5 : 100, true, false, 0, false, 0.5f, 1f, 0, true, 0f, false);
+                WEAPON.SET_PED_INFINITE_AMMO(_ped, true, weapon);
+            }
             WEAPON.SET_CURRENT_PED_WEAPON(_ped, weapon, true, 0, false, false);
             if (Peds.CurrentWeapon(_ped) == weapon) { _equipMisses = 0; return true; }
-            if (++_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
+            if (++_equipMisses % 3 == 0 && !thrown) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;
         }
         int _equipMisses;
+        static uint _unarmed;
+        public static uint Unarmed => _unarmed != 0 ? _unarmed : (_unarmed = MISC.GET_HASH_KEY("WEAPON_UNARMED"));
 
         // On while our game runs the area this player is in: our NPCs' hits on
         // the puppet are caught and sent to them. Off: invincible stand-in.

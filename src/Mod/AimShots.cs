@@ -74,7 +74,8 @@ namespace RDR2Coop.Mod
             // Far behind: Steer catches it up first. Guns and bows only, not a lasso or dynamite.
             // Whatever gun the stand-in ended up holding aims (the game sometimes keeps the previous one in hand for a
             // while after a weapon change, or hands out a base model for a unique variant); only no gun at all stops it.
-            if (held != s.Weapon && held != _mismatchLogged) { _mismatchLogged = held; CoopScript.Log($"aiming with the stand-in's {held:X8} while they hold {s.Weapon:X8}"); }
+            // Once per weapon of theirs: keyed by what the stand-in held, it was said at every flicker of its hand (2 Dec).
+            if (held != s.Weapon && s.Weapon != _mismatchLogged) { _mismatchLogged = s.Weapon; CoopScript.Log($"aiming with the stand-in's {held:X8} while they hold {s.Weapon:X8}"); }
             string why = gap > Peds.TeleportDistance ? "the stand-in is far behind" : Vec3.Distance(from, s.AimAt) < 1f ? "the aim point is on the stand-in"
                        : held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held)) ? $"the stand-in holds {held:X8}, not a gun or bow" : null;
             if (why != null)
@@ -93,7 +94,7 @@ namespace RDR2Coop.Mod
             {
                 // As Steer walks it: to a little ahead of them, walking or jogging (nobody sprints aiming).
                 var to = s.Position + s.Velocity * 0.5f;
-                Function.Call(GoWhileAiming, ped, to.X, to.Y, to.Z, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, s.Velocity.Length > 2.2f ? 2f : 1f,
+                Function.Call(GoWhileAiming, ped, to.X, to.Y, to.Z, s.AimAt.X, s.AimAt.Y, s.AimAt.Z, System.Math.Min(2f, Gait.MoveBlend(s.Velocity.Length, false)),
                               false, 0.2f, 0.2f, false, 0, false, BurstFire, 0);
             }
             _aiming = true;

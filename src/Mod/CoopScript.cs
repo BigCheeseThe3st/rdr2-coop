@@ -39,6 +39,9 @@ namespace RDR2Coop.Mod
             public uint AppliedLook;
             public uint AppliedWeapon;     // the weapon their puppet holds
             public long WeaponTryMs, WeaponWaitSince = -1;
+            public int WeaponMisses;       // failed tries at the current weapon (thrown ones are then tried less often)
+            public long WeaponCheckMs;     // when we last looked whether the stand-in still holds it
+            public uint LostWeaponLogged;
             public uint LoggedWeapon;      // diagnostics (0.9.0): said once per weapon and once for aiming
             public bool LoggedAim;
             public Appearance MountLook;   // their own horse's look (saddle, coat...)
@@ -121,6 +124,7 @@ namespace RDR2Coop.Mod
         long _lastLookCheck;
         readonly LookSender _lookSender = new LookSender();
         int _sendEveryMs = 33, _smoothingMs = 70;
+        long _motionLogMs;   // movement diagnostics: each partner's jitter and delay, once a minute
         uint _seq;
         long _lastSendMs, _lastTickMs;
 
@@ -814,6 +818,8 @@ namespace RDR2Coop.Mod
             }
 
             // Puppets for everyone close enough to be in a loaded area.
+            bool logMotion = now - _motionLogMs > 60000;
+            if (logMotion) _motionLogMs = now;
             var puppets = new Dictionary<byte, Puppet>();
             foreach (var kv in _remotes)
             {
@@ -827,6 +833,7 @@ namespace RDR2Coop.Mod
                 }
                 Blips.Remove(ref r.FarBlip);   // close enough: the puppet carries their marker
                 var st = r.Interp.Sample(now);
+                if (logMotion) Log($"movement: {_link.NameOf(kv.Key)}'s states {(r.Interp.SenderTimed ? "spaced by their clock" : "spaced by arrival")}, jitter {r.Interp.JitterMs:0} ms, drawn {r.Interp.DelayMs} ms behind");
                 if (r.Puppet == null || r.Puppet.PedModel != st.PedModel)
                 {
                     Trace($"puppet {kv.Key}: spawn");
@@ -846,14 +853,34 @@ namespace RDR2Coop.Mod
                     Log($"{_link.NameOf(kv.Key)}'s look applied ({r.Look.Tags.Count} pieces)");
                 }
                 // The weapon in their hand (the author: "add the showing of the weapons").
-                if (r.Last.Weapon != 0 && r.Last.Weapon != r.LoggedWeapon) { r.LoggedWeapon = r.Last.Weapon; Log($"{_link.NameOf(kv.Key)} holds weapon {r.Last.Weapon:X8}"); }
+                if (r.Last.Weapon != 0 && r.Last.Weapon != r.LoggedWeapon) { r.LoggedWeapon = r.Last.Weapon; r.WeaponMisses = 0; r.WeaponWaitSince = -1; Log($"{_link.NameOf(kv.Key)} holds weapon {r.Last.Weapon:X8}"); }
                 if ((r.Last.Pose & PoseFlags.Aiming) != 0 && !r.LoggedAim) { r.LoggedAim = true; Log($"{_link.NameOf(kv.Key)} aims (weapon {r.Last.Weapon:X8}; their stand-in holds {Peds.CurrentWeapon(r.Puppet.Handle):X8})"); }
-                if (r.Last.Weapon != r.AppliedWeapon && now - r.WeaponTryMs > 300)
+                // Shown once wasn't enough: the game takes a stand-in's weapon out of its hand by itself (a dismount, a
+                // ragdoll, a task change), and it was never given back ("their stand-in holds 00000000" while they aim).
+                // So while its hands are free, look again every half second (at once while they aim) and give it back.
+                bool aimingNow = (r.Last.Pose & PoseFlags.Aiming) != 0;
+                if (r.Last.Weapon != 0 && r.Last.Weapon == r.AppliedWeapon && WeaponShow.HandsFree(r.Last) && now - r.WeaponCheckMs > (aimingNow ? 0 : 500)
+                    && !PED.IS_PED_RAGDOLL(r.Puppet.Handle) && !WEAPON._IS_WEAPON_HOLSTER_STATE_CHANGING(r.Puppet.Handle))
+                {
+                    r.WeaponCheckMs = now;
+                    uint inHand = Peds.CurrentWeapon(r.Puppet.Handle);
+                    if (!WeaponShow.Shows(r.Last.Weapon, inHand, Puppet.Unarmed))
+                    {
+                        if (r.LostWeaponLogged != r.Last.Weapon) { r.LostWeaponLogged = r.Last.Weapon; Log($"{_link.NameOf(kv.Key)}'s stand-in lost weapon {r.Last.Weapon:X8} from its hand (holds {inHand:X8}): given back"); }
+                        r.AppliedWeapon = r.Last.Weapon ^ 1;   // anything else: shown again below
+                        r.WeaponTryMs = 0;
+                    }
+                }
+                if (r.Last.Weapon != r.AppliedWeapon && now - r.WeaponTryMs > WeaponShow.RetryMs(r.WeaponMisses))
                 {
                     r.WeaponTryMs = now;
-                    if (r.Puppet.ShowWeapon(r.Last.Weapon)) { r.AppliedWeapon = r.Last.Weapon; r.WeaponWaitSince = -1; }
-                    else if (r.WeaponWaitSince < 0) r.WeaponWaitSince = now;
-                    else if (now - r.WeaponWaitSince > 5000) { Log($"weapon {r.Last.Weapon:X8} for {_link.NameOf(kv.Key)} not shown in 5 s (asset loaded {WEAPON._HAS_WEAPON_ASSET_LOADED(r.Last.Weapon)}, their stand-in holds {Peds.CurrentWeapon(r.Puppet.Handle):X8}); still trying"); r.WeaponWaitSince = long.MaxValue / 2; }
+                    if (r.Puppet.ShowWeapon(r.Last.Weapon)) { r.AppliedWeapon = r.Last.Weapon; r.WeaponWaitSince = -1; r.WeaponMisses = 0; }
+                    else if (r.WeaponWaitSince < 0) { r.WeaponWaitSince = now; r.WeaponMisses = 1; }
+                    else
+                    {
+                        r.WeaponMisses++;
+                        if (now - r.WeaponWaitSince > 5000) { Log($"weapon {r.Last.Weapon:X8} for {_link.NameOf(kv.Key)} not shown in 5 s (asset loaded {WEAPON._HAS_WEAPON_ASSET_LOADED(r.Last.Weapon)}, thrown {WEAPON._IS_WEAPON_THROWABLE(r.Last.Weapon)}, their stand-in holds {Peds.CurrentWeapon(r.Puppet.Handle):X8}); tried again every {WeaponShow.RetryMs(r.WeaponMisses) / 1000} s"); r.WeaponWaitSince = long.MaxValue / 2; }
+                    }
                 }
                 if (Visuals.Wear) Wear.Show(kv.Key, r.Puppet.Handle, r.AppliedLook, r.Last, now);   // wet, muddy or bloody clothes
                 Trace($"puppet {kv.Key}: follow");

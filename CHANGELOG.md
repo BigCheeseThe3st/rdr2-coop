@@ -3,6 +3,27 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Smoother partners: their movement is placed by the sender's own clock, so a
+  jittery connection no longer makes them stutter or hurry; they walk, jog, run
+  and sprint at the pace they really move (horses too), ease in behind instead
+  of overshooting, and a horse is only re-ordered when its way or pace changes.
+  [Visuals] SmoothMovement=No goes back to the old movement. From the community
+  build. Not tested in game.
+- Partners' weapons: thrown ones (dynamite, fire bottles) now show in their
+  hand, a weapon the game takes out of a stand-in's hand (a dismount, a
+  ragdoll) is given back, and drawing or holstering no longer counts as a
+  failed try. From the community build. Not tested in game.
+- NPCs fighting the host near a guest are told the guest is there too, so they
+  fight both players; the shots a guest sees follow whoever each NPC is really
+  aiming at. Lawmen and mission allies are left out. [Gameplay]
+  FightTogether=No turns the first part off. From the community build. Not
+  tested in game.
+- Stealth: only NPCs unfriendly to the host (or the mission's own enemies) can
+  spot a guest and raise the alarm; town folk with no relationship set no
+  longer do, and "won't raise the alarm" is logged once per NPC model, not
+  every 5 s. From the community build. Not tested in game.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

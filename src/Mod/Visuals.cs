@@ -20,6 +20,7 @@ namespace RDR2Coop.Mod
         {
             Aiming = On(ini, "Aiming"); Horses = On(ini, "Horses"); Stance = On(ini, "Stance");
             Carrying = On(ini, "Carrying"); Names = On(ini, "Names"); Wear = On(ini, "Wear"); Emotes = On(ini, "Emotes");
+            Interpolator.Smooth = On(ini, "SmoothMovement");   // partners spaced by their own clock, curved, with in-between gaits (src/Net/Interpolator.cs, PuppetMotion.cs)
             // True/False like enRage's own GameFont (players copy that line); No and 0 count as False too.
             var font = ini.Get("Visuals", "GameFont", "True").Trim().ToLowerInvariant();
             GameFont = !(font.StartsWith("f") || font.StartsWith("n") || font == "0");
@@ -45,6 +46,7 @@ namespace RDR2Coop.Mod
         public static bool Brawling = true;      // an NPC brawling with a player brawls with them in every game (0.9.0-beta.8.7)
         public static bool Lasso = true;         // lassoed NPCs show on the rope, and a guest's lasso catches the real NPC (0.9.0-beta.8.7)
         public static bool Talk = true;          // greet / antagonize / defuse reach the owner's real NPC (0.9.0-beta.8.7)
+        public static bool FightTogether = true; // NPCs fighting the host are told a guest's stand-in beside them is there too (OwnedWorld.AssistFights)
 
         public static void Load(Ini ini)
         {
@@ -58,6 +60,7 @@ namespace RDR2Coop.Mod
             CompanionPlay = ini.Get("Gameplay", "CompanionPlay", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for (8.8)
             EntityMigration = ini.Get("Gameplay", "EntityMigration", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
             Brawling = On(ini, "Brawling"); Lasso = On(ini, "Lasso"); Talk = On(ini, "Talk");
+            FightTogether = On(ini, "FightTogether");
             ServerLink.ForceRelay = ini.Get("Testing", "JoinVia", "").Trim().Equals("relay", StringComparison.OrdinalIgnoreCase);
             Puppet.CarrySteer = ini.Get("Testing", "RideDoubleSteer", "rider").Trim().ToLowerInvariant();   // a stand-in's horse with our player behind: rider | horse | none
             Puppet.CarryGroup = ini.Get("Testing", "RideDoubleGroup", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);

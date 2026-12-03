@@ -180,7 +180,7 @@ namespace RDR2Coop.Mod
             _followers = new Dictionary<byte, Puppet>();
         }
 
-        static bool IsLawman(int ped)
+        internal static bool IsLawman(int ped)
         {
             uint group = PED.GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(ped);
             return group == LawRules.RelCop || group == LawRules.RelGuamaLaw;

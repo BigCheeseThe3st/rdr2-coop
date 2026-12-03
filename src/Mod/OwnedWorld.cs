@@ -54,6 +54,7 @@ namespace RDR2Coop.Mod
             CountShots(now);
             CoopScript.Trace("owned: stealth");
             if (MissionProbe.StoryMission) WatchForGuests(followers.Values, now);
+            if (Sync.FightTogether) AssistFights(followers.Values, now);
             CoopScript.Trace("owned: scan");
             if (now - _lastSendMs < _intervalMs || followers.Count == 0) return;
             _lastSendMs = now;
@@ -303,12 +304,19 @@ namespace RDR2Coop.Mod
             if (!c.Dead && (MissionProbe.StoryMission || MissionRoles.Known(h)) && MissionAlly(h, meH, c.Hostile, out _)) e.Flags |= EntityFlags.Protected;
             e.Outfit = PED._GET_PED_META_OUTFIT_HASH(h);
 
-            // Who it fights (players only): for animals too, so a wolf's attack shows (v15).
+            // Who it fights (players only): for animals too, so a wolf's attack shows (v15). The one it is after right
+            // now first (fighting us and a guest at once, it used to be shown on the guest whoever it shot at).
             if (!c.Dead)
             {
-                if (PED.IS_PED_IN_COMBAT(h, meH)) e.Aim = myId;
-                foreach (var kv in followers)
-                    if (Peds.Exists(kv.Value.Handle) && PED.IS_PED_IN_COMBAT(h, kv.Value.Handle)) { e.Aim = kv.Key; break; }
+                int current = PED.GET_CURRENT_TARGET_FOR_PED(h);
+                if (current != 0 && current == meH) e.Aim = myId;
+                else if (current != 0) foreach (var kv in followers) if (kv.Value.Handle == current) { e.Aim = kv.Key; break; }
+                if (e.Aim == 0)
+                {
+                    if (PED.IS_PED_IN_COMBAT(h, meH)) e.Aim = myId;
+                    foreach (var kv in followers)
+                        if (Peds.Exists(kv.Value.Handle) && PED.IS_PED_IN_COMBAT(h, kv.Value.Handle)) { e.Aim = kv.Key; break; }
+                }
             }
             if (!c.Dead && PED.IS_PED_HUMAN(h))
             {
@@ -646,13 +654,51 @@ namespace RDR2Coop.Mod
             CoopScript.Log($"knocked out {ENTITY.GET_ENTITY_MODEL(ped):X8} for a guest");
         }
 
+        // Fights: a guest's stand-in is in the PLAYER relationship group, so our NPCs hate it as they hate us, but
+        // one already fighting us keeps its eyes on us and shoots past a guest beside us. Each second, NPCs
+        // fighting us within reach of a guest's stand-in are told it is there too (REGISTER_TARGET), so the game's
+        // own target choice can switch to them: the guest gets shot at, flanked and charged like we do. Their
+        // copies in the guest's game then aim and fire at the guest (EntityState.Aim); the hurt comes as hits.
+        readonly Dictionary<long, long> _toldMs = new Dictionary<long, long>();
+        long _lastAssistMs;
+        int _assistLogged;
+
+        void AssistFights(IEnumerable<Puppet> guests, long now)
+        {
+            if (now - _lastAssistMs < 1000) return;
+            _lastAssistMs = now;
+            var ps = guests.Where(p => p.Exists).ToList();
+            if (ps.Count == 0) return;
+            int me = Game.Player.Character.Handle;
+            foreach (int h in _tracked)
+            {
+                if (!Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h) || !PED.IS_PED_IN_COMBAT(h, 0)) continue;
+                bool hostile = PED.GET_RELATIONSHIP_BETWEEN_PEDS(h, me) == 5 || PED.IS_PED_IN_COMBAT(h, me);
+                if (!hostile || MissionRoles.Side(h) == MissionRole.Ally) continue;
+                bool lawman = LawSync.IsLawman(h);
+                int current = PED.GET_CURRENT_TARGET_FOR_PED(h);
+                var at = Peds.Position(h);
+                foreach (var p in ps)
+                {
+                    long key = ((long)h << 32) | (uint)p.Handle;
+                    long since = _toldMs.TryGetValue(key, out long told) ? now - told : long.MaxValue;
+                    if (!NpcReactions.ShouldAssist(true, true, lawman, at.DistanceTo(p.Position), current == p.Handle, since)) continue;
+                    PED.REGISTER_TARGET(h, p.Handle, false);
+                    _toldMs[key] = now;
+                    if (_assistLogged < 5) { _assistLogged++; CoopScript.Log($"fights: {ENTITY.GET_ENTITY_MODEL(h):X8}, fighting us, told a guest's stand-in is there too"); }
+                }
+            }
+            if (_toldMs.Count > 1024) _toldMs.Clear();
+        }
+
         // Stealth: our mission's scripts only watch for us, so when one of our
         // unfriendly NPCs has a guest in plain sight for a second, it goes for
-        // them, which the mission sees as being found out.
-        const float SpotRange = 40f;
+        // them, which the mission sees as being found out. Who counts as unfriendly: NpcReactions.RaisesAlarm
+        // (before, anyone with a relationship number of 4 or more, which took in town folk with none set).
         const int SpotAfterMs = 1000;
         readonly Dictionary<int, long> _seeingSince = new Dictionary<int, long>();
-        long _lastWatchMs, _lastWatchLog;
+        readonly HashSet<long> _watchLogged = new HashSet<long>();   // model and relationship said once each ("relationship is 2: ignored" every 5 s, 2 Dec)
+        long _lastWatchMs;
 
         void WatchForGuests(IEnumerable<Puppet> guests, long now)
         {
@@ -664,18 +710,23 @@ namespace RDR2Coop.Mod
             {
                 if (!Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h) || !PED.IS_PED_HUMAN(h) || PED.IS_PED_IN_COMBAT(h, 0)) { _seeingSince.Remove(h); continue; }
                 int rel = PED.GET_RELATIONSHIP_BETWEEN_PEDS(h, me);
+                // Friends never raise the alarm: no sight checks for them (three native round trips per NPC and guest).
+                bool alarms = NpcReactions.RaisesAlarm(rel, MissionRoles.Side(h), ENTITY.IS_ENTITY_A_MISSION_ENTITY(h));
                 Puppet seen = null;
                 foreach (var p in ps)
                 {
-                    if (Peds.Position(h).DistanceTo(p.Position) > SpotRange) continue;
+                    if (Peds.Position(h).DistanceTo(p.Position) > NpcReactions.SpotRange) continue;
+                    if (!alarms) { seen = p; break; }   // close enough to say once that it doesn't count
                     if (PED.IS_TARGET_PED_IN_PERCEPTION_AREA(h, p.Handle, -1f, -1f, -1f, -1f)
                         && ENTITY.HAS_ENTITY_CLEAR_LOS_TO_ENTITY(h, p.Handle, 17)
                         && PED.CAN_PED_SEE_ENTITY(h, p.Handle, true, false) == 1) { seen = p; break; }
                 }
                 if (seen == null) { _seeingSince.Remove(h); continue; }
-                if (rel < 4)   // 4 dislike, 5 hate: only those raise the alarm
+                if (!alarms)
                 {
-                    if (now - _lastWatchLog > 5000) { _lastWatchLog = now; CoopScript.Log($"stealth: {ENTITY.GET_ENTITY_MODEL(h):X8} sees a guest but its relationship to us is {rel}: ignored"); }
+                    uint model = ENTITY.GET_ENTITY_MODEL(h);
+                    if (_watchLogged.Count < 256 && _watchLogged.Add(((long)model << 8) | (byte)rel))
+                        CoopScript.Log($"stealth: {model:X8} near a guest won't raise the alarm (relationship to us {rel}, {NpcReactions.RelationName(rel)}; mission map {MissionRoles.Side(h)})");
                     continue;
                 }
                 if (!_seeingSince.TryGetValue(h, out long since)) { _seeingSince[h] = now; continue; }
