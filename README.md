@@ -24,9 +24,9 @@ ScriptHookRDR2 up if it's missing. Don't install ScriptHookRDR2DotNet
 co-op link is off.
 
 ## Install
-- **Windows:** unpack the Windows zip and double-click `RDR2CoopSetup.exe` (it's
+- **Windows:** unpack `RDR2-Coop-<version>.zip` and double-click `RDR2CoopSetup.exe` (it's
   unsigned: "More info", then "Run anyway").
-- **Linux (Steam + Proton):** unpack the Full zip and run `python3 setup.py` in
+- **Linux (Steam + Proton):** unpack the same zip and run `python3 setup.py` in
   it. It finds the game, sets up the script hooks, asks your name, the server,
   the room password and whether you usually host. Nothing to install in the Proton
   prefix: the mod brings its own .NET (only the enRage option needs .NET 4.8 there). `python3 setup.py --uninstall`
@@ -38,6 +38,7 @@ co-op link is off.
   `scripts/RDR2Coop.ini` into the game's `scripts` folder (make it if it isn't
   there; keep your old ini if you have one: your settings are in it). Details:
   "INSTALL" in README-PLAYERS.txt.
+- **Video:** a 3-minute Windows install guide (no sound) is pinned in #start-here on the Discord.
 
 Load a story save; a subtitle says when you've joined. Settings live in
 `scripts/RDR2Coop.ini`, the logs in `scripts/` (`RDR2Coop.log` the mod, `RDR2Coop.Host.log` the loader,

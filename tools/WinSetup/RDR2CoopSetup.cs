@@ -118,8 +118,8 @@ static class Setup
         {
             AllowThroughFirewall(game, port);
             Console.WriteLine("  The server starts with your game and opens UDP " + port + " on your router by itself (UPnP);");
-            Console.WriteLine("  F10 in game shows the address to give your friends. No UPnP on your router: forward UDP");
-            Console.WriteLine("  " + port + " to this PC by hand.");
+            Console.WriteLine("  F10 in game shows the address to give your friends. No UPnP on your router: friends still");
+            Console.WriteLine("  get in (the mod goes through both routers, or a relay); no port forwarding needed.");
         }
 
         if (useEnrage)
