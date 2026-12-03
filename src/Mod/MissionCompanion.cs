@@ -38,7 +38,7 @@ namespace RDR2Coop.Mod
             bool on = link.IAmHost && Sync.CompanionPlay && party.IsHosting && MissionProbe.StoryMission && !MissionProbe.InMissionScene;
             if (!on)
             {
-                if (_taken.Count > 0) ReleaseAll(puppetOf, "the mission cut to a scene, ended, or the party is off");
+                if (_taken.Count > 0) ReleaseAll(puppetOf, "the mission cut to a scene, ended, or guests don't come along");
                 return;
             }
 

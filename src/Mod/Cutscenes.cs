@@ -1,7 +1,7 @@
 // Story cutscenes on guests' screens (0.9.0-beta.8.4, [Gameplay] Cutscenes; the notice: src/Net/Cutscene.cs). Host:
 // while a story cutscene plays (MissionProbe), says once a second which one, how far it has got, and which of our NPCs,
 // horses, wagons and props play which part (the names come from the mission map, src/Net/MissionMap.cs, asked of the
-// running scene). Guest in the mission party: plays the same anim scene in their own game, with the host's stand-in as
+// running scene). Guest with the host: plays the same anim scene in their own game, with the host's stand-in as
 // the host's character and their copies in the other parts (parts nobody is given, the scene makes itself), our own
 // character hidden; the copies and stand-in are left to the scene meanwhile (Scripted), and the scene's speed follows
 // the host's. If it won't load or start, MissionParty's black screen covers it as before.
@@ -173,7 +173,7 @@ namespace RDR2Coop.Mod
             _last = m; _lastAtMs = now;
         }
 
-        /// <summary>Guest side, every tick. member: we're in the host's mission party and close by.</summary>
+        /// <summary>Guest side, every tick. member: we're with the host (MissionParty) and close by.</summary>
         public void GuestTick(bool member, MirrorWorld mirror, Func<byte, int> standIn, byte host, long now)
         {
             bool want = On && member && _last != null && !_last.End && now - _lastAtMs < CutsceneMsg.StaleMs;

@@ -76,7 +76,7 @@ namespace RDR2Coop.Mod
         {
             if (!_recording || line.StartsWith("mission recording") || line.StartsWith("script recording")) return;
             if (!(line.StartsWith("story ") || line.StartsWith("mission") || line.StartsWith("hit from") || line.StartsWith("down:")
-                  || line.StartsWith("up:") || line.StartsWith("copy ") || line.StartsWith("party"))) return;
+                  || line.StartsWith("up:") || line.StartsWith("copy ") || line.StartsWith("party") || line.StartsWith("together:"))) return;
             lock (PendingLock) if (Pending.Count < 200) Pending.Add(line);
         }
 

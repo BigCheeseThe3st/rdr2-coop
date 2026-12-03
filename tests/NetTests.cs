@@ -40,7 +40,9 @@ static class NetTests
         Run("train match: exact wins, else same engine with most cars in place, loose cars none", TrainMatchPicks);
         Run("party messages round trip", PartyRoundTrip);
         Run("an online room is a room, not a feature row", OnlineRoomIsNotExtra);
-        Run("party: going to the host asks first, N holds it off, Y goes now", FollowPromptRules);
+        Run("together: the mission countdown, N stays, Y goes now, no 5-minute hold", ComeAlongRules);
+        Run("together: a guest is with the host by default, goes off and rejoins from the menu, rides back, host alone, new host", GuestTogetherRules);
+        Run("together: asked only for the host's missions, left alone in free roam, a silent host, the notice, the host's guest list", TogetherRules);
         Run("appearance round trip, signature notices changes", AppearanceRoundTrip);
         Run("wear: water wets, it dries, stand-ins dressed again only on real changes", WearRules);
         Run("emotes: a stand-in plays the scenario only while its player stands by it", EmoteWant);
@@ -3667,24 +3669,61 @@ static class NetTests
         Check(TrainMatch.Closest(configs, new System.Collections.Generic.IList<uint>[0], out a) == 0, "nothing seen");
     }
 
-    static void FollowPromptRules()
+    static void ComeAlongRules()
     {
-        var p = new FollowPrompt();
-        Check(!p.Tick(false, 1000) && !p.Asking, "nothing wanted: nothing asked");
-        Check(!p.Tick(true, 1000) && p.Asking && p.SecondsLeft(1000) == 30, "wanted: the question starts at 30 s");
-        Check(!p.Tick(true, 1000 + FollowPrompt.AskMs - 1) && p.SecondsLeft(1000 + FollowPrompt.AskMs - 1) == 1, "still asking at 29.999 s");
-        Check(p.Tick(true, 1000 + FollowPrompt.AskMs) && !p.Asking, "30 s with no answer: go");
-        Check(!p.Tick(true, 50000) && p.Asking, "wanted again later: asked again");
-        Check(!p.Tick(false, 51000) && !p.Asking, "no longer wanted: the question is dropped");
-        Check(!p.Decline(52000), "N with no question: nothing");
-        p.Tick(true, 60000);
-        Check(p.Decline(61000) && !p.Asking && p.Staying(61000), "N: staying");
-        Check(!p.Tick(true, 61000 + FollowPrompt.StayMs - 1) && !p.Asking, "not asked again for 5 minutes, even if far all along");
-        Check(!p.Tick(true, 61000 + FollowPrompt.StayMs) && p.Asking, "after 5 minutes: asked again");
-        var q = new FollowPrompt();
-        q.Tick(true, 100);
-        Check(q.Accept() && !q.Asking && !q.Staying(100), "Y: the question is answered, no hold");
-        Check(!q.Accept(), "Y with no question: nothing");
+        var c = new ComeAlong();
+        Check(!c.Tick(false, 1000) && !c.Asking, "nothing wanted: no countdown");
+        Check(!c.Tick(true, 1000) && c.Asking && c.SecondsLeft(1000) == 10, "wanted: the countdown starts at 10 s");
+        Check(!c.Tick(true, 1000 + ComeAlong.AskMs - 1) && c.SecondsLeft(1000 + ComeAlong.AskMs - 1) == 1, "still counting at 9.999 s");
+        Check(c.Tick(true, 1000 + ComeAlong.AskMs) && !c.Asking, "10 s with no answer: go");
+        Check(!c.Tick(true, 20000) && c.Asking, "wanted again later: counted again");
+        Check(!c.Tick(false, 21000) && !c.Asking, "no longer wanted: dropped");
+        Check(!c.Stay() && !c.GoNow(), "N or Y with no countdown: nothing");
+        c.Tick(true, 30000);
+        Check(c.GoNow() && c.Asking, "Y: go (the tick moves us)");
+        Check(c.Stay() && !c.Asking, "N: stay (the caller goes off on their own)");
+        Check(!c.Tick(true, 30001) && c.Asking, "no 5-minute hold: a caller still with the host is counted again");
+    }
+
+    static void GuestTogetherRules()
+    {
+        var g = new GuestTogether();
+        Check(!g.With && g.MenuLabel("Ann") == null && g.Status("Ann") == "", "no host: nothing");
+        Check(g.SetHost(1) && g.With && !g.Solo, "a guest with a host is with them: nothing to join or accept");
+        Check(!g.SetHost(1), "the same host: no change");
+        Check(g.Greet() && !g.Greet(), "the 'you're with the host' line once");
+        Check(g.MenuLabel("Ann") == "Go off on my own" && g.Status("Ann") == "with Ann", "the menu row offers going off");
+        g.GoSolo();
+        Check(!g.With && g.Solo && g.MenuLabel("Ann") == "Rejoin Ann" && g.Status("Ann").Contains("Rejoin Ann"), "on your own: the row and status say how back");
+        Check(!g.CameBack(10f, false), "going off next to the host doesn't undo it at once");
+        Check(!g.CameBack(GuestTogether.AwayM + 1, false) && !g.CameBack(GuestTogether.BackM + 1, false), "away, then not quite back");
+        Check(!g.CameBack(GuestTogether.BackM, true), "moved next to the host under their fade doesn't count");
+        Check(g.CameBack(GuestTogether.BackM, false) && g.With, "rode back to the host: with them again");
+        g.GoSolo(); g.Rejoin();
+        Check(g.With && !g.CameBack(1f, false), "Rejoin: with them");
+        Check(g.SetHostAlone(true) && !g.With && g.MenuLabel("Ann") == null && g.Status("Ann").Contains("without"), "the host's game doesn't bring guests: no row, said why");
+        Check(!g.SetHostAlone(true) && g.SetHostAlone(false) && g.With, "an Invite brings it back");
+        g.GoSolo(); g.SetHostAlone(true);
+        Check(!g.CameBack(GuestTogether.AwayM + 1, false) && !g.CameBack(1f, false), "no coming back to a host who plays alone");
+        Check(g.SetHost(2) && g.With && !g.Solo && !g.HostAlone && g.Greet(), "a new host: with them again, greeted again");
+        Check(g.SetHost(0) && !g.With && g.MenuLabel("x") == null, "no host left: not with anyone");
+    }
+
+    static void TogetherRules()
+    {
+        Check(Together.AskToComeAlong(true, true, false, true), "far while the host is in a mission: asked to come along");
+        Check(!Together.AskToComeAlong(true, true, false, false), "far in free roam: no question, go where you like");
+        Check(!Together.AskToComeAlong(false, true, false, true), "on your own: never asked");
+        Check(!Together.AskToComeAlong(true, false, false, true) && !Together.AskToComeAlong(true, true, true, true), "near, or already behind the black screen: nothing to ask");
+        Check(Together.LeaveAlone(true, false, false) && !Together.LeaveAlone(true, true, false) && !Together.LeaveAlone(true, false, true) && !Together.LeaveAlone(false, false, false),
+              "only a far guest in free roam, not already covered, is left out of the host's fades");
+        Check(!Together.HostGone(Together.SilentMs) && Together.HostGone(Together.SilentMs + 1), "a silent host lets the black screen go after 2 minutes");
+        Check(Together.ReadSolo(Together.Own) == true && Together.ReadSolo(Together.With) == false && Together.ReadSolo("later") == null && Together.ReadSolo(null) == null, "the notice's words");
+        var solo = new System.Collections.Generic.HashSet<byte> { 3 };
+        var guests = Together.Guests(new byte[] { 1, 2, 3, 4, 2 }, 1, solo);
+        Check(guests.Count == 2 && guests.Contains(2) && guests.Contains(4), "host side: everyone but the host and the ones on their own, without any accept");
+        Check(Together.Guests(new byte[] { 1 }, 1, solo).Count == 0, "alone: nobody");
+        Check(GuestTogether.FarM == Authority.LeaveRadius, "far is where the host's world ends");
     }
 
     static void OnlineRoomIsNotExtra()

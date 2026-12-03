@@ -3,6 +3,30 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Always together: no more "mission party" to manage, a guest is simply with
+  the host. Close to the host, their cutscenes and loading screens take you
+  along as before. In free roam you go where you like: the old 30-second
+  "going to <host> - press N to stay here" question no longer fires just
+  because you rode 300 m away, and N no longer means "ask me again in 5
+  minutes". When the host is in a story mission and you're far off, a
+  10-second countdown ("going to <host>'s mission - press N to stay here")
+  puts you next to them. To play apart there's one co-op menu row for guests,
+  "Go off on my own", which turns into "Rejoin <host>" (N on the countdown
+  does the same); riding back to the host makes you with them again, and
+  you're reminded when the host starts a mission. The host's "Mission party:
+  on/off" switch is gone from the menu (a host could switch it off and
+  forget); [Gameplay] KeepTogether=No in the host's ini turns it all off.
+  [Keys] MissionParty= is now OnMyOwn= (the old name still works). A guest
+  left on a black screen by a host whose game stopped answering gets their
+  screen back after 2 minutes, and the black screen steps aside while the
+  co-op menu is open. The host repeats its invite every 30 s (a lost one left
+  an older guest out of the party for good). Older versions still work with
+  this one: an older guest keeps its old party prompts, an older host's party
+  switch is honoured; a guest's choice goes to the host as a new notice
+  (older hosts ignore it), no protocol change. From the community build. Not
+  tested in game.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

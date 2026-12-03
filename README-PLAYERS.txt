@@ -89,18 +89,31 @@ IN GAME
   (their own saves don't change). A save still in Chapter 1 keeps you in the
   snowy mountains with the map locked, so to join someone, be past Chapter 1
   (finish it, or load a save from the start of Chapter 2). A host in Chapter 1
-  is fine: the mission party (F10 twice) brings friends to them.
-  The mission party is on by default: as soon as someone else is on the
-  server, everyone follows the host into missions. Members are faded out
-  while the host is in a cutscene and put next to the host afterwards, or when
-  the host gets far away. Far from the host (hunting, say) you are asked first:
-  "going to <host> in 30 s" - N keeps you where you are for 5 minutes, Y goes
-  at once. The host can switch the party off and on in the co-op menu.
+  is fine: their missions bring friends to them.
+  Playing together needs nothing from you: a guest is always with the host.
+  - Close to the host, when they're in a cutscene or loading, your screen
+    goes black with a line saying what the host is doing (or the cutscene
+    plays in your game too), and you're put next to them when it ends.
+  - In free roam, go where you like: wander off hunting and nothing pulls
+    you back.
+  - When the host is in a story mission and you're far away, a 10-second
+    countdown says "going to <host>'s mission" and then puts you next to
+    them. Press N to stay where you are instead, Y to go at once.
+  - To play apart for a while: F10 twice > Go off on my own. The host's
+    missions and cutscenes then leave you alone (you stay in their story).
+    F10 twice > Rejoin <host> puts you back next to them; riding back to the
+    host does it too. You're reminded when the host starts a mission.
+  - Ever stuck on a black screen? F10 twice > Go off on my own frees you
+    (it also lifts by itself if the host's game stops answering for 2
+    minutes).
+  The host has nothing to switch. KeepTogether=No under [Gameplay] in the
+  host's RDR2Coop.ini stops guests being brought along.
   Guests see where the host's story missions start: yellow markers named
-  "<host>'s mission". In a mission party, get to one first and the host can
-  press Y to join you there.
-  F10 twice opens the co-op menu: the mission party switch (host), host
-  your own game again after joining someone else's, and the server browser.
+  "<host>'s mission". Get to one first and the host can press Y to join you
+  there.
+  F10 twice opens the co-op menu: going off on your own or back to the host
+  (guests), host your own game again after joining someone else's, and the
+  server browser.
   When a newer version is out, the mod says so (it checks at the start and
   every 30 minutes while you play) and the menu offers "Update to x": it
   installs only releases signed by the mod (press Insert to load it).

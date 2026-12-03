@@ -40,6 +40,7 @@ namespace RDR2Coop.Mod
         public static bool Trains = true;       // trains players drive, and ones the mod didn't know
         public static bool MiniGames = true;    // co-op stands back while you play poker, blackjack, dominoes...
         public static bool Bubbles = false;     // every game runs its own world; nearby players' worlds show alongside (src/Net/Bubbles.cs)
+        public static bool KeepTogether = true;   // guests come along with the host into missions and cutscenes (src/Net/Together.cs); No: the host's game doesn't bring them
         public static bool CompanionPlay = false;   // in the host's story missions each guest plays a companion (Dutch, Bill...) on the host's screen
         public static bool EntityMigration = false;   // bubbles: a guest a brawl is with simulates that NPC (Mod/MirrorWorld.cs, Mod/OwnedWorld.cs)
         public static bool Brawling = true;      // an NPC brawling with a player brawls with them in every game (0.9.0-beta.8.7)
@@ -55,6 +56,7 @@ namespace RDR2Coop.Mod
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
+            KeepTogether = On(ini, "KeepTogether");
             CompanionPlay = ini.Get("Gameplay", "CompanionPlay", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for (8.8)
             EntityMigration = ini.Get("Gameplay", "EntityMigration", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
             Brawling = On(ini, "Brawling"); Lasso = On(ini, "Lasso"); Talk = On(ini, "Talk");
