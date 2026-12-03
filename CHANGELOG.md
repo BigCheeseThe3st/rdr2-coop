@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Trading: the co-op menu's "Trade with a partner" offers them money, a weapon,
+  ammo or satchel items (tonics, herbs, baits, jewellery, talismans...). They
+  see "<name> offers you ...: Y accept / N decline"; nothing leaves you unless
+  they say yes and you still have it, and whatever their game can't take, or
+  nobody answers for, comes back to you. Never in a story mission, a cutscene
+  or at a table. A traded weapon arrives plain (engravings stay behind). Both
+  players need it (older versions ignore it; no protocol change).
+  [Gameplay] Trading=No turns it off. From the community build. Not tested in
+  game.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

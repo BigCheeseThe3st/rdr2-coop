@@ -150,6 +150,10 @@ IN GAME
   [Keys] in RDR2Coop.ini gives it a key.
   F10 twice > Give money to a partner hands them some of your cash ($10,000
   at most); if their game doesn't take it within 10 seconds you get it back.
+  F10 twice > Trade with a partner offers them money, a weapon, ammo or satchel
+  items (tonics, herbs, baits, jewellery...); they press Y to take it or N to
+  say no. Nothing leaves you unless they say yes, and what their game can't
+  take comes back to you. Not during a story mission or a cutscene.
   F10 twice > Play cards or dice here opens a table where you stand (pick the
   game and the stakes); partners within 10 m sit down with F10 twice > Join
   <name>'s <game> table. When it's your move a list of moves opens by itself (F10

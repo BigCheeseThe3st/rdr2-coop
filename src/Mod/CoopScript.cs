@@ -105,6 +105,7 @@ namespace RDR2Coop.Mod
         readonly Contests _contests = new Contests();   // races, duels, shooting, hunting: the mod's contests
         readonly Spectator _spectate = new Spectator();   // watching a partner while we're down or dead
         readonly Pings _pings = new Pings(); readonly MoneyGifts _gifts = new MoneyGifts();   // "look here" pings, giving a partner money
+        readonly Trading _trading = new Trading();   // offering a partner money, a weapon, ammo or satchel items (community build)
         readonly EmoteMenu _emotes = new EmoteMenu();   // wave, point, laugh...: partners see them
         readonly Tables _modTables = new Tables();   // the mod's own card and dice tables (poker, blackjack...)
         readonly GamePoker _gamePoker = new GamePoker();   // guests in card players' seats at the game's own poker
@@ -215,6 +216,7 @@ namespace RDR2Coop.Mod
             Contests.Register("duel", () => new Duel(), done => Duels.Setup(done, _link, standIn), (c, now) => Duels.View(c, now, standIn));
             ServerBrowser.Extras.Add(new MenuExtra(() => _pings.MenuLabel(_link), () => _pings.Request(), help: () => "Marks the spot you're looking at, so your partners can see where you mean."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _gifts.MenuLabel(_link), () => _gifts.MenuAct(_link), help: () => "Give some of your money to a partner, up to $10,000 at a time."));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _trading.MenuLabel(_link), () => _trading.MenuAct(_link), help: () => "Offer a partner money, a weapon, ammo or satchel items. They answer Y or N; nothing leaves you unless they say yes."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _gamePoker.MenuLabel(_link), () => _gamePoker.MenuAct(_link), help: () => "Take a card player's seat at the host's poker table: the game deals you in and you play their chips."));
             if (ini.Get("Games", "HighCard", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase)) Tables.Register("highcard", () => new HighCard());   // the tables' sample game
             Tables.Register("dice", () => new LiarsDice());
@@ -392,6 +394,7 @@ namespace RDR2Coop.Mod
                 if (n.Kind == NoticeKind.SlowMo) { SlowMo.OnNotice(from, n.Text, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Ping) { _pings.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Money) { _gifts.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.Trade && !(n.Text ?? "").StartsWith("reward", StringComparison.Ordinal)) { _trading.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }   // "reward...": shared rewards' lines
                 if (n.Kind == NoticeKind.Emote) { _emotes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Contest) { _contests.OnNotice(from, n.Text, _link, id => _remotes.TryGetValue(id, out var cr) && cr.HasLast ? cr.Last.Position : (Vec3?)null, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.GamePoker) { _gamePoker.OnNotice(from, n.Text, id => _remotes.TryGetValue(id, out var gp) && gp.HasLast ? gp.Last.Position : (Vec3?)null); return; }
@@ -486,6 +489,7 @@ namespace RDR2Coop.Mod
             _contests.Clear(_link);
             _spectate.Stop();
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
+            _trading.Clear();   // goods of ours in a trade come back
             _emotes.Clear();
             _modTables.Clear(_link);
             _gamePoker.Clear();
@@ -682,6 +686,7 @@ namespace RDR2Coop.Mod
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back
             SlowMo.Tick(_link, now);
+            _trading.Game.Flush();   // connected or not: our own goods back from a trade
 #if !NET48
             EnrageGuest.Tick(_link.State == LinkState.Connected && !_link.IAmHost && _link.Roster.Count > 1, now);
 #endif
@@ -979,6 +984,7 @@ namespace RDR2Coop.Mod
             _scoreboard.Tick(_link, now, _contests.Showing);   // the contest panel has the slot while it shows
             _contests.Tick(_link, myPos, now);
             _pings.Tick(_link, me, now); _gifts.Tick(_link, now);
+            _trading.Tick(_link, now);
             _emotes.Tick(_link, me.Handle, _down.IsDown, puppets, now);
             _gamePoker.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var gt) && gt.HasLast ? gt.Last.Position : (Vec3?)null, now);
             _modTables.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var tr) && tr.HasLast ? tr.Last.Position : (Vec3?)null, _down.IsDown, _browser.IsOpen, now);
@@ -1199,6 +1205,7 @@ namespace RDR2Coop.Mod
             if (_logs != null && _logs.OnKey(e.KeyCode)) return;   // the beta-logs question comes before every other Y/N
             if (_hostWorld != null && _hostWorld.OnKey(e.KeyCode)) return;   // bring back the last session's checkpoint?
             if (TableGames.Busy && (e.KeyCode == Keys.Y || e.KeyCode == Keys.N)) return;   // the questions they answer wait too
+            if (_trading.OnKey(e.KeyCode, _link)) return;   // a partner's offer: Y accept / N decline
             if (Activities.Busy && (e.KeyCode == _teleportKey || e.KeyCode == _travelKey || e.KeyCode == _ride.Key)) { Say("Co-op: finish what you're doing first"); return; }
             if (_partyKey != Keys.None && e.KeyCode == _partyKey) { _party.Toggle(_link); return; }
             if (_partyList.OnKey(e.KeyCode)) return;
@@ -1308,6 +1315,7 @@ namespace RDR2Coop.Mod
             _contests.Clear(_link);   // the contest we host is called off; its blips and markers go
             _spectate.Stop();   // the game's own camera back
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
+            _trading.Clear(true);   // our goods out in a trade come back now, whatever we're doing
             _emotes.Clear();
             _modTables.Clear(_link);   // we get up; the table we host closes
             _chat.Clear();
