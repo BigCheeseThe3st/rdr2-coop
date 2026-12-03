@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Shops work for every player: in a partner's world (a guest in the host's,
+  or the host in a guest's) the shops used to have nobody to buy from, since
+  the mod hid or removed your game's own clerk and showed a copy of the
+  owner's, which no shop of yours knows. Now your own clerk stays at the
+  counter and the owner's copy of it isn't shown; each player buys from their
+  own shop with their own money. [Gameplay] GuestShops=No turns it off. Not
+  tested in game yet. From Erekle2909's fork (ShopClerks), via the community
+  build (IceMunkz/rdr2-coop).
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

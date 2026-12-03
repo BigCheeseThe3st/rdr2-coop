@@ -167,6 +167,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("shop clerks: our own clerk stands for the owner's copy of it, once, only at the counter", ShopClerkMatch);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -3916,5 +3917,28 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void ShopClerkMatch()
+    {
+        var clerks = new System.Collections.Generic.List<ClerkCandidate>
+        {
+            new ClerkCandidate { Handle = 21, Model = 0xAAAA, Position = new Vec3(0, 0, 0) },     // the general store's clerk
+            new ClerkCandidate { Handle = 22, Model = 0xBBBB, Position = new Vec3(40, 0, 0) },    // the gunsmith down the street
+        };
+        Check(ShopClerks.StandFor(clerks, 0xAAAA, new Vec3(1.5f, 0, 0)) == 21, "same model a step or two off: our clerk");
+        Check(ShopClerks.StandFor(clerks, 0xAAAA, new Vec3(6, 0, 0)) == 0, "same model past the counter: a copy as usual");
+        Check(ShopClerks.StandFor(clerks, 0xCCCC, new Vec3(0.8f, 0, 0)) == 21, "another model on the clerk's very spot: still the clerk");
+        Check(ShopClerks.StandFor(clerks, 0xCCCC, new Vec3(2, 0, 0)) == 0, "another model a customer's step away: a copy (a customer)");
+        Check(ShopClerks.StandFor(clerks, 0xBBBB, new Vec3(1.5f, 0, 0)) == 0, "the gunsmith's model at the store, 1.5 m off: neither clerk");
+        Check(ShopClerks.StandFor(clerks, 0xBBBB, new Vec3(39, 0, 0)) == 22, "the gunsmith's model at the gunsmith's: the gunsmith");
+        Check(ShopClerks.StandFor(clerks, 0xAAAA, new Vec3(0, 0, 0), new System.Collections.Generic.HashSet<int> { 21 }) == 0, "one copy per clerk");
+        Check(ShopClerks.StandFor(new System.Collections.Generic.List<ClerkCandidate>(), 0xAAAA, new Vec3(0, 0, 0)) == 0, "no clerks: nobody");
+        Check(System.Array.IndexOf(ShopClerks.Scripts, "shop_general") >= 0 && System.Array.IndexOf(ShopClerks.Scripts, "shop_gunsmith") >= 0, "the general store and the gunsmith are shops");
+        Check(ShopClerks.Keep(true, false, false, 100f), "a shop script's own clerk: kept wherever it stands");
+        Check(ShopClerks.Keep(false, true, true, 5f), "the town's persistent clerk by us while a shop runs: kept");
+        Check(!ShopClerks.Keep(false, true, false, 5f), "no shop running: the persistent character is a townsman, cleared as usual");
+        Check(!ShopClerks.Keep(false, true, true, ShopClerks.PersistentReach + 1f), "a persistent character across town: not the clerk");
+        Check(!ShopClerks.Keep(false, false, true, 1f), "anyone else: not a clerk");
     }
 }

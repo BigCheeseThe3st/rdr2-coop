@@ -168,6 +168,8 @@ IN GAME
   T opens the chat: type a message and press Enter, and everyone in the
   session sees it for 10 seconds (partners need 0.8.0 too; [Keys] Chat= in
   RDR2Coop.ini changes the key).
+  Shops work in a partner's world too: your own shopkeeper stays behind the
+  counter and you buy with your own money (GuestShops=No turns that off).
   Next to a partner on their horse, F (the mount button) sits you behind them;
   dismount to get off. RideDouble= under [Keys] gives it a key of its own.
 

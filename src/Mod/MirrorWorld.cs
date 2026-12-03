@@ -100,6 +100,12 @@ namespace RDR2Coop.Mod
         readonly Dictionary<ushort, int> _sim = new Dictionary<ushort, int>();
         readonly HashSet<ushort> _released = new HashSet<ushort>();
         readonly HashSet<int> _horseLogged = new HashSet<int>();   // breeds already logged by the guest clear   // our own script-made people (camp, side quests), hidden while we show the owner's world
+        // Shops ([Gameplay] GuestShops, Net/ShopClerks.cs; from Erekle2909's fork): our own clerks kept at their counters,
+        // and the owner's ids they stand for (no copy of those).
+        readonly HashSet<int> _clerks = new HashSet<int>();
+        readonly Dictionary<ushort, int> _clerkFor = new Dictionary<ushort, int>();
+        List<ClerkCandidate> _clerkCands;   // our clerks as ClerkFor matches them, made once a tick
+        long _clerkScanMs;
         static uint _neutralGroup, _hostileGroup;   // the joaat of fixed names: the same for every instance; made on first use, owner or follower
         byte _myId;
 
@@ -134,6 +140,8 @@ namespace RDR2Coop.Mod
                 _lastClearMs = now;
                 ClearLocalPeds(puppets.Values, states);
             }
+            if (Bubbles && Sync.GuestShops && now - _clerkScanMs > 1000) { _clerkScanMs = now; NoteClerks(); }   // no clear in bubbles: the clerks are looked for here
+            _clerkCands = null;
             _myId = link.MyId;
 
             // Vehicles before people, so passengers have somewhere to sit.
@@ -172,6 +180,7 @@ namespace RDR2Coop.Mod
                 Update(e, puppets, now);
             }
             foreach (var id in _mirrors.Keys.Where(id => !seen.Contains(id)).ToList()) Remove(id);
+            foreach (var id in _clerkFor.Keys.Where(id => !seen.Contains(id)).ToList()) _clerkFor.Remove(id);
             _released.RemoveWhere(id => !seen.Contains(id));   // the handback's stream entries stopped coming
             SimTick(now);
             TalkScan(now);
@@ -270,6 +279,12 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (_taken.Contains(e.Id) || _released.Contains(e.Id) || _sim.ContainsKey(e.Id)) return;
+            // The owner's shop clerk where we keep our own: ours stands for it (our shop sells only through ours).
+            if (_clerks.Count > 0 && Sync.GuestShops && ClerkFor(e) != 0)
+            {
+                if (_mirrors.ContainsKey(e.Id)) Remove(e.Id);
+                return;
+            }
             if (!_mirrors.TryGetValue(e.Id, out var m) || m.Model != e.Model || !Peds.Exists(m.Ped))
             {
                 if (m != null) Remove(e.Id);
@@ -855,6 +870,52 @@ namespace RDR2Coop.Mod
             }
         }
 
+        // Our own shop clerk (ShopKeepers.Is), kept at the counter, seen and solid: never hidden (that left the guest a shop
+        // with nobody to buy from) nor deleted. Erekle2909's fork; hidden ones come back only if we hid them.
+        void KeepClerk(int h)
+        {
+            if (_hidden.Remove(h))
+            {
+                ENTITY.FREEZE_ENTITY_POSITION(h, false);
+                ENTITY.SET_ENTITY_COLLISION(h, true, true);
+                ENTITY.SET_ENTITY_VISIBLE(h, true);
+            }
+            if (_clerks.Add(h))
+                CoopScript.Log($"shop: our own clerk {ENTITY.GET_ENTITY_MODEL(h):X8} kept at the counter (our shop sells only through it); the owner's copy of it isn't shown");
+        }
+
+        // Bubbles: no clear runs, so our clerks near us are looked for here (once a second).
+        void NoteClerks()
+        {
+            var mePos = Game.Player.Character.Position;
+            _clerks.RemoveWhere(c => !Peds.Exists(c) || Peds.Position(c).DistanceTo(mePos) > ClearRadius);
+            foreach (int h in EntityScan.Peds(new[] { mePos }, 30f))
+                if (!_clerks.Contains(h) && !IsCopyGroup(h) && !Peds.Ours.Contains(h) && ShopKeepers.Is(h, mePos)) KeepClerk(h);
+        }
+
+        // Which of our clerks stands for this NPC of the owner's (0: none, it gets a copy as usual).
+        int ClerkFor(EntityState e)
+        {
+            if (e.Dead || (e.Flags & (EntityFlags.Animal | EntityFlags.PlayerHorse | EntityFlags.Protected)) != 0) return 0;
+            if (_clerkFor.TryGetValue(e.Id, out int had))
+            {
+                if (_clerks.Contains(had) && Peds.Exists(had)) return had;
+                _clerkFor.Remove(e.Id);
+            }
+            if (_clerkCands == null)   // once a tick (Tick empties it), not once per NPC of the owner's
+            {
+                _clerkCands = new List<ClerkCandidate>();
+                foreach (int h in _clerks)
+                    if (Peds.Exists(h) && !ENTITY.IS_ENTITY_DEAD(h))
+                        _clerkCands.Add(new ClerkCandidate { Handle = h, Model = ENTITY.GET_ENTITY_MODEL(h), Position = CoopScript.ToNet(Peds.Position(h)) });
+            }
+            int clerk = ShopClerks.StandFor(_clerkCands, e.Model, e.Position, _clerkFor.Values);
+            if (clerk == 0) return 0;
+            _clerkFor[e.Id] = clerk;
+            CoopScript.Log($"shop: the owner's {e.Model:X8} ({e.Id}) is our clerk {ENTITY.GET_ENTITY_MODEL(clerk):X8} here: no copy on top of it");
+            return clerk;
+        }
+
         // Who a brawling copy goes for: us, or the stand-in of the player it fights.
         int FightTarget(EntityState e, IDictionary<byte, Puppet> puppets)
         {
@@ -925,6 +986,8 @@ namespace RDR2Coop.Mod
         {
             var me = Game.Player.Character;
             var keep = new HashSet<int>(_mirrors.Values.Select(m => m.Ped)) { me.Handle };
+            _clerks.RemoveWhere(c => !Peds.Exists(c) || Peds.Position(c).DistanceTo(me.Position) > ClearRadius);
+            keep.UnionWith(_clerks);
             foreach (var p in puppets) { keep.Add(p.Handle); keep.Add(p.HorseHandle); }
             if (me.IsOnMount && me.CurrentMount != null) keep.Add(me.CurrentMount.Handle);
             var horse = Game.Player.ActiveHorse;
@@ -962,6 +1025,7 @@ namespace RDR2Coop.Mod
                     if (ENTITY.IS_ENTITY_A_MISSION_ENTITY(h))
                     {
                         if (Sync.OwnMissionsAsGuest || Peds.Ours.Contains(h)) continue;   // never the mod's own peds (wagon drivers, carried bodies, partners' horses)
+                        if (ShopKeepers.Is(h, mePos)) { KeepClerk(h); continue; }   // a shop script's clerk: the only one our shop sells through
                         // Removed, not hidden: one of ours that fights us or dislikes/hates us (hidden people still shoot and
                         // grab: a hideout's Del Lobos pinned a guest, robbers and ambushers (dislike, 4) the author, invisible,
                         // 31 Oct). The rest stay hidden: removing a horse race's 12 riders made its script put them straight back
@@ -981,6 +1045,7 @@ namespace RDR2Coop.Mod
                     }
                     // The owner's snapshot has this very person here (same model, right spot, no copy yet):
                     // kept for Update to bind as the mirror (v14: the old delete + spawn was the visible pop).
+                    if (ShopKeepers.Is(h, mePos)) { KeepClerk(h); continue; }   // a town's persistent clerk: never deleted
                     if (WantedForAdoption(h, states)) continue;
                 }
                 ENTITY.SET_ENTITY_AS_MISSION_ENTITY(h, true, true);   // ambient peds can only be deleted as mission entities
@@ -1028,7 +1093,7 @@ namespace RDR2Coop.Mod
             foreach (int h in EntityScan.Peds(new[] { at }, Adoption.MaxDistance))
             {
                 if (!Peds.Exists(h) || PED.IS_PED_A_PLAYER(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
-                if (Peds.Ours.Contains(h) || IsCopyGroup(h) || _hidden.Contains(h)) continue;
+                if (Peds.Ours.Contains(h) || IsCopyGroup(h) || _hidden.Contains(h) || _clerks.Contains(h)) continue;
                 if (ENTITY.IS_ENTITY_A_MISSION_ENTITY(h)) continue;   // a game script's ped: its script expects it
                 if (TableGames.CardPlayer(h) || PED._GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(h) != 0) continue;
                 uint model = ENTITY.GET_ENTITY_MODEL(h);
@@ -1223,6 +1288,8 @@ namespace RDR2Coop.Mod
         public void Clear()
         {
             ShowHidden();
+            _clerks.Clear();
+            _clerkFor.Clear();
             _taken.Clear();
             _looks.Clear();
             foreach (var kv in _sim) _link?.SendAction(_ownerId, ActionKind.Return, kv.Key);   // else the owner streams it never again

@@ -119,6 +119,7 @@ namespace RDR2Coop.Mod
             if (h == (Game.Player.ActiveHorse?.Handle ?? 0) || h == PED._GET_LAST_MOUNT(meH) || (me.IsOnMount && me.CurrentMount != null && h == me.CurrentMount.Handle)) return true;
             if (veh != 0 && Peds.VehicleOf(h) == veh) return true;
             if (PED._GET_CARRIER_AS_PED(h) == meH || MissionRoles.Known(h)) return true;
+            if (ShopKeepers.Is(h, me.Position)) return true;   // our shop's clerk ([Gameplay] GuestShops): the only one our shop sells through
             return PED.IS_PED_GROUP_MEMBER(h, PLAYER.GET_PLAYER_GROUP(PLAYER.PLAYER_ID()), false);
         }
 
