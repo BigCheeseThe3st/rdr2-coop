@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased - protocol 14
+- Riding into a busy town as a guest, the host's people appear over about a
+  second instead of all in one frame: 4 new copies a frame, nearest first, with
+  at most 12 models loading at once. With up to 192 copies (0.9.1-beta.1) a town
+  asked the guest's game for all of them at once. Guests' games froze or closed
+  with "Unknown error: FFFFF" entering Valentine and Rhodes (#43, #51); this may
+  be why, not confirmed. The log says every 10 s how many were put off.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

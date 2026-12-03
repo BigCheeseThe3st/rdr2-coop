@@ -86,6 +86,7 @@ namespace RDR2Coop.Mod
         readonly WorldBuffer _buffer;
         readonly Dictionary<ushort, Mirror> _mirrors = new Dictionary<ushort, Mirror>();
         long _hitLogMs, _deadLogMs;   // diagnostics (0.9.0): one line a second at most
+        readonly SpawnBudget _spawns = new SpawnBudget();   // new copies a frame (#51)
         const int KillWaitMs = 3000;  // a copy we killed stays down this long for the owner's game to catch up
         readonly HashSet<uint> _missingModels = new HashSet<uint>();   // not in this game's files: never tried again
         readonly RetryBook _retry = new RetryBook();                     // refused or slow for now: tried again after a wait
@@ -165,8 +166,11 @@ namespace RDR2Coop.Mod
             if (myMount != 0) foreach (var kv in _mirrors.Where(kv => kv.Value.Ped == myMount).ToList()) Take(kv.Key, kv.Value);
 
             var seen = new HashSet<ushort>();
-            // Horses first, so their riders can be put on them in the same tick.
-            foreach (var e in states.OrderBy(s => s.MountId == 0 ? 0 : 1))
+            // Horses first, so their riders can be put on them in the same tick; nearest first, since only a few new
+            // copies are made a frame (SpawnBudget: a whole town at once froze or crashed guests' games, #51).
+            _spawns.NewFrame();
+            var mePos = Peds.Position(myPed);
+            foreach (var e in states.OrderBy(s => s.MountId == 0 ? 0 : 1).ThenBy(s => CoopScript.ToGame(s.Position).DistanceTo(mePos)))
             {
                 seen.Add(e.Id);
                 Update(e, puppets, now);
@@ -282,7 +286,7 @@ namespace RDR2Coop.Mod
                     ped = Adopt(e);   // a matching ambient ped of ours: bound, not deleted + spawned
                     if (ped == 0)
                     {
-                        if (!ModelReady(e.Model, now)) return;
+                        if (!ModelReady(e.Model, now) || !_spawns.Take()) return;   // no budget left this frame: next frame
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {
@@ -442,6 +446,7 @@ namespace RDR2Coop.Mod
             if (_missingModels.Contains(model) || !_retry.CanTry(model, now)) return false;
             if (STREAMING.HAS_MODEL_LOADED(model)) { _loadingSince.Remove(model); return true; }
             if (!new Model(model).IsInCdImage) { _missingModels.Add(model); CoopScript.Log($"model {model:X8} isn't in the game files"); return false; }
+            if (!_loadingSince.ContainsKey(model) && !SpawnBudget.MayLoad(_loadingSince.Count)) return false;   // enough loading already (#51)
             STREAMING.REQUEST_MODEL(model, false);
             if (!_loadingSince.TryGetValue(model, out long since)) _loadingSince[model] = now;
             else if (now - since > 15000)
@@ -598,6 +603,9 @@ namespace RDR2Coop.Mod
             _lastStatsMs = now;
             if (_gapCount > 0 || _snaps > 0)
                 CoopScript.Log($"vehicles ({VehicleMode}): {_vehicles.Count} copies, gap avg {_gapSum / Math.Max(1, _gapCount):0.0} m, max {_gapMax:0.0} m, snaps {_snaps}");
+            if (_spawns.Deferred > 0)
+                CoopScript.Log($"copies: {_mirrors.Count} shown; {_spawns.Deferred} new ones put off to a later frame in 10 s (up to {_spawns.MostInOneFrame} in one frame; {SpawnBudget.PerFrame} a frame, {_loadingSince.Count} models loading)");
+            _spawns.Report();
             _gapSum = 0; _gapCount = 0; _gapMax = 0; _snaps = 0;
         }
 

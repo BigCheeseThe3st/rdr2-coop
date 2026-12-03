@@ -17,6 +17,7 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("new NPC copies: a few a frame, a few models loading (#51)", SpawnBudgetRules);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3916,5 +3917,19 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+    static void SpawnBudgetRules()
+    {
+        var b = new SpawnBudget();
+        b.NewFrame();
+        int made = 0;
+        for (int i = 0; i < 192; i++) if (b.Take()) made++;
+        Check(made == SpawnBudget.PerFrame && b.Deferred == 192 - SpawnBudget.PerFrame && b.MostInOneFrame == 192 - SpawnBudget.PerFrame, "a whole town at once: only a few this frame");
+        int frames = 1, left = 192 - made;
+        while (left > 0) { b.NewFrame(); frames++; while (left > 0 && b.Take()) left--; }
+        Check(frames == 192 / SpawnBudget.PerFrame, "all 192 within " + frames + " frames (about a second)");
+        b.Report();
+        Check(b.Deferred == 0 && b.MostInOneFrame == 0, "the report starts the count over");
+        Check(SpawnBudget.MayLoad(0) && SpawnBudget.MayLoad(SpawnBudget.ModelsLoading - 1) && !SpawnBudget.MayLoad(SpawnBudget.ModelsLoading), "a few models loading at once");
     }
 }
