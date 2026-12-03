@@ -151,6 +151,8 @@ namespace RDR2Coop.Mod
             string name = ini.Get("Coop", "Name", Environment.UserName);
             string server = ini.Get("Coop", "Server", "127.0.0.1");
             int port = ini.Get("Coop", "Port", ServerLink.DefaultPort);
+            if (!ServerLink.UsablePort(port)) { Log($"settings: Port {port} isn't a port (1-65535): using {ServerLink.DefaultPort}"); port = ServerLink.DefaultPort; }
+            if (!ServerLink.UsableServer(server)) { Log($"settings: Server '{server}' isn't an address to join: using 127.0.0.1"); server = "127.0.0.1"; }
             string password = ini.Get("Coop", "Password", "");
             bool preferHost = ini.Get("Coop", "PreferHost", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
             string appearAs = ini.Get("Coop", "AppearAs", "");
@@ -162,6 +164,7 @@ namespace RDR2Coop.Mod
             _roomName = ini.Get("Coop", "RoomName", name + "'s game");
             bool runServer = ini.Get("Coop", "RunServer", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
             _hostPort = runServer ? port : ini.Get("Coop", "HostPort", ServerLink.DefaultPort);
+            if (!ServerLink.UsablePort(_hostPort)) { Log($"settings: HostPort {_hostPort} isn't a port (1-65535): using {ServerLink.DefaultPort}"); _hostPort = ServerLink.DefaultPort; }
             _hostPassword = runServer ? password : ini.Get("Coop", "HostPassword", "");
             if (runServer)
             {

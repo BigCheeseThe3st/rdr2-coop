@@ -76,7 +76,7 @@ namespace RDR2Coop.Mod
                     bool joinable = _rendezvous != null || !(_upnp != null && Shared(_upnp.PublicIp));   // a shared (CGNAT) address is joined through the rendezvous only
                     if (_listServer != null && joinable)
                     {
-                        string ipv4 = _rendezvous?.Mapped?.Address.ToString() ?? _upnp?.PublicIp;   // the public one, for a host reaching the list over IPv6
+                        string ipv4 = _rendezvous?.Mapped?.Address.ToString() ?? (Upnp.KnownAddress(_upnp?.PublicIp) ? _upnp.PublicIp : null);   // the public one (never 0.0.0.0), for a host reaching the list over IPv6
                         string err = RoomList.Announce(_listServer, _roomName, _port, _host.PlayerCount, 4, ipv4, out string listedAs);
                         if (listedAs != null) ListedAs = listedAs;
                         if (err != null && err != lastError) Note("Co-op: your room couldn't be listed online: " + err);
@@ -110,7 +110,14 @@ namespace RDR2Coop.Mod
                 return;
             }
             _upnp = u;
-            if (Shared(u.PublicIp))
+            if (!Upnp.KnownAddress(u.PublicIp))
+            {
+                Status += ", port open, internet address unknown";
+                CoopScript.Log($"UPnP: UDP {_port} open on the router, but it gave no internet address ('{u.PublicIp}')");
+                Note(_rendezvous != null ? "Co-op server running: friends join over the internet without port forwarding (your router didn't say its internet address)."
+                    : $"Co-op server running, UDP {_port} open, but the router didn't say your internet address (often a second router in front of it): friends join your internet address (your router's status page shows it) port {_port}, or start a free dedicated server in the Discord's #find-a-partner.");
+            }
+            else if (Shared(u.PublicIp))
             {
                 Status += $", port open but {u.PublicIp} is shared";
                 Note(_rendezvous != null ? "Co-op server running: your provider shares your internet address (CGNAT), so friends join through the mod's connection help (no port forwarding)."

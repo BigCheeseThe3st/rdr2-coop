@@ -89,6 +89,11 @@ namespace RDR2Coop.Net
                 new Thread(() => Rendezvous(rendezvous.TrimEnd('/'), ip, port, log ?? (s => { }))) { IsBackground = true, Name = "RDR2Coop.Join" }.Start();
         }
 
+        // Settings typos (Port=220044, Server=0) used to stop the whole mod at start: refuse them here, the caller falls back.
+        public static bool UsablePort(int port) => port > 0 && port <= 65535;
+        public static bool UsableServer(string host) =>
+            !string.IsNullOrWhiteSpace(host) && !(IPAddress.TryParse(host.Trim(), out var a) && (a.Equals(IPAddress.Any) || a.Equals(IPAddress.IPv6Any)));
+
         static bool IsPublic(IPAddress ip)
         {
             if (ip.AddressFamily != AddressFamily.InterNetwork) return false;

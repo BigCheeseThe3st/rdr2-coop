@@ -22,6 +22,9 @@ namespace RDR2Coop.Net
         readonly string _control, _service;
         public string LocalIp { get; }
         public string PublicIp { get; private set; }
+        // Routers behind another router (or that failed GetExternalIPAddress) give nothing or 0.0.0.0: not an address to hand out.
+        public static bool KnownAddress(string ip) =>
+            System.Net.IPAddress.TryParse(ip ?? "", out var a) && !a.Equals(System.Net.IPAddress.Any) && !a.Equals(System.Net.IPAddress.IPv6Any);
 
         Upnp(string control, string service, string localIp) { _control = control; _service = service; LocalIp = localIp; }
 

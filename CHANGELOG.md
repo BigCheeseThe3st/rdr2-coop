@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.0-beta.8.14 (beta, 3 Dec 2026) - protocol 14
+- A typo in scripts\RDR2Coop.ini no longer stops the mod from starting: a Port
+  or HostPort that isn't a real port (like 220044) or a Server of 0 / 0.0.0.0
+  used to end in "start failed" in the log with no co-op at all. The mod now
+  says which setting was wrong ("settings:" line in the log) and uses the usual
+  value instead (port 27460, Server 127.0.0.1).
+- Hosting: when the router opens the port but doesn't say your internet address
+  (often a second router in front of it), F10 no longer shows "friends join
+  :27460" or "0.0.0.0:27460". It says the address is unknown and what to do;
+  with joining without port forwarding (beta 8.10+) friends still get in.
+- Not tested in game.
+
 ## 0.9.0-beta.8.13 (beta, 2 Dec 2026) - protocol 14
 - F10 > Settings: a new tab for the everyday settings. Enter flips an on/off setting
   (shared slow motion, host pause, name tags, chat, waypoints...) and it works at

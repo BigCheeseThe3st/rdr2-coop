@@ -31,6 +31,7 @@ static class NetTests
         Run("carrying: where a partner's load goes, odd values show nothing", CarryWhere);
         Run("carrying: a horse's biggest load", CarryBiggest);
         Run("ini reader handles the shipped settings file", IniShippedFile);
+        Run("settings typos in Port/Server are refused, not a crash at start", UsableSettings);
         Run("world snapshot round trip, compact encoding precision", WorldRoundTrip);
         Run("oversized world snapshot is cut to 48", WorldCapped);
         Run("48 NPCs + 16 vehicles split into packets under the budget", WorldSplitsAcrossPackets);
@@ -189,6 +190,14 @@ static class NetTests
         catch (Exception e) { _failed++; Console.WriteLine("  FAIL " + name + ": " + e.Message); }
     }
 
+    static void UsableSettings()
+    {
+        Check(ServerLink.UsablePort(27460) && ServerLink.UsablePort(1) && ServerLink.UsablePort(65535), "real ports");
+        Check(!ServerLink.UsablePort(0) && !ServerLink.UsablePort(-5) && !ServerLink.UsablePort(220044), "typos");
+        Check(ServerLink.UsableServer("127.0.0.1") && ServerLink.UsableServer("1.2.3.4") && ServerLink.UsableServer("example.org"), "addresses");
+        Check(!ServerLink.UsableServer("0") && !ServerLink.UsableServer("0.0.0.0") && !ServerLink.UsableServer("::") && !ServerLink.UsableServer(" "), "not addresses");
+    }
+
     static void UpnpReplies()
     {
         var gw = Upnp.ParseReply("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n" +
@@ -198,6 +207,7 @@ static class NetTests
         Check(tv.location == "http://10.0.0.20:8080/desc.xml" && !tv.gateway, "another device's answer");
         Check(Upnp.ParseReply("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nLOCATION: file:///etc/passwd\r\n\r\n").location == null, "only http locations");
         Check(Upnp.ParseReply("garbage").location == null, "garbage");
+        Check(Upnp.KnownAddress("86.12.34.56") && !Upnp.KnownAddress(null) && !Upnp.KnownAddress("") && !Upnp.KnownAddress("0.0.0.0"), "a usable internet address only");
     }
 
     static void BrowserSearch()
