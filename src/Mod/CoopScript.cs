@@ -204,6 +204,8 @@ namespace RDR2Coop.Mod
                                          () => _updater?.MenuLabel, () => _updater?.Begin());
             _spectate.Key = _teleportKey; ServerBrowser.Extras.Add(new MenuExtra(() => _spectate.MenuLabel, () => _spectate.MenuAct(), help: () => "Watch a partner through their camera while you're down or dead."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _emotes.MenuLabel(_link), () => _emotes.Open(), help: () => "Wave, tip your hat, point, clap and more. Your partners see it."));
+            ServerBrowser.Extras.Add(new MenuExtra(() => SlowMo.MenuLabel(_link), () => SlowMo.MenuAct(_link, _clock.ElapsedMilliseconds), help: () => SlowMo.MenuHelp));   // the pause's extras: Play on / Pause everyone
+            SlowMo.MenuKeys = _browserKey != Keys.None ? _browserKey.ToString() : _statusKey + " twice";
             // Not while we're in the host's story as a guest: our own story comes back through this version's leave.
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.SwitchLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.Switch(); }, MenuExtra.More, () => _updater?.SwitchHelp));
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.RcLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.SwitchRc(); }, MenuExtra.More, () => _updater?.RcHelp));
@@ -634,6 +636,7 @@ namespace RDR2Coop.Mod
                 // models asked for just before it their 15 s again.
                 Log($"tick gap {gap} ms (pause menu, alt-tab or loading)");
                 foreach (var r in _remotes.Values) r.HeardMs = now;
+                if (SlowMo.Extras) _down.Postpone(gap);   // down while our game stood still: no bleeding out meanwhile
                 _mirror.AfterGap();
                 foreach (var bm in _bubbleMirrors.Values) bm.AfterGap();
             }
@@ -681,7 +684,9 @@ namespace RDR2Coop.Mod
             if (gap > 2000) _explosions.Clear();   // partners' blasts kept while we were frozen: long over, not into the game now
             Trace("tick: host world");
             _hostWorld.Tick(_link, now);   // every frame, connected or not: a dropped link takes the guest's own story back
+            SlowMo.MenuOpen = _browser.IsOpen;
             SlowMo.Tick(_link, now);
+            _down.Postpone(SlowMo.HeldMs);   // held still by someone's pause: the bleed-out waits too
 #if !NET48
             EnrageGuest.Tick(_link.State == LinkState.Connected && !_link.IAmHost && _link.Roster.Count > 1, now);
 #endif
@@ -700,7 +705,8 @@ namespace RDR2Coop.Mod
                                                                          Away = now - kv.Value.HeardMs > Authority.AwayMs
                                                                                 // A game in a cutscene or a loading fade goes quiet for longer: keep its area rather than
                                                                                 // spawning our own people into it and theirs back on top (Kaz's "two of each NPC")
-                                                                                && !((kv.Value.Last.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0 && now - kv.Value.HeardMs < Authority.CutsceneAwayMs) };
+                                                                                && !((kv.Value.Last.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0 && now - kv.Value.HeardMs < Authority.CutsceneAwayMs)
+                                                                                && !SlowMo.Waits(kv.Key) };   // paused: nobody plays meanwhile, their area stays theirs
             byte owner = Authority.Pick(myId, myPos, _link.HostId, others, _owner == 0 ? myId : _owner);
             if (Activities.Busy && !Tables.Seated) owner = myId;   // in a mini-game or activity our own game runs our area (a mod table keeps the shared world)
 
@@ -964,7 +970,7 @@ namespace RDR2Coop.Mod
             bool allOthersDown = PartyDown.AllDown(partnerIds.Select(id => _remotes.TryGetValue(id, out var dr) && dr.HasLast && (dr.Last.Flags & (StateFlags.Downed | StateFlags.Dead)) != 0));
             bool fight = bubble ? _owned.CombatNear(me.Position, 60f, now) || _bubbleMirrors.Values.Any(m => m.CombatNear(me.Position, 150f))
                        : owner != myId ? _mirror.CombatNear(me.Position, 150f) : _owned.CombatNear(me.Position, 60f, now);
-            if (!TableGames.Busy) _down.Tick(owner != myId, ownerPos, fight, ownerHidden, _link.NameOf(owner), partnerIds.Count, allOthersDown, now);
+            if (!TableGames.Busy) _down.Tick(owner != myId, ownerPos, fight, ownerHidden || SlowMo.Holds, _link.NameOf(owner), partnerIds.Count, allOthersDown, now);
             _spectate.Tick(_down.IsDown || me.IsDead, _link, id => _remotes.TryGetValue(id, out var sr) && sr.Puppet != null && sr.Puppet.Exists ? sr.Puppet.Handle : 0, now);
             var downed = DownedNear(me.Position);
             if (downed != 0 && now - _lastRevivePrompt > 2000)

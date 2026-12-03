@@ -54,6 +54,7 @@ namespace RDR2Coop.Mod
             HostWorld.On = On(ini, "HostWorld");
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");
+            SlowMo.Extras = On(ini, "PauseExtras"); SlowMo.LimitMinutes = Math.Max(1, Math.Min(60, ini.Get("Gameplay", "PauseLimitMinutes", 5)));
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
             CompanionPlay = ini.Get("Gameplay", "CompanionPlay", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for (8.8)
             EntityMigration = ini.Get("Gameplay", "EntityMigration", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for

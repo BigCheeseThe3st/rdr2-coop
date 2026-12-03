@@ -30,6 +30,9 @@ namespace RDR2Coop.Mod
         static int Health => ENTITY.GET_ENTITY_HEALTH(Me.Handle);
         static int MaxHealth => System.Math.Max(1, Me.MaxHealth);
 
+        // Time our game stood still (someone's pause, our own pause menu): the bleed-out waits that long too.
+        public void Postpone(long ms) { if (IsDown && _downSince >= 0 && ms > 0) _downSince += ms; }
+
         // Would this hit (from the area owner's NPCs) finish us? Then go down instead.
         public bool WouldFinish(int damage) => !IsDown && Health - damage <= MaxHealth * DownAt;
 
@@ -193,7 +196,7 @@ namespace RDR2Coop.Mod
         // Whether the get-up timer is paused, logged when that changes.
         bool Held(bool hold, string ownerName)
         {
-            if (hold != _held) CoopScript.Log(hold ? $"down: get-up timer paused: {ownerName} is in a cutscene or loading" : "down: get-up timer running again: the cutscene or loading is over");
+            if (hold != _held) CoopScript.Log(hold ? $"down: get-up timer paused: {ownerName} is in a cutscene or loading, or a pause holds our game" : "down: get-up timer running again: the cutscene, loading or pause is over");
             _held = hold;
             return hold;
         }

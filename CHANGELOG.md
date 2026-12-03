@@ -3,6 +3,20 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Pause extras, on top of "anyone's pause pauses everyone": your pause keeps
+  the others paused even when the pause menu (or the map, or alt-tab) stops the
+  mod's tick, as ServerLink's notes say it does: the pause is said every second,
+  and a stopped tick couldn't, so partners would play on after 3 s; the network
+  thread now says it meanwhile. One pause holds the others 5
+  minutes at most ([Gameplay] PauseLimitMinutes), and a player who leaves
+  while paused lets everyone play at once. The co-op menu gets "Play on"
+  (don't wait for a paused player) and "Pause everyone" / "Resume everyone".
+  While held, a downed player's get-up and bleed-out timers wait, and a paused
+  player's area stays theirs (no taking over after 20 s). Same wire as the
+  pause (no protocol change). [Gameplay] PauseExtras=No (or F10 > Settings)
+  turns it off. From the community build. Not tested in game.
+
 ## 0.9.1-beta.1 (beta, 3 Dec 2026) - protocol 14
 Bigger gunfights for guests, and anyone's pause pauses everyone. Not tested in
 game yet: please send logs (and #bug-reports) if anything is off.

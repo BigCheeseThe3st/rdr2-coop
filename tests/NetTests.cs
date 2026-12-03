@@ -167,6 +167,10 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("pause: who we wait for, a \"0\" or 3 s of silence ends it, a player who leaves lets everyone play", PauseWaitRules);
+        Run("pause: one pause holds the others the limit at most, Play on, an endless limit with the extras off", PauseWaitLimit);
+        Run("pause: Pause everyone holds us too and runs out at the limit", PauseWaitHold);
+        Run("pause: the receiver says our pause while the pause menu stops our tick, every second from 1.5 s", StallNoticeRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1890,6 +1894,88 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    // ---- the pause's extras (src/Net/PauseWait.cs, ServerLink.StallNotice) ----
+    static void PauseWaitRules()
+    {
+        var w = new PauseWait { LimitMs = 60000 };
+        var here = new System.Collections.Generic.List<byte> { 2, 3 };
+        w.OnPause(2, true, 0);
+        w.Tick(here, 500);
+        Check(w.Frozen && w.Holds(2) && !w.Holds(3) && w.Pausers.SequenceEqual(new byte[] { 2 }), "a \"1\": we wait for them");
+        for (long t = 1000; t <= 10000; t += 1000) { w.OnPause(2, true, t); w.Tick(here, t); }
+        Check(w.Frozen && w.TakeNotes().Count == 0, "said every second: still paused, nothing to tell");
+        w.OnPause(2, false, 10500);
+        w.Tick(here, 10500);
+        Check(!w.Frozen && w.TakeNotes().Count == 0, "a \"0\": we play on quietly");
+
+        w.OnPause(3, true, 20000);
+        w.Tick(here, 23000);
+        Check(w.Frozen, "3 s without a word: still waiting");
+        w.Tick(here, 23001);
+        var n = w.TakeNotes();
+        Check(!w.Frozen && n.Count == 1 && n[0].Id == 3 && n[0].Note == PauseNote.Lapsed, "a pause not said again for over 3 s lapses");
+
+        w.OnPause(2, true, 30000);
+        w.Tick(new System.Collections.Generic.List<byte> { 3 }, 30100);
+        n = w.TakeNotes();
+        Check(!w.Frozen && n.Count == 1 && n[0].Note == PauseNote.Left, "left the session while paused: play goes on at once");
+        w.OnPause(2, true, 31000);
+        w.Tick(null, 31100);
+        Check(w.Frozen, "no roster to look at (extras off): not counted as left");
+    }
+
+    static void PauseWaitLimit()
+    {
+        var w = new PauseWait { LimitMs = 60000 };
+        var here = new System.Collections.Generic.List<byte> { 2, 3 };
+        for (long t = 0; t <= 60000; t += 1000) { w.OnPause(2, true, t); if (t >= 20000) w.OnPause(3, true, t); w.Tick(here, t); }
+        Check(w.Pausers.SequenceEqual(new byte[] { 2, 3 }) && w.LeftMs(60000) == 0, "two pausers, longest first; the first one's limit is now");
+        w.OnPause(2, true, 61000); w.OnPause(3, true, 61000); w.Tick(here, 61000);
+        var n = w.TakeNotes();
+        Check(n.Count == 1 && n[0].Id == 2 && n[0].Note == PauseNote.TimedOut, "past the limit: we stop waiting for them, once");
+        Check(w.Frozen && !w.Holds(2) && w.Holds(3) && w.LeftMs(61000) == 19000, "still held by the other's pause, which has 19 s left");
+        w.OnPause(2, true, 62000); w.OnPause(3, false, 62000); w.Tick(here, 62000);
+        Check(!w.Frozen && w.TakeNotes().Count == 0, "the timed-out pause still said: it doesn't hold us again");
+        w.OnPause(2, false, 63000); w.OnPause(2, true, 64000); w.Tick(here, 64000);
+        Check(w.Holds(2), "their next pause (after a \"0\") counts again");
+
+        w.PlayOn();
+        n = w.TakeNotes();
+        Check(!w.Frozen && n.Count == 1 && n[0].Note == PauseNote.PlayOn, "Play on: we stop waiting for the pauses on now");
+
+        var endless = new PauseWait { LimitMs = int.MaxValue };
+        for (long s = 0; s <= 3600000; s += 1000) { endless.OnPause(2, true, s); endless.Tick(here, s); }
+        Check(endless.Holds(2) && endless.TakeNotes().Count == 0, "extras off (no limit): an hour's pause still holds, as before");
+    }
+
+    static void PauseWaitHold()
+    {
+        var w = new PauseWait { LimitMs = 60000 };
+        w.StartHold(1000);
+        w.Tick(new System.Collections.Generic.List<byte> { 2 }, 2000);
+        Check(w.Holding && w.Frozen && w.Pausers.Count == 0 && w.LeftMs(2000) == 59000, "Pause everyone: we hold too, with the limit's time left");
+        w.StopHold();
+        Check(!w.Frozen, "Resume everyone");
+        w.StartHold(10000);
+        w.Tick(null, 70000);
+        Check(w.Holding, "at the limit: still held");
+        w.Tick(null, 70001);
+        var n = w.TakeNotes();
+        Check(!w.Holding && n.Count == 1 && n[0].Id == 0 && n[0].Note == PauseNote.HoldEnded, "our own pause for everyone runs out");
+        w.StartHold(80000);
+        w.OnPause(2, true, 80000);
+        w.Clear();
+        Check(!w.Frozen && !w.Holding && w.TakeNotes().Count == 0, "the session ended: nobody held, nothing to tell");
+    }
+
+    static void StallNoticeRules()
+    {
+        Check(!ServerLink.StallNoticeDue(1200, false, 0), "a hitch under 1.5 s: nothing said");
+        Check(ServerLink.StallNoticeDue(1600, false, 0), "stopped 1.5 s: paused, said");
+        Check(!ServerLink.StallNoticeDue(2000, true, 400), "said just now: not again yet");
+        Check(ServerLink.StallNoticeDue(2700, true, 1000), "said again every second (partners lapse after 3 s)");
+    }
 
     // ---- update check ----
     static void UpdateVersions()
