@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.6 (beta, 4 Dec 2026) - protocol 14
+- Fewer crashes in story cutscenes (#101): the beta's mission recorder (it read
+  each mission's memory for the logs) is now off unless you ask for it
+  ([Testing] RecordMissions=Yes). With it on, about 1 in 12 story cutscenes
+  ended in a crash (154 of 1,832 in three days of logs); with it off about 1 in
+  75. Utopia 2, Mudtown and others.
+- Partners' guns (#97): their stand-in kept the game's default revolver and
+  flipped back to it, so you saw the wrong gun (or none) and no aiming. It now
+  holds only the gun they hold. The log says "stand-in weapons:" when it acts.
+  Not tested in game yet.
+
 ## 0.9.1-beta.5 (beta, 4 Dec 2026) - protocol 14
 Two fixes by IceMunkz (community fork, github.com/IceMunkz/rdr2-coop), thank you!
 Not tested in game yet.

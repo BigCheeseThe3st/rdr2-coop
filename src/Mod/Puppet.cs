@@ -70,20 +70,36 @@ namespace RDR2Coop.Mod
             uint unarmed = MISC.GET_HASH_KEY("WEAPON_UNARMED");
             if (weapon == 0 || weapon == unarmed || !WEAPON.IS_WEAPON_VALID(weapon))
             {
+                if (_clearedFor != unarmed) { WEAPON.REMOVE_ALL_PED_WEAPONS(_ped, true, true); _clearedFor = unarmed; }   // empty hands: no default revolver to fall back on (#97)
                 WEAPON.SET_CURRENT_PED_WEAPON(_ped, unarmed, true, 0, false, false);
                 return true;
             }
             if (!WEAPON._HAS_WEAPON_ASSET_LOADED(weapon)) { WEAPON._REQUEST_WEAPON_ASSET(weapon, 31, false); return false; }
             // Checked, not assumed: the stand-in often stayed empty-handed (a partner's Cattleman, M1899 and lasso, 30 Oct:
             // "can't see his friend's weapons"); given with ammo, and after a few misses taken away and given afresh.
+            // #97: the stand-in kept the game's default sidearm for its model (Cattleman 169F59F7 / DC566A38) and flipped back
+            // to it. It drops everything first, so the partner's gun is the only one it has (once per weapon change, and
+            // again after misses).
+            if (weapon != _clearedFor || (_equipMisses > 0 && _equipMisses % 3 == 0))
+            {
+                WEAPON.REMOVE_ALL_PED_WEAPONS(_ped, true, true);
+                _clearedFor = weapon;
+                if (!_clearLogged) { _clearLogged = true; CoopScript.Log($"stand-in weapons: everything taken away before showing {weapon:X8} (#97)"); }
+            }
             if (!WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false) || _equipMisses > 0)
                 WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, 100, true, false, 0, false, 0.5f, 1f, 0, false, 0f, false);
             WEAPON.SET_CURRENT_PED_WEAPON(_ped, weapon, true, 0, false, false);
-            if (Peds.CurrentWeapon(_ped) == weapon) { _equipMisses = 0; return true; }
+            if (Peds.CurrentWeapon(_ped) == weapon)
+            {
+                if (_equipMisses > 0) CoopScript.Log($"stand-in weapons: {weapon:X8} in hand after {_equipMisses} miss(es)");
+                _equipMisses = 0; return true;
+            }
             if (++_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;
         }
         int _equipMisses;
+        uint _clearedFor;
+        static bool _clearLogged;
 
         // On while our game runs the area this player is in: our NPCs' hits on
         // the puppet are caught and sent to them. Off: invincible stand-in.

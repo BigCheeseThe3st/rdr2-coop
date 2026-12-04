@@ -286,7 +286,9 @@ namespace RDR2Coop.Mod
             _mirror = new MirrorWorld(_smoothingMs);
             _name = name;
             _logs = new LogSender(iniPath, ini, name, BuildInfo.Version, _clock.ElapsedMilliseconds, () => _clock.ElapsedMilliseconds);
-            _missionRec = new MissionRecorder(_logs.On && !ini.Get("Testing", "RecordMissions", "Yes").Trim().Equals("No", StringComparison.OrdinalIgnoreCase),
+            // Off unless asked for (#101, 4 Dec): with it on, 8.4% of story cutscenes ended in a crash (154 of 1,832 in 3 days
+            // of logs) against 1.3% with it off (300 of 23,567).
+            _missionRec = new MissionRecorder(_logs.On && ini.Get("Testing", "RecordMissions", "No").Trim().Equals("Yes", StringComparison.OrdinalIgnoreCase),
                                               ini.Get("Testing", "KeepRecordings", "No").Trim().Equals("Yes", StringComparison.OrdinalIgnoreCase),
                                               ini.Get("Testing", "RecordAllScripts", "No").Trim().Equals("Yes", StringComparison.OrdinalIgnoreCase));
             _preferHost = preferHost;
