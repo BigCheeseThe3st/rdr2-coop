@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.5 (beta, 4 Dec 2026) - protocol 14
+Two fixes by IceMunkz (community fork, github.com/IceMunkz/rdr2-coop), thank you!
+Not tested in game yet.
+- Doors (#45): a door that's open in the host's game now swings open on guests'
+  screens too, instead of only being unlocked and staying shut; a door locked in
+  a guest's game that no script holds in the host's (a mission or robbery let go
+  of it) is unlocked there too. The log says which doors it changed.
+- Cover (#44): partners' stand-ins now take cover where they do, facing the same
+  way, and leave it when they do. Players on older versions just don't see it.
+
 ## 0.9.1-beta.4 (beta, 4 Dec 2026) - protocol 14
 - Saves in another folder: joining a host's story needs your own saves (they're
   backed up while you're away). The mod only looked in Documents\Rockstar
