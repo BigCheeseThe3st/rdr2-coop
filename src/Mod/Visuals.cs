@@ -52,6 +52,7 @@ namespace RDR2Coop.Mod
             Law = On(ini, "Law"); Doors = On(ini, "Doors"); Trains = On(ini, "Trains"); MiniGames = On(ini, "MiniGames");
             Cutscenes.On = On(ini, "Cutscenes");
             HostWorld.On = On(ini, "HostWorld");
+            HostWorld.SaveFolderSetting = ini.Get("Gameplay", "SaveFolder", "").Trim().Trim('"');
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for

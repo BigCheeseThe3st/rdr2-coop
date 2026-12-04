@@ -155,8 +155,18 @@ namespace RDR2Coop.Mod
             return true;
         }
 
+        // Recording these crashed the game (#99, 4 Dec: mudtown3b's MUD3B_MCS1 cutscene, 11 of 11 times with the recorder
+        // on, 0 of 19 with it off; access violation in coreclr): never recorded.
+        static readonly HashSet<string> NeverRecord = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "mudtown3b" };
+        readonly HashSet<uint> _skipSaid = new HashSet<uint>();
+
         void Begin(long now, uint hash)
         {
+            if (_names.TryGetValue(hash, out var skip) && NeverRecord.Contains(skip))
+            {
+                if (_skipSaid.Add(hash)) CoopScript.Log($"script recording: {skip} is never recorded (recording it crashed the game, #99)");
+                return;
+            }
             int count = Count(hash, out int size, out int sp);
             if (count <= 0 || !ReadAll(hash, count)) return;   // gone already, or a loader older than 0.9.0-beta.8.4
             string name = _names.TryGetValue(hash, out var known) ? known : "?";

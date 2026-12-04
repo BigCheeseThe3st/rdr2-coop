@@ -594,19 +594,43 @@ namespace RDR2Coop.Mod
         }
 
         // The profile the running game writes to: newest save written since the game started, else the newest at all.
+        public static string SaveFolderSetting = "";   // [Gameplay] SaveFolder: where the game's saves are, when not in Documents
+        static List<string> _searched;                  // the search below runs once a session
+
         static string ProfileFolder()
         {
             try
             {
                 string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                string profiles = Path.Combine(docs, "Rockstar Games", "Red Dead Redemption 2", "Profiles");
-                // Why not, in the log (a tester's game found none, 30 Oct, and said nothing more).
-                if (string.IsNullOrEmpty(docs)) { CoopScript.Log("host world: Windows gave no Documents folder"); return null; }
-                if (!Directory.Exists(profiles)) { CoopScript.Log("host world: no Rockstar Games\\Red Dead Redemption 2\\Profiles in Documents"); return null; }
-                var all = Directory.GetDirectories(profiles);
-                var dirs = all.Where(d => Directory.GetFiles(d, "SRDR3*").Length > 0)
-                              .Select(d => (d, t: Directory.GetFiles(d, "SRDR3*").Max(f => File.GetLastWriteTimeUtc(f)))).OrderByDescending(x => x.t).ToList();
-                if (dirs.Count == 0) { CoopScript.Log($"host world: {all.Length} profile folder(s), none with a save (SRDR3...) in it"); return null; }
+                string profiles = string.IsNullOrEmpty(docs) ? "" : Path.Combine(docs, "Rockstar Games", "Red Dead Redemption 2", "Profiles");
+                List<string> saveDirs;
+                if (SaveFolderSetting.Length > 0)
+                {
+                    saveDirs = SaveSearch.Find(new[] { SaveFolderSetting }, 3);
+                    CoopScript.Log($"host world: [Gameplay] SaveFolder {SaveFolderSetting}: {saveDirs.Count} folder(s) with saves");
+                }
+                else if (Directory.Exists(profiles) && (saveDirs = Directory.GetDirectories(profiles).Where(d => Directory.GetFiles(d, SaveSearch.Pattern).Length > 0).ToList()).Count > 0) { }
+                else
+                {
+                    // Saves elsewhere (Documents moved, OneDrive, another save location): look in the usual places once.
+                    if (_searched == null)
+                    {
+                        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), od = Environment.GetEnvironmentVariable("OneDrive") ?? "";
+                        var roots = new[] { docs, od.Length > 0 ? Path.Combine(od, "Documents") : "", od, Path.Combine(home, "Documents"),
+                            Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Path.Combine(home, "Saved Games"),
+                            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            AppDomain.CurrentDomain.BaseDirectory, Directory.GetCurrentDirectory() };
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        string ours = Path.GetFullPath(Root);   // our own backups of the saves: never the game's folder
+                        _searched = SaveSearch.Find(roots).Where(d => !Path.GetFullPath(d).StartsWith(ours, StringComparison.OrdinalIgnoreCase)).ToList();
+                        CoopScript.Log($"host world: no saves in Documents\\Rockstar Games\\Red Dead Redemption 2\\Profiles; searched the usual places in {sw.ElapsedMilliseconds} ms: " +
+                                       (_searched.Count == 0 ? "none found (set [Gameplay] SaveFolder= in RDR2Coop.ini to the folder with your saves)" : string.Join(" | ", _searched)));
+                    }
+                    saveDirs = _searched;
+                }
+                var dirs = saveDirs.Where(Directory.Exists).Select(d => (d, t: Directory.GetFiles(d, SaveSearch.Pattern).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max()))
+                                   .OrderByDescending(x => x.t).ToList();
+                if (dirs.Count == 0) { CoopScript.Log("host world: no folder with a save (SRDR3...) found"); return null; }
                 DateTime started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
                 var since = dirs.Where(x => x.t >= started).ToList();
                 if (since.Count > 1) { CoopScript.Log("host world: more than one profile written since the game started: not sure which is yours"); return null; }

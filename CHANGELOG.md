@@ -3,6 +3,20 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.4 (beta, 4 Dec 2026) - protocol 14
+- Saves in another folder: joining a host's story needs your own saves (they're
+  backed up while you're away). The mod only looked in Documents\Rockstar
+  Games\Red Dead Redemption 2\Profiles; now it also looks in the other usual
+  places (OneDrive, a moved Documents folder, Saved Games, AppData, the game
+  folder) and says in the log where it found them. Still not found: set
+  [Gameplay] SaveFolder= in scripts\RDR2Coop.ini to the folder with your saves.
+- Partners (and NPCs) no longer walk on the spot against a door or anything else
+  that's only in your game until they're far behind: after 1.5 s stuck they're
+  moved to where they really are (#98).
+- Crash fix (#99): the beta's mission recorder crashed the game at the start of
+  the MUD3B_MCS1 cutscene ("Mudtown" mission) every time; that mission is no
+  longer recorded. Stable 0.9.0 never had this.
+
 ## 0.9.1-beta.3 (beta, 4 Dec 2026) - protocol 14
 Two fixes on top of beta.2. Not tested in game yet: please keep sending logs.
 - Two PCs on the same home network both hosting on the same port (27460) kept

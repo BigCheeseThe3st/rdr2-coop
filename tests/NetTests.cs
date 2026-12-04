@@ -57,6 +57,7 @@ static class NetTests
         Run("entity look round trip", EntityLookRoundTrip);
         Run("entity ids stay stable and are forgotten", EntityIdsStable);
         Run("selector: nearest first, riders bring horses, cap holds", SelectorPicks);
+        Run("save search: finds save folders under the roots, keeps to its depth", SaveSearchFinds);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
         Run("world buffer blends positions per entity", WorldBufferBlends);
         Run("world buffer drops entities gone from the newest snapshot", WorldBufferDrops);
@@ -2636,6 +2637,24 @@ static class NetTests
 
     static Candidate C(int h, float x, int mount = 0, bool dead = false, bool hostile = false) =>
         new Candidate { Handle = h, Position = new Vec3(x, 0, 0), MountHandle = mount, Dead = dead, Hostile = hostile };
+
+    static void SaveSearchFinds()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rdr2coop-savesearch-" + System.Guid.NewGuid().ToString("N"));
+        try
+        {
+            string a = System.IO.Path.Combine(root, "Games", "RDR2", "Profiles", "ABC"), deep = System.IO.Path.Combine(root, "1", "2", "3", "4", "5", "6", "7");
+            System.IO.Directory.CreateDirectory(a); System.IO.Directory.CreateDirectory(deep);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(a, "SRDR30000"), "x");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(deep, "SRDR30001"), "x");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(root, "other.txt"), "x");
+            var found = SaveSearch.Find(new[] { root, root, "", System.IO.Path.Combine(root, "missing") });
+            Check(found.Count == 1 && found[0] == a, "found: " + string.Join(", ", found));
+            Check(SaveSearch.Find(new[] { root }, 10).Count == 2, "deeper search finds both");
+            Check(SaveSearch.Find(new[] { root }, 10, 3).Count == 0, "folder cap holds");
+        }
+        finally { try { System.IO.Directory.Delete(root, true); } catch (System.Exception) { } }
+    }
 
     static void SelectorPicks()
     {
