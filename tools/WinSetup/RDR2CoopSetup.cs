@@ -67,12 +67,12 @@ static class Setup
         string server = runServer ? "127.0.0.1" : "";
         while (server.Length == 0) server = Ask("Co-op server address (ask whoever runs the server)", "");
         string port = Ask("Server port", "27460");
-        string password;
-        while (true)
+        string password = ReadSecret("Room password (" + (runServer ? "pick one and tell your friends" : "ask whoever runs the server") + "; not shown as you type): ");
+        if (password.Length == 0 || password != ReadSecret("Room password again: "))
         {
-            password = ReadSecret("Room password (" + (runServer ? "pick one and tell your friends" : "ask whoever runs the server") + "; not shown as you type): ");
-            if (password.Length > 0 && password == ReadSecret("Room password again: ")) break;
-            Console.WriteLine("  The two didn't match (or were empty); try again.");
+            // Some keyboards (number pad with Num Lock off, some layouts) type nothing into the hidden prompt: show it instead.
+            Console.WriteLine("  The two didn't match (or were empty). Type it once more; this time it shows as you type.");
+            do password = Ask("Room password", ""); while (password.Length == 0);
         }
         bool host = Yes("Do you usually host (your story, missions and enRage world are the shared ones)?", runServer);
         bool listed = runServer && Yes("List your game in the online server browser (anyone can find it; they still need the password)?", false);

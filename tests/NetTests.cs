@@ -195,6 +195,7 @@ static class NetTests
         Check(ServerLink.UsablePort(27460) && ServerLink.UsablePort(1) && ServerLink.UsablePort(65535), "real ports");
         Check(!ServerLink.UsablePort(0) && !ServerLink.UsablePort(-5) && !ServerLink.UsablePort(220044), "typos");
         Check(ServerLink.UsableServer("127.0.0.1") && ServerLink.UsableServer("1.2.3.4") && ServerLink.UsableServer("example.org"), "addresses");
+        Check(HostRendezvous.TakenOver("replaced") && !HostRendezvous.TakenOver(null) && !HostRendezvous.TakenOver("bye"), "another host took the rendezvous line");
         Check(!ServerLink.UsableServer("0") && !ServerLink.UsableServer("0.0.0.0") && !ServerLink.UsableServer("::") && !ServerLink.UsableServer(" "), "not addresses");
     }
 

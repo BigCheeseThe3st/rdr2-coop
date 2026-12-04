@@ -22,7 +22,7 @@ namespace RDR2Coop.Net
         readonly string _listServer;
         readonly int _port;
         readonly Action<byte[], IPEndPoint> _send;
-        readonly Action<string> _log;
+        readonly Action<string> _log, _tell;
         readonly ManualResetEvent _stop = new ManualResetEvent(false);
         volatile IPEndPoint _stun, _mapped;
         byte[] _stunId = new byte[12];
@@ -32,8 +32,9 @@ namespace RDR2Coop.Net
         public bool Waiting { get; private set; }   // the list knows us: players can join without port forwarding
         public int Punches => _punches;
 
-        public HostRendezvous(string listServer, int port, Action<byte[], IPEndPoint> send, Action<string> log)
+        public HostRendezvous(string listServer, int port, Action<byte[], IPEndPoint> send, Action<string> log, Action<string> tell = null)
         {
+            _tell = tell ?? log;
             _listServer = listServer.TrimEnd('/');
             _port = port;
             _send = send;
@@ -63,7 +64,15 @@ namespace RDR2Coop.Net
                     _stun = new IPEndPoint(Array.Find(Dns.GetHostAddresses(StunHost), a => a.AddressFamily == AddressFamily.InterNetwork), StunPort);
                     for (int i = 0; i < 10 && _mapped == null && !_stop.WaitOne(i == 0 ? 0 : 500); i++) AskStun();
                     if (_mapped == null) { _log("rendezvous: no answer from the STUN server: joining needs the port open as before"); return; }
-                    Listen();
+                    if (Listen())
+                    {
+                        // Two hosts behind one internet address on the same port (two PCs at home, or an old copy of
+                        // the mod still running) took the line from each other every few seconds: leave it to the other.
+                        _log($"rendezvous: another game with our internet address and room port {_port} took the line: leaving it to that one (joins without port forwarding reach it, not us)");
+                        _tell($"Co-op: another game on your network hosts on port {_port} too, so friends joining without port forwarding reach that one. To host both, give one a different Port in scripts\\RDR2Coop.ini (e.g. {_port + 1}), then Insert.");
+                        Waiting = false;
+                        return;
+                    }
                     wait = 5000;
                 }
                 catch (Exception e) { _log("rendezvous: " + RoomList.Why(e) + $", again in {wait / 1000} s"); }
@@ -79,8 +88,11 @@ namespace RDR2Coop.Net
             _send(Stun.Encode(new Stun.Message { Type = Stun.Binding, Id = _stunId }), _stun);
         }
 
-        // One WebSocket session: until it drops or we stop. The STUN refresh runs alongside.
-        void Listen()
+        /// <summary>The list closed our line because another host with the same internet address and room port connected.</summary>
+        public static bool TakenOver(string closeDescription) => closeDescription == "replaced";
+
+        // One WebSocket session: until it drops or we stop (false), or another host took our line (true). The STUN refresh runs alongside.
+        bool Listen()
         {
             using (var ws = new ClientWebSocket())
             {
@@ -95,7 +107,7 @@ namespace RDR2Coop.Net
                 long nextStun = Environment.TickCount + StunEveryMs;
                 while (ws.State == WebSocketState.Open)
                 {
-                    if (_stop.WaitOne(0)) { try { ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).Wait(2000); } catch (Exception) { } return; }
+                    if (_stop.WaitOne(0)) { try { ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).Wait(2000); } catch (Exception) { } return false; }
                     if (receive.Wait(500))
                     {
                         var r = receive.Result;
@@ -112,6 +124,7 @@ namespace RDR2Coop.Net
                     }
                 }
                 _log("rendezvous: the room list's line dropped (" + (ws.CloseStatusDescription ?? ws.State.ToString()) + ")");
+                return TakenOver(ws.CloseStatusDescription);
             }
         }
 

@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.3 (beta, 4 Dec 2026) - protocol 14
+Two fixes on top of beta.2. Not tested in game yet: please keep sending logs.
+- Two PCs on the same home network both hosting on the same port (27460) kept
+  taking the "join without port forwarding" line from each other every few
+  seconds, so friends often couldn't get in, or reached the other game. Now
+  the first one leaves it to the other and says so on screen: to host both,
+  give one a different Port in scripts\RDR2Coop.ini (e.g. 27461).
+- Windows installer: if the two room passwords don't match (or come out
+  empty, as some keyboards type nothing into the hidden prompt), it asks
+  once more with the password shown as you type, instead of repeating.
+
 ## 0.9.1-beta.2 (beta, 3 Dec 2026) - protocol 14
 - Same as beta.1, with more detail in the log when an NPC dies on a guest's
   screen but not the host's (seen mostly in random encounters: robberies,

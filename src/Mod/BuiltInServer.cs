@@ -32,7 +32,7 @@ namespace RDR2Coop.Mod
             _host = host;
             if (!string.IsNullOrEmpty(rendezvous))
             {
-                _rendezvous = new HostRendezvous(rendezvous, port, host.SendRaw, CoopScript.Log);
+                _rendezvous = new HostRendezvous(rendezvous, port, host.SendRaw, CoopScript.Log, Note);
                 host.Intercept = _rendezvous.OnDatagram;
             }
             _port = port;
