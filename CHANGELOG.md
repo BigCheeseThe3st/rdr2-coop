@@ -3,6 +3,11 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.8 (beta, 5 Dec 2026) - protocol 14
+- Running into a partner no longer knocks them over in your game only (#103):
+  their stand-in can't be bumped down by players any more. When they really
+  fall, you still see it. Not tested in game yet.
+
 ## 0.9.1-beta.7 (beta, 5 Dec 2026) - protocol 14
 Not tested in game yet.
 - Missing mod files: when a file of the mod's own .NET runtime is gone from the
@@ -15,12 +20,6 @@ Not tested in game yet.
   now says which steps the mod went through just before ("crash trace:"), so
   these crashes can be tracked down.
 - A malformed shared-world packet can no longer use up memory.
-
-## 0.9.1-beta.7 (beta, 5 Dec 2026) - protocol 14
-- Running into a partner no longer knocks them over in your game only (#103):
-  their stand-in can't be bumped down by players any more. When they really
-  fall, you still see it. Not tested in game yet.
-- A malformed shared-world packet can no longer use up the game's memory.
 
 ## 0.9.1-beta.6 (beta, 4 Dec 2026) - protocol 14
 - Fewer crashes in story cutscenes (#101): the beta's mission recorder (it read
