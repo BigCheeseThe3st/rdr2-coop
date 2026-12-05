@@ -105,14 +105,16 @@ namespace RDR2Coop.Net
 
         public static ulong[] Unpack(byte[] packed)
         {
+            // Read at most one byte past the expected size: a peer's tiny packet can't inflate to gigabytes.
+            int want = WorldLayout.Total * 8;
             using (var z = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress))
-            using (var ms = new MemoryStream())
             {
-                z.CopyTo(ms);
-                var raw = ms.ToArray();
-                if (raw.Length != WorldLayout.Total * 8) return null;
+                var raw = new byte[want + 1];
+                int got = 0, n;
+                while (got < raw.Length && (n = z.Read(raw, got, raw.Length - got)) > 0) got += n;
+                if (got != want) return null;
                 var w = new ulong[WorldLayout.Total];
-                Buffer.BlockCopy(raw, 0, w, 0, raw.Length);
+                Buffer.BlockCopy(raw, 0, w, 0, want);
                 return w;
             }
         }

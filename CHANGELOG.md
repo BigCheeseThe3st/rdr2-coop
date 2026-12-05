@@ -3,6 +3,19 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.7 (beta, 5 Dec 2026) - protocol 14
+Not tested in game yet.
+- Missing mod files: when a file of the mod's own .NET runtime is gone from the
+  RDR2Coop folder (an antivirus, or a copy that didn't finish), joining a host's
+  world failed with the same error every few seconds. The game now says which
+  file is missing and to run RDR2CoopSetup.exe again (or copy the whole RDR2Coop
+  folder from the zip); the log says "install: ... is missing".
+- Crashes: when the game crashes the mod inside one of its own calls ("External
+  component has thrown an exception" in scripts\RDR2Coop.Core.log), the log
+  now says which steps the mod went through just before ("crash trace:"), so
+  these crashes can be tracked down.
+- A malformed shared-world packet can no longer use up memory.
+
 ## 0.9.1-beta.6 (beta, 4 Dec 2026) - protocol 14
 - Fewer crashes in story cutscenes (#101): the beta's mission recorder (it read
   each mission's memory for the logs) is now off unless you ask for it

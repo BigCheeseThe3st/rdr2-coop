@@ -196,6 +196,11 @@ static class NetTests
         Check(ServerLink.UsablePort(27460) && ServerLink.UsablePort(1) && ServerLink.UsablePort(65535), "real ports");
         Check(!ServerLink.UsablePort(0) && !ServerLink.UsablePort(-5) && !ServerLink.UsablePort(220044), "typos");
         Check(ServerLink.UsableServer("127.0.0.1") && ServerLink.UsableServer("1.2.3.4") && ServerLink.UsableServer("example.org"), "addresses");
+        var trail = new StepTrail(4);
+        Check(trail.Last(3) == "", "no steps yet");
+        trail.Add("a"); trail.Add("b"); trail.Add("b"); trail.Add("c"); trail.Add("d"); trail.Add("d");
+        Check(trail.Last(10) == "b > c > d x2", "ring keeps the newest 4 (b c d d): " + trail.Last(10));
+        Check(trail.Last(2) == "d x2", "newest 2: " + trail.Last(2));
         Check(HostRendezvous.TakenOver("replaced") && !HostRendezvous.TakenOver(null) && !HostRendezvous.TakenOver("bye"), "another host took the rendezvous line");
         Check(!ServerLink.UsableServer("0") && !ServerLink.UsableServer("0.0.0.0") && !ServerLink.UsableServer("::") && !ServerLink.UsableServer(" "), "not addresses");
     }
@@ -3040,6 +3045,7 @@ static class NetTests
               && merged[12106 - WorldLayout.First] == host[12106 - WorldLayout.First] && merged[4324 - WorldLayout.First] == host[4324 - WorldLayout.First],
               "merge: honor and outfits are the guest's, mission data and camp the host's");
         Check(WorldShare.Unpack(WorldShare.Pack(new ulong[10])) == null, "a blob of the wrong size is refused");
+        Check(WorldShare.Unpack(WorldShare.Pack(new ulong[WorldLayout.Total * 64])) == null, "a blob that inflates far past the size is refused (stops reading)");
     }
 
     static void WorldShareDiffs()

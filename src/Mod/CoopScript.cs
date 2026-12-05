@@ -130,6 +130,7 @@ namespace RDR2Coop.Mod
             Tick += OnTick;
             KeyDown += OnKeyDown;
             Aborted += OnAborted;
+            AppDomain.CurrentDomain.FirstChanceException += OnFirstChance;
 
             Log($"RDR2 Co-op {BuildInfo.Version} (protocol {Protocol.Version}), ScriptHookRDR2DotNet {typeof(Script).Assembly.GetName().Version}, {Environment.OSVersion}");
             try { Start(); }
@@ -617,7 +618,15 @@ namespace RDR2Coop.Mod
             _lastError = key;
             _lastErrorMs = now;
             Log("error in the tick: " + ex);
-            Say("Co-op error: " + key + " (details in scripts\\RDR2Coop.log)");
+            if (ex is FileNotFoundException missing && (missing.FileName ?? "").StartsWith("System.", StringComparison.Ordinal))
+            {
+                // A file of the mod's own .NET runtime is gone (an unfinished copy or an antivirus; 6 players, 4 Dec): joining
+                // a host's world then fails every tick. Say what to do instead of the bare error.
+                string file = missing.FileName.Split(',')[0] + ".dll";
+                Log($"install: {file} is missing from the mod's files (RDR2Coop\\runtime): reinstall needed");
+                Say($"Co-op: the mod's files are incomplete ({file} is missing; an antivirus or an unfinished copy?). Run RDR2CoopSetup.exe again or copy the whole RDR2Coop folder from the zip, then restart the game.");
+            }
+            else Say("Co-op error: " + key + " (details in scripts\\RDR2Coop.log)");
             _logs?.OnError(now);
         }
 
@@ -1295,6 +1304,7 @@ namespace RDR2Coop.Mod
         void OnAborted(object sender, EventArgs e)
         {
             _hostWorld?.OnAbort();   // never leave the player frozen behind a restore's black screen
+            AppDomain.CurrentDomain.FirstChanceException -= OnFirstChance;   // Insert loads a new copy of the mod: one trace each
             PickList.Close();
             _logs?.OnStop();
             foreach (var r in _remotes.Values) { r.Puppet?.Delete(); Blips.Remove(ref r.FarBlip); }
@@ -1373,7 +1383,21 @@ namespace RDR2Coop.Mod
         static int _traceUntil;
         internal static void Trace(string step)
         {
+            Steps.Add(step);
             if (TraceOn && Environment.TickCount - _traceUntil < 0) Log("trace " + step);
+        }
+
+        // Always on (beta): the tick's last steps, written when a native call crashes. The loader's "Caught fatal
+        // unhandled exception: SEHException ... NativeCall ... DoTick" names no step of ours (64 players, 3 Dec).
+        internal static readonly StepTrail Steps = new StepTrail(48);
+        static int _crashTraceAt = int.MinValue;
+        static void OnFirstChance(object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+        {
+            var ex = e.Exception;
+            if (!(ex is System.Runtime.InteropServices.SEHException || ex is AccessViolationException)) return;
+            if (Environment.TickCount - _crashTraceAt < 60000) return;   // once a minute
+            _crashTraceAt = Environment.TickCount;
+            Log($"crash trace: {ex.GetType().Name} ({ex.Message}); the tick's last steps: {Steps.Last(24)}");
         }
 
         internal static void StartTrace() => _traceUntil = Environment.TickCount + 20000;
