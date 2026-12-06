@@ -39,6 +39,12 @@ co-op link is off.
   there; keep your old ini if you have one: your settings are in it). Details:
   "INSTALL" in README-PLAYERS.txt.
 - **Video:** a 3-minute Windows install guide (no sound) is pinned in #start-here on the Discord.
+- **Another version (older or newer):** once the mod is installed, `RDR2CoopManager.exe` (Windows, in the
+  same zip) lists every version since 0.8.0 and puts the one you pick in your game: update, go back when a
+  beta goes wrong, or back to the one you had before. Linux: `python3 setup.py --versions`, then
+  `python3 setup.py --switch <version>`. Only downloads signed with the mod's release key are installed, the
+  game must be closed, and your settings and save backups stay. Friends and the server still need a version
+  with the same protocol number as yours.
 
 Load a story save; a subtitle says when you've joined. Settings live in
 `scripts/RDR2Coop.ini`, the logs in `scripts/` (`RDR2Coop.log` the mod, `RDR2Coop.Host.log` the loader,

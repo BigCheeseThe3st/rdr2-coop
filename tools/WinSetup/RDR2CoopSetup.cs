@@ -15,7 +15,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
+using static GameFiles;   // FindGames, Sha256, Hex: shared with the version manager (GameFiles.cs)
 
 static class Setup
 {
@@ -443,40 +443,6 @@ static class Setup
         try { return File.Exists(Path.Combine(a, "RDR2.exe")) ? Path.GetFullPath(a) : null; } catch (Exception) { return null; }
     }
 
-    static IEnumerable<string> FindGames()
-    {
-        var dirs = new List<string>();
-        // Steam: every library in libraryfolders.vdf.
-        foreach (var steam in new[] { Reg(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath"),
-                                      Reg(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") })
-        {
-            if (steam == null) continue;
-            dirs.Add(steam);
-            string vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
-            if (File.Exists(vdf))
-                foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
-                    dirs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
-        }
-        var found = dirs.Select(d => Path.Combine(d, "steamapps", "common", "Red Dead Redemption 2")).ToList();
-        // Rockstar Games Launcher.
-        found.Add(Reg(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Rockstar Games\Red Dead Redemption 2", "InstallFolder"));
-        // Epic Games Launcher manifests.
-        string epic = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        if (Directory.Exists(epic))
-            foreach (var item in Directory.GetFiles(epic, "*.item"))
-            {
-                string text = File.ReadAllText(item);
-                var m = Regex.Match(text, "\"InstallLocation\"\\s*:\\s*\"([^\"]+)\"");
-                if (m.Success && text.Contains("Red Dead Redemption 2")) found.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
-            }
-        return found.Where(d => d != null && File.Exists(Path.Combine(d, "RDR2.exe")));
-    }
-
-    static string Reg(string key, string value)
-    {
-        try { return Registry.GetValue(key, value, null) as string; } catch (Exception) { return null; }
-    }
-
     // ------------------------------------------------------------ helpers
     static string Ask(string q, string def)
     {
@@ -595,11 +561,4 @@ static class Setup
         foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
         foreach (var d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
     }
-
-    static string Sha256(string path)
-    {
-        using (var s = File.OpenRead(path)) return Hex(SHA256.Create().ComputeHash(s));
-    }
-
-    static string Hex(byte[] b) => string.Concat(b.Select(x => x.ToString("x2")));
 }

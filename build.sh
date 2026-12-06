@@ -29,8 +29,10 @@ csc -nologo -warnaserror+ -target:library -langversion:7.3 -optimize+ -unsafe -n
   -r:$REF/mscorlib.dll -r:$REF/System.dll -r:$REF/System.Core.dll -r:$REF/System.Numerics.dll \
   -r:$REF/System.Xml.dll -r:$REF/System.Runtime.Serialization.dll -r:$REF/System.Windows.Forms.dll -r:$REF/System.Drawing.dll -r:$REF/System.IO.Compression.dll -r:"$API" \
   -out:dist/shdn/scripts/RDR2Coop.dll build/BuildInfo.cs src/Net/*.cs src/Mod/*.cs
+# NetTests also holds the version manager's two files that need no window (tools/WinManager).
 csc -nologo -warnaserror+ -target:exe -langversion:7.3 \
-  -r:System.Numerics.dll -out:build/NetTests.exe src/Net/*.cs tests/*.cs
+  -r:System.Numerics.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll \
+  -out:build/NetTests.exe src/Net/*.cs tests/*.cs tools/WinManager/Releases.cs tools/WinManager/Switcher.cs
 csc -nologo -warnaserror+ -target:exe -langversion:7.3 \
   -r:System.Numerics.dll -out:build/FakePlayer.exe src/Net/*.cs tools/*.cs
 # The mono tests take ~40 s (relay timing): run them while the dotnet half builds. They use no ports a build needs.
@@ -68,5 +70,6 @@ tail -n 1 build/mono-tests.log
 dotnet tests/bin/Release/net9.0/NetTests.dll
 if [ -f api/CoreTests/bin/Release/net9.0/CoreTests.dll ]; then dotnet api/CoreTests/bin/Release/net9.0/CoreTests.dll; fi
 (cd server && python3 -m unittest -q test_relay)
+(cd tests && python3 -m unittest -q test_setup)
 cp RDR2Coop.ini dist/scripts/RDR2Coop.ini
 echo "built dist/shdn/scripts/RDR2Coop.dll (SHDN)${NET9:+ and dist/RDR2Coop.asi + dist/RDR2Coop/ (.NET 9)}"

@@ -3,6 +3,23 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Version manager: RDR2CoopManager.exe (Windows, in the download beside
+  RDR2CoopSetup.exe) lists every version of the mod since 0.8.0, shows which
+  one is in your game, and puts in the one you pick: update, go back to an
+  older one when a beta goes wrong, or "Go back" to the one you had before.
+  It installs only downloads signed with the mod's release key, not while the
+  game runs, and your settings and save backups stay. It replaces the whole
+  mod (loader and .NET too), so it also does what "download the zip / run the
+  installer again" asks for. A version with another protocol number than yours
+  is said before you switch. Linux: python3 setup.py --versions and
+  python3 setup.py --switch <version>. Tested with two players on two PCs
+  (Windows): both went to 0.9.1-beta.28 and then to 0.9.1-beta.33 with it and
+  joined each other on each. Not tested: the restart as administrator, the
+  refusal while the game runs, and the Linux commands.
+  For this version download the zip: the in-game update only swaps the mod
+  file and doesn't bring the manager.
+
 ## 0.9.1-beta.33 (beta, 10 Dec 2026) - protocol 14
 - The new guest features are now on by default: the host's mission
   objectives on your map and the mission name and objective text (beta.32),

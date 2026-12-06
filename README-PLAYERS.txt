@@ -184,6 +184,20 @@ ENRAGE (optional, host only)
   ScriptHookRDR2DotNet version of co-op moves itself onto the loader the first
   time it starts, then asks you to restart the game.
 
+ANOTHER VERSION (OLDER OR NEWER)
+  Windows: RDR2CoopManager.exe (in the download, beside RDR2CoopSetup.exe)
+           lists every version since 0.8.0 and which one is in your game. Pick
+           one and press the button: it updates, goes back to an older one, or
+           "Go back" returns to the one you had before.
+  Linux:   python3 setup.py --versions, then python3 setup.py --switch 0.9.0
+  Close the game first. Only downloads signed with the mod's release key are
+  installed. Your settings (RDR2Coop.ini) and save backups stay; the mod's own
+  files (RDR2Coop.asi and the RDR2Coop folder) are replaced whole. Everyone in
+  a session needs a version with the same protocol number (shown beside each
+  version), and the Discord's dedicated rooms run the newest. On an older
+  version the game keeps offering the update: UpdateCheck=No in RDR2Coop.ini
+  (or F10 > Settings) stops that.
+
 UNINSTALL
   Windows: run RDR2CoopSetup.exe again and type U, or by hand delete
            RDR2Coop.asi, the RDR2Coop folder and scripts\RDR2Coop.ini (on the

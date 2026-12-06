@@ -17,5 +17,16 @@ RDR2 Co-op - Windows version (with the installer)
 3. Load a story save; a subtitle says when you've joined.
 
 Run RDR2CoopSetup.exe again to change settings or to uninstall.
+
+Another version: double-click RDR2CoopManager.exe (once the mod is installed).
+It lists every version of the mod since 0.8.0, shows which one is in your
+game, and puts in the one you pick: a newer one, an older one when a beta goes
+wrong, or "Go back" to the one you had before. Close the game first. Only
+downloads signed with the mod's release key are installed; your settings and
+save backups stay. It replaces the whole mod (loader and .NET too), so it also
+does what "download the zip / run the installer again" asks for. Friends and
+the server need a version with the same protocol number as yours: it says so
+when the one you pick differs. Downloads are kept in
+%LOCALAPPDATA%\rdr2-coop\versions ("Clear" in the window empties it).
 Server for your group: see "RUNNING THE SERVER" in README-PLAYERS.txt (the
 server folder is included). Install by hand instead: README-PLAYERS.txt.

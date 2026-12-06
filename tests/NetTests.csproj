@@ -12,5 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Net/*.cs;*.cs" />
+    <!-- The version manager's logic (tools/WinManager): the same files RDR2CoopManager.exe is built from. -->
+    <Compile Include="../tools/WinManager/Releases.cs;../tools/WinManager/Switcher.cs" />
   </ItemGroup>
 </Project>

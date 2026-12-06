@@ -3,6 +3,9 @@
 
     python3 setup.py              install or update, asking a few questions
     python3 setup.py --uninstall  take the co-op mod (and the enRage patch) out
+    python3 setup.py --versions   list the versions of the mod there are
+    python3 setup.py --switch 0.9.0   put that version in the game instead of yours
+                                  (an older one or a newer one; settings and saves stay)
 
 Puts in the game folder: ScriptHookRDR2 (downloaded if missing) and the co-op
 mod with its own .NET (RDR2Coop.asi + RDR2Coop/); no .NET Framework needed.
@@ -10,9 +13,11 @@ Everyone gets that loader (31 Oct): it runs enRage too, so a host who uses enRag
 gets the unofficial co-op patch applied to their own copy of enRage, and
 ScriptHookRDR2DotNet is switched off (ScriptHookRDRDotNet.asi.off).
 """
+import base64
 import getpass
 import glob
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -20,6 +25,7 @@ import struct
 import zlib
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -335,6 +341,218 @@ def uninstall(game):
     say("  co-op mod removed (ScriptHookRDR2 and ScriptHookRDR2DotNet are left for your other mods)")
 
 
+# ---------------------------------------------------------------- other versions
+# Going to another version of the mod, older or newer: what RDR2CoopManager.exe does on Windows
+# (tools/WinManager; the same rules, so the two can't disagree about what a version is). A version is a
+# GitHub release tagged v<version> with the download RDR2-Coop-<version>.zip and its signature .zip.sig.
+RELEASES = "https://github.com/BigCheeseThe3st/rdr2-coop/releases/download"
+RELEASE_LIST = "https://api.github.com/repos/BigCheeseThe3st/rdr2-coop/releases?per_page=100&page={}"
+# The release key's public half (its modulus; the exponent is 65537): ReleaseKey in src/Net/UpdateCheck.cs,
+# which tools/make-release.sh checks against the signing key. Only downloads signed with it are installed.
+RELEASE_KEY = "uI2a0MjPbfTBMQ9EY8mP9YaalenpF0+jHeXY2wDu+QPnfUlixy5FXqE7/95/vYWeS5NjQQkY49q808ltv+gRuAP96NlqRvIYR0uNSzOXZLeU1nYkmwdX6TsUPMIJxHkP27znSqvrNd06TvjP9tAChcE4UfJGwbXYVW6cuphlOfTRUvFulfXDM7l9HV3nVJmVqVsJ+bX4tAYLvs4a8VbysQRf6YbYhjq0C2qvRudSnsSxjJZ2qT+7H2dIACwYJjX/GgOLgRHzXD/OkcMLqu3qIu9bhwdKPWU6owOXIVdtRR76DpXc/62YMG67Vqv7Z4uHM8dZDe7aPC+1k1QXXM1hW6CJ7ya1oG8aE7EFx3CtJYUjWByzGchnjB0mCzGmGjSPA2n0M66bKi5LTwg2VWisnzNvNeTVgAMsnYslBUuovbANBy5hmHAHtgtQKlQr4lLsVl7H7WYmlYSdduXcbzP/qDL7n5wu/Vn7FSIBDLsT5AEKv6hlLbYI5v1Rhdqpnznb"
+SHA256_INFO = bytes.fromhex("3031300d060960864801650304020105000420")   # DigestInfo for SHA-256
+VERSION_RE = r"[A-Za-z0-9.-]{1,32}"   # goes into a download address and a file name
+MOD = "RDR2-Coop/RDR2Coop/"           # the mod's folder in every download
+
+
+def signed(data, signature, key=RELEASE_KEY):
+    """Whether 'signature' is the key's signature of 'data' (RSA, SHA-256, PKCS#1 v1.5): UpdateCheck.Verify."""
+    modulus = base64.b64decode(key)
+    n, s, size = int.from_bytes(modulus, "big"), int.from_bytes(signature, "big"), len(modulus)
+    padding = size - len(SHA256_INFO) - 32 - 3
+    if len(signature) != size or s >= n or padding < 8:
+        return False
+    expected = b"\x00\x01" + b"\xff" * padding + b"\x00" + SHA256_INFO + hashlib.sha256(data).digest()
+    return pow(s, 65537, n).to_bytes(size, "big") == expected
+
+
+def versions(text):
+    """GitHub's release list (its JSON) as the versions that can be installed, newest first by date."""
+    try:
+        releases = json.loads(text)
+    except ValueError:
+        return []
+    if not isinstance(releases, list):   # GitHub's error replies are an object
+        return []
+    found = []
+    for r in releases:
+        tag = r.get("tag_name") or ""
+        v = tag[1:]
+        if not tag.startswith("v") or r.get("draft") or not re.fullmatch(VERSION_RE, v):
+            continue
+        assets = {a.get("name"): a for a in r.get("assets") or []}
+        if f"RDR2-Coop-{v}.zip" not in assets or f"RDR2-Coop-{v}.zip.sig" not in assets:
+            continue   # the releases the in-game updater reads (beta-channel) hold no download; unsigned ones are never installed
+        digest = (assets.get("RDR2Coop.net9.dll") or {}).get("digest") or ""
+        found.append({"version": v, "beta": bool(r.get("prerelease")), "published": r.get("published_at") or "",
+                      "mod_sha256": digest[7:].lower() if digest.lower().startswith("sha256:") else None})
+    # By date, not by number: the stable and the beta line ran side by side.
+    return sorted(found, key=lambda f: f["published"], reverse=True)
+
+
+def fetch(url, limit):
+    req = urllib.request.Request(url, headers={"User-Agent": "RDR2CoopSetup"})   # GitHub's API refuses requests without one
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        fail(f"{url.rsplit('/', 1)[-1]} is larger than it can be, so it wasn't used.")
+    return data
+
+
+def list_versions():
+    found = []
+    for page in range(1, 6):
+        text = fetch(RELEASE_LIST.format(page), 16 << 20).decode("utf-8", "replace")
+        found += versions(text)
+        try:
+            if len(json.loads(text)) < 100:
+                break
+        except ValueError:
+            break
+    return sorted(found, key=lambda f: f["published"], reverse=True)
+
+
+def show_versions(game):
+    try:
+        found = list_versions()
+    except (OSError, ValueError) as e:
+        fail(f"The list of versions couldn't be fetched from GitHub ({e}).")
+    dll = game / "RDR2Coop/RDR2Coop.dll" if game else None
+    mine = sha256(dll) if dll and dll.is_file() else None
+    for f in found:
+        say(f"  {f['version']:<18} {'beta' if f['beta'] else 'stable':<7} {f['published'][:10]}"
+            + ("   <- in your game" if mine and f["mod_sha256"] == mine else ""))
+    say("\nSwitch to one with: python3 setup.py --switch <version>")
+
+
+def game_running():
+    for cmdline in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            if b"RDR2.exe" in Path(cmdline).read_bytes():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def recover(game):
+    """Finishes or undoes a switch that was cut off: the old folder comes back if the new one never got its
+    name, else the save backups follow the new one. Then the leftovers go."""
+    folder, fresh, old, asi = game / "RDR2Coop", game / "RDR2Coop.new", game / "RDR2Coop.old", game / "RDR2Coop.asi"
+    if old.is_dir():
+        if not folder.is_dir():
+            old.rename(folder)
+        else:
+            if (old / "backup").is_dir() and not (folder / "backup").is_dir():
+                (old / "backup").rename(folder / "backup")
+            if not (old / "backup").is_dir():   # else both hold save backups: neither is deleted
+                shutil.rmtree(old)
+    asi_old, asi_new = game / "RDR2Coop.asi.old", game / "RDR2Coop.asi.new"
+    if asi_old.is_file():
+        if asi.is_file():
+            asi_old.unlink()
+        else:
+            asi_old.rename(asi)
+    if fresh.is_dir():
+        shutil.rmtree(fresh)
+    if asi_new.is_file():
+        asi_new.unlink()
+
+
+def switch_files(zip_path, game, step=lambda name: None):
+    """RDR2Coop.asi and RDR2Coop/ from a version's download into the game folder. The settings, the logs,
+    ScriptHookRDR2 and enRage are left alone, and RDR2Coop/backup (your save backups) moves into the new folder.
+    Unpacked beside the old files first and swapped in by renaming; a rename that fails undoes the ones before
+    it, so there is never half a mod. 'step' hears each stage's name before it starts (the tests break one)."""
+    folder, fresh, old, asi = game / "RDR2Coop", game / "RDR2Coop.new", game / "RDR2Coop.old", game / "RDR2Coop.asi"
+    asi_old, asi_new = game / "RDR2Coop.asi.old", game / "RDR2Coop.asi.new"
+    recover(game)
+    try:
+        step("unpack")
+        with zipfile.ZipFile(zip_path) as z:
+            names = z.namelist()
+            if "RDR2-Coop/RDR2Coop.asi" not in names or MOD + "RDR2Coop.dll" not in names:
+                raise ValueError("that file isn't an RDR2 Co-op download (no RDR2Coop.asi and RDR2Coop folder in it)")
+            fresh.mkdir()
+            root = fresh.resolve()
+            for name in names:
+                rel = name[len(MOD):]
+                if not name.startswith(MOD) or name.endswith("/") or rel.lower().startswith("backup/"):
+                    continue   # 'backup' is the player's name
+                to = (root / rel).resolve()
+                if root not in to.parents:
+                    raise ValueError(f"a path outside the mod's folder in the download: {name}")
+                to.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(name) as src, open(to, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            with z.open("RDR2-Coop/RDR2Coop.asi") as src, open(asi_new, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        undo = []
+        try:
+            step("swap: old folder aside")
+            if folder.is_dir():
+                folder.rename(old)
+                undo.append((old, folder))
+            step("swap: new folder in")
+            fresh.rename(folder)
+            undo.append((folder, fresh))
+            step("swap: save backups")
+            if (old / "backup").is_dir():
+                (old / "backup").rename(folder / "backup")
+                undo.append((folder / "backup", old / "backup"))
+            step("swap: loader")
+            if asi.is_file():
+                asi.rename(asi_old)
+                undo.append((asi_old, asi))
+            asi_new.rename(asi)
+        except Exception:
+            for now, before in reversed(undo):
+                now.rename(before)
+            raise
+    except Exception:
+        try:
+            recover(game)
+        except OSError:
+            pass   # the first error is the one to report
+        raise
+    try:
+        recover(game)   # what's left of the old version is only disk space: the next switch clears it if this can't
+    except OSError:
+        pass
+
+
+def switch(game, version):
+    if not re.fullmatch(VERSION_RE, version):
+        fail("That isn't a version (like 0.9.0 or 0.9.1-beta.10): python3 setup.py --versions lists them.")
+    if not (game / "RDR2Coop.asi").is_file() or not (game / "RDR2Coop").is_dir():
+        fail("The mod isn't in this game yet: run python3 setup.py first, then switch.")
+    if game_running():
+        fail("The game is running: close it first.")
+    name = f"RDR2-Coop-{version}.zip"
+    kept, url = CACHE / "versions" / name, f"{RELEASES}/v{version}/{name}"
+    sig = kept.with_name(name + ".sig")
+    if not (kept.is_file() and sig.is_file() and signed(kept.read_bytes(), sig.read_bytes())):
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        say(f"  downloading {name} ...")
+        try:
+            sig.write_bytes(fetch(url + ".sig", 4096))   # the signature first: without one there is nothing to download for
+            part = kept.with_name(name + ".part")
+            part.write_bytes(fetch(url, 200 << 20))
+            part.replace(kept)
+        except urllib.error.HTTPError as e:
+            fail(f"There is no version {version} to download (GitHub says {e.code}): python3 setup.py --versions lists them.")
+        if not signed(kept.read_bytes(), sig.read_bytes()):
+            kept.unlink()
+            sig.unlink()
+            fail("The download isn't signed with the mod's release key, so it was thrown away and nothing changed.")
+    try:
+        switch_files(kept, game)
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        fail(f"Not switched, your version is as it was: {e}")
+    say(f"  RDR2 Co-op {version} is in. Your settings and save backups are as they were.")
+    say(f"  (the download is kept in {kept.parent}, for going back to it)")
+
+
 # ---------------------------------------------------------------- main
 def pick_game():
     games = find_games()
@@ -355,11 +573,21 @@ def pick_game():
 def main():
     version = (HERE / "VERSION.txt").read_text().strip() if (HERE / "VERSION.txt").is_file() else "?"
     say(f"RDR2 Co-op {version} installer\n")
+    if "--versions" in sys.argv:
+        games = find_games()   # one game found: the list says which version is in it
+        show_versions(games[0] / "steamapps/common/Red Dead Redemption 2" if len(games) == 1 else None)
+        return
     lib, game = pick_game()
     say(f"Game: {game}\n")
 
     if "--uninstall" in sys.argv:
         uninstall(game)
+        return
+    if "--switch" in sys.argv:
+        wanted = sys.argv[sys.argv.index("--switch") + 1:]
+        if not wanted:
+            fail("Which version? For example: python3 setup.py --switch 0.9.0 (python3 setup.py --versions lists them).")
+        switch(game, wanted[0])
         return
 
     say("A few questions (Enter keeps the suggestion):")

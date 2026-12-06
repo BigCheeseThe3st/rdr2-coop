@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using RDR2Coop.Manager;
 using RDR2Coop.Net;
 
 static class NetTests
@@ -112,6 +113,10 @@ static class NetTests
         Run("update check: versions compare figure by figure", UpdateVersions);
         Run("update check: latest.txt read, odd versions refused", UpdateLatestText);
         Run("update check: only the key's own signature passes", UpdateSignature);
+        Run("version manager: GitHub's list read, unsigned, draft and channel releases dropped, newest first by date", ManagerList);
+        Run("version manager: the installed version by its file, else by the log; button and protocol words", ManagerWords);
+        Run("version manager: a switch swaps the mod's files, keeps save backups and settings", ManagerSwitch);
+        Run("version manager: a bad download or a failed swap leaves the old version whole", ManagerSwitchFails);
         Run("beta logs: consent parsed, addresses and folders scrubbed, tail cut, uploads timed", BetaLogs);
         Run("ini: keys written into any section", IniSet);
         Run("built-in server answers padded browser queries only", BrowserQuery);
@@ -2046,6 +2051,151 @@ static class NetTests
         Check(!UpdateCheck.Verify(msg, sig, UpdateCheck.ReleaseKey), "another key's signature refused");
         Check(!UpdateCheck.Verify(msg, new byte[0], TestKey), "empty signature refused");
     }
+    // ---- the version manager (tools/WinManager) ----
+    // GitHub's release list on 6 Dec 2026, cut down to five releases and the fields read, plus two made up:
+    // 0.9.1-beta.99 (no signature) and 0.9.2 (a draft).
+    const string ReleaseList = @"[{""tag_name"":""v0.9.1-beta.11"",""draft"":false,""prerelease"":true,""published_at"":""2026-12-06T14:45:14Z"",""body"":""**This is a beta** (stable: [0.9.0](https://github.com/BigCheeseThe3st/rdr2-coop/releases/tag/v0.9.0)). Not tested in game.\n\n**Download: `RDR2-Coop-0.9.1-beta.1"",""assets"":[{""name"":""latest.txt"",""size"":213,""digest"":""sha256:b168254c38567378b12ac0ac74a3cc448f02e512aa766ca252e5fce22e940b32""},{""name"":""RDR2-Coop-0.9.1-beta.11.zip"",""size"":38629623,""digest"":""sha256:3a452e84124d4eb245ef728f64b82263bbadc93a170cb6f48095f4b3b1811a56""},{""name"":""RDR2-Coop-0.9.1-beta.11.zip.sig"",""size"":384,""digest"":""sha256:8adcd87991ef3b1dbcc0388f76282995e5c33d8b3ef4df5f8a93ff4db278f021""},{""name"":""RDR2Coop.net9.dll"",""size"":932352,""digest"":""sha256:a578b86e911ae27a1e4ef0376463f38e2fbb47922d56dc2d39626650009f8740""}]},{""tag_name"":""v0.9.1-beta.99"",""draft"":false,""prerelease"":true,""published_at"":""2026-12-07T00:00:00Z"",""body"":""no signature"",""assets"":[{""name"":""RDR2-Coop-0.9.1-beta.99.zip"",""size"":1,""digest"":null}]},{""tag_name"":""v0.9.2"",""draft"":true,""prerelease"":false,""published_at"":null,""body"":""a draft"",""assets"":[{""name"":""RDR2-Coop-0.9.2.zip"",""size"":1,""digest"":null},{""name"":""RDR2-Coop-0.9.2.zip.sig"",""size"":384,""digest"":null}]},{""tag_name"":""v0.9.0"",""draft"":false,""prerelease"":false,""published_at"":""2026-12-03T07:53:51Z"",""body"":""**Download: `RDR2-Coop-0.9.0.zip`** (the only file you need). Unpack it anywhere, then Windows: double-click `RDR2CoopSetup.exe`; Linux: `python3 setup.py`. Alr"",""assets"":[{""name"":""latest.txt"",""size"":260,""digest"":""sha256:28101547571b10fa647cdc920acec60cb971c1550fa6052b485645cef9f90f94""},{""name"":""RDR2-Coop-0.9.0.zip"",""size"":38604586,""digest"":""sha256:85708c8cf2b84c2ec1df03a2c7aaa8e6955d00c333f043a8a9f3a682915a36f2""},{""name"":""RDR2-Coop-0.9.0.zip.sig"",""size"":384,""digest"":""sha256:fa8b0e58c9ec75ae6fd059854385729d4dd8509e52821e60ee86bd73a0d3738b""},{""name"":""RDR2Coop.net9.dll"",""size"":904704,""digest"":""sha256:60c283590fe814e0fa4c3a76ee54224516d537a01da933ea719c7f087b137a38""}]},{""tag_name"":""v0.8.2"",""draft"":false,""prerelease"":false,""published_at"":""2026-12-02T21:29:58Z"",""body"":""> **enRage players:** this download works with **enRage 0.9.6** (co-op patch 0.5.0, built in: no installer).\n\n**0.8.2: shared slow motion.** When one player's g"",""assets"":[{""name"":""latest.txt"",""size"":260,""digest"":""sha256:ef9248c9f080df6b72e792988d2e55755f70b5874e7474b9e126c9ad8042d965""},{""name"":""RDR2-Coop-0.8.2.zip"",""size"":36868793,""digest"":""sha256:8394f7b7cfdf5672db3080cf4409975de6f55a58c052720a7c4130291d0ee1e8""},{""name"":""RDR2-Coop-0.8.2.zip.sig"",""size"":384,""digest"":""sha256:66b248005c40c8d9fb6efd88e7eb6e154a142f94ba4ef7cf459a47b919ec695a""},{""name"":""RDR2Coop.net9.dll"",""size"":848896,""digest"":""sha256:c8c7962f28efae861ef3a99e7213ec5f424319eb0e92867bff889d9b173f4c01""}]},{""tag_name"":""v0.9.0-beta.8.8"",""draft"":false,""prerelease"":true,""published_at"":""2026-12-01T20:22:50Z"",""body"":""> **enRage players:** this download works with **enRage 0.9.6** (co-op patch 0.5.0, built in: no installer).\n\n**This is a beta: it needs testers.** 0.8.0 is the"",""assets"":[{""name"":""latest.txt"",""size"":316,""digest"":""sha256:2a7e14bf7cf593411ba2dc5ad7523f01dc8211ecc8e510028eddb310452d09bb""},{""name"":""RDR2-Coop-0.9.0-beta.8.8.zip"",""size"":36878726,""digest"":""sha256:4b14e7b1506b5e06b9ba5c6e7fdaa449c5142d0d9529d5bf7a769947aae3d86e""},{""name"":""RDR2-Coop-0.9.0-beta.8.8.zip.sig"",""size"":384,""digest"":""sha256:55edcdd9ef5609a9ea743b1abe44a145eda52f590ec36ae092e54e5fe42d971c""},{""name"":""RDR2Coop.net9.dll"",""size"":868864,""digest"":""sha256:c540651405cd3e2cd7cc3cf3e57db86a8f1366acb65c2f2bf6fb40b1856de93a""}]},{""tag_name"":""beta-channel"",""draft"":false,""prerelease"":true,""published_at"":""2026-10-25T00:28:39Z"",""body"":""Not a download: betas from 0.8.0-beta.2 on read this release's latest.txt to find the newest beta. Get betas from their own releases."",""assets"":[{""name"":""latest.txt"",""size"":213,""digest"":""sha256:b168254c38567378b12ac0ac74a3cc448f02e512aa766ca252e5fce22e940b32""}]}]";
+
+    static void ManagerList()
+    {
+        var list = Releases.Parse(ReleaseList);
+        Check(string.Join(" ", list.Select(r => r.Version)) == "0.9.1-beta.11 0.9.0 0.8.2 0.9.0-beta.8.8", "signed releases only, by date: " + string.Join(" ", list.Select(r => r.Version)));
+        Check(list[0].Beta && !list[1].Beta && !list[2].Beta && list[3].Beta, "GitHub's pre-release flag is the beta mark");
+        Check(list[1].ZipUrl == "https://github.com/BigCheeseThe3st/rdr2-coop/releases/download/v0.9.0/RDR2-Coop-0.9.0.zip", "download address: " + list[1].ZipUrl);
+        Check(list[1].ZipBytes == 38604586 && list[1].ModSha256 == "60c283590fe814e0fa4c3a76ee54224516d537a01da933ea719c7f087b137a38", "size and the mod file's hash");
+        Check(list[1].Published == new DateTime(2026, 12, 3, 7, 53, 51, DateTimeKind.Utc), "published: " + list[1].Published.ToString("o"));
+        Check(Releases.Summary(list[1], 14) == "Stable · 3 Dec 2026 · 37 MB · protocol 14" && Releases.Summary(list[0], 0) == "Beta · 6 Dec 2026 · 37 MB", "summary line: " + Releases.Summary(list[1], 14));
+        Check(list[1].Notes.StartsWith("Download: RDR2-Coop-0.9.0.zip (the only file you need)."), "markdown out of the notes: " + list[1].Notes);
+        Check(Releases.PlainNotes("> **enRage:** see [the page](https://example.org/x)\n\n\n\n## New\n- `F10` twice") == "enRage: see the page\n\nNew\n- F10 twice", "quotes, links, headings, code marks");
+        Check(Releases.Count(ReleaseList) == 7 && Releases.Parse(ReleaseList, ReleaseList).Count == 4, "a page counts all its releases; one listed twice shows once");
+        Check(Releases.Parse("{\"message\":\"API rate limit exceeded\"}").Count == 0 && Releases.Parse("", null, "[").Count == 0, "an error reply or half a download is no list");
+        Check(Releases.Parse("[{\"tag_name\":\"v../../x\",\"assets\":[{\"name\":\"RDR2-Coop-../../x.zip\"},{\"name\":\"RDR2-Coop-../../x.zip.sig\"}]}]").Count == 0, "a tag that isn't a version is not listed");
+    }
+
+    static void ManagerWords()
+    {
+        var list = Releases.Parse(ReleaseList);
+        Release stable = list[1], beta = list[0], old = list[2];
+        Check(Releases.Installed(list, "60c283590fe814e0fa4c3a76ee54224516d537a01da933ea719c7f087b137a38") == stable, "the installed version by its file's hash");
+        Check(Releases.Installed(list, new string('0', 64)) == null && Releases.Installed(list, null) == null, "an unknown file is no release");
+        Check(Releases.InLog("x\n12:00 RDR2 Co-op 0.8.2 (protocol 13), ScriptHookRDR2DotNet 2.2.0.0\ny\n13:00 RDR2 Co-op 0.9.1-beta.10 (protocol 14), ...", out string v, out int p) && v == "0.9.1-beta.10" && p == 14, "the log's last start names the version: " + v + " " + p);
+        Check(!Releases.InLog("nothing here", out _, out _) && !Releases.InLog(null, out _, out _), "a log without that line");
+        Check(Releases.MoveTo(stable, beta) == Move.Update && Releases.MoveTo(stable, old) == Move.GoBack && Releases.MoveTo(stable, stable) == Move.Reinstall && Releases.MoveTo(null, old) == Move.Switch, "forward, back, again, from an unknown build");
+        Check(Releases.MoveTo(list[3], old) == Move.Update, "0.8.2 came out after 0.9.0-beta.8.8: by date it is the update");
+        Check(Releases.ButtonText(Move.Update) == "Update to this version" && Releases.ButtonText(Move.GoBack) == "Go back to this version" && Releases.ButtonText(Move.Reinstall) == "Reinstall this version" && Releases.ButtonText(Move.Switch) == "Switch to this version", "button words");
+        Check(Releases.ProtocolWarning(14, 14) == null && Releases.ProtocolWarning(0, 13) == null && Releases.ProtocolWarning(14, 0) == null, "same protocol, or one unknown: nothing to say");
+        Check(Releases.ProtocolWarning(14, 13).StartsWith("This version speaks protocol 13, yours 14:"), "another protocol is said: " + Releases.ProtocolWarning(14, 13));
+    }
+
+    // A game folder with a version of the mod in it, and a download of another, both made up of small text files.
+    static string ManagerGame(string root, string version)
+    {
+        string game = System.IO.Path.Combine(root, "game"), mod = System.IO.Path.Combine(game, "RDR2Coop");
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(mod, "runtime"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(mod, "backup"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(game, "scripts"));
+        System.IO.File.WriteAllText(System.IO.Path.Combine(game, "RDR2Coop.asi"), "asi " + version);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll"), "mod " + version);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(mod, "runtime", "only-in-" + version + ".dll"), "x");
+        System.IO.File.WriteAllText(System.IO.Path.Combine(mod, "backup", "SRDR30000"), "my save");
+        System.IO.File.WriteAllText(System.IO.Path.Combine(game, "scripts", "RDR2Coop.ini"), "Name=Me");
+        return game;
+    }
+
+    static string ManagerZip(string root, string version, params string[] extra)
+    {
+        string path = System.IO.Path.Combine(root, "RDR2-Coop-" + version + ".zip");
+        System.IO.File.Delete(path);
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var files = new System.Collections.Generic.Dictionary<string, string>
+            {
+                { "RDR2-Coop/RDR2Coop.asi", "asi " + version }, { "RDR2-Coop/RDR2Coop/RDR2Coop.dll", "mod " + version },
+                { "RDR2-Coop/RDR2Coop/runtime/only-in-" + version + ".dll", "x" }, { "RDR2-Coop/RDR2Coop/backup/SRDR30000", "not yours" },
+                { "RDR2-Coop/scripts/RDR2Coop.ini", "Name=" }, { "RDR2-Coop/RDR2CoopSetup.exe", "setup" },
+            };
+            foreach (var name in extra) files[name] = "extra";
+            foreach (var f in files)
+                using (var w = new System.IO.StreamWriter(zip.CreateEntry(f.Key).Open())) w.Write(f.Value);
+        }
+        return path;
+    }
+
+    static string ManagerTemp()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rdr2coop-manager-test-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(root);
+        return root;
+    }
+
+    static void ManagerSwitch()
+    {
+        string root = ManagerTemp();
+        try
+        {
+            string game = ManagerGame(root, "2"), mod = System.IO.Path.Combine(game, "RDR2Coop");
+            Check(Switcher.Installed(game) && !Switcher.Installed(root), "a folder with RDR2Coop.asi and RDR2Coop is an install");
+            var steps = new System.Collections.Generic.List<string>();
+            Switcher.Install(ManagerZip(root, "1"), game, steps.Add);
+            Check(steps.First() == "unpack" && steps.Last() == "done" && steps.Count == 6, "stages told in order: " + string.Join(", ", steps));
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(game, "RDR2Coop.asi")) == "asi 1" && System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll")) == "mod 1", "the older version's loader and mod are in");
+            Check(System.IO.File.Exists(System.IO.Path.Combine(mod, "runtime", "only-in-1.dll")) && !System.IO.File.Exists(System.IO.Path.Combine(mod, "runtime", "only-in-2.dll")), "nothing of the version left behind piles up");
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "backup", "SRDR30000")) == "my save", "the player's save backup came along, the zip's own 'backup' did not");
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(game, "scripts", "RDR2Coop.ini")) == "Name=Me" && !System.IO.File.Exists(System.IO.Path.Combine(game, "RDR2CoopSetup.exe")), "settings untouched, nothing but the mod unpacked");
+            Check(System.IO.Directory.GetFileSystemEntries(game).Length == 3, "no leftovers: " + string.Join(", ", System.IO.Directory.GetFileSystemEntries(game).Select(System.IO.Path.GetFileName)));
+            Switcher.Install(ManagerZip(root, "2"), game);
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll")) == "mod 2" && System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "backup", "SRDR30000")) == "my save", "and forward again");
+
+            // A switch that was cut off after the new folder got its name: the save backups are still in the old one.
+            System.IO.Directory.Move(mod, mod + ".old");
+            System.IO.Directory.CreateDirectory(mod);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll"), "mod 3");
+            Switcher.Recover(game);
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "backup", "SRDR30000")) == "my save" && !System.IO.Directory.Exists(mod + ".old"), "a cut-off switch is finished: backups follow the new folder");
+            // And one cut off before that: only the old folder, under its other name.
+            System.IO.Directory.Move(mod, mod + ".old");
+            Switcher.Recover(game);
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll")) == "mod 3" && !System.IO.Directory.Exists(mod + ".old"), "or undone: the old folder comes back");
+        }
+        finally { System.IO.Directory.Delete(root, true); }
+    }
+
+    static void ManagerSwitchFails()
+    {
+        string root = ManagerTemp();
+        try
+        {
+            string game = ManagerGame(root, "2"), mod = System.IO.Path.Combine(game, "RDR2Coop");
+            Func<bool> whole = () => System.IO.File.ReadAllText(System.IO.Path.Combine(game, "RDR2Coop.asi")) == "asi 2" && System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll")) == "mod 2"
+                                  && System.IO.File.Exists(System.IO.Path.Combine(mod, "runtime", "only-in-2.dll")) && System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "backup", "SRDR30000")) == "my save"
+                                  && System.IO.Directory.GetFileSystemEntries(game).Length == 3;
+            Func<Action, string> error = a => { try { a(); return null; } catch (Exception e) { return e.Message; } };
+
+            string outside = ManagerZip(root, "1", "RDR2-Coop/RDR2Coop/../../evil.txt");
+            string said = error(() => Switcher.Install(outside, game));
+            Check(said != null && said.Contains("outside the mod's folder") && whole() && !System.IO.File.Exists(System.IO.Path.Combine(root, "evil.txt")), "a path out of the folder is refused, nothing written: " + said);
+
+            string other = System.IO.Path.Combine(root, "other.zip");
+            using (var zip = System.IO.Compression.ZipFile.Open(other, System.IO.Compression.ZipArchiveMode.Create))
+            using (var w = new System.IO.StreamWriter(zip.CreateEntry("readme.txt").Open())) w.Write("hello");
+            said = error(() => Switcher.Install(other, game));
+            Check(said != null && said.Contains("isn't an RDR2 Co-op download") && whole(), "some other zip is refused: " + said);
+
+            System.IO.File.WriteAllText(other, "not a zip at all");
+            Check(error(() => Switcher.Install(other, game)) != null && whole(), "a broken file is refused");
+
+            string good = ManagerZip(root, "1");
+            foreach (var stage in new[] { "swap: old folder aside", "swap: new folder in", "swap: save backups", "swap: loader" })
+            {
+                said = error(() => Switcher.Install(good, game, s => { if (s == stage) throw new System.IO.IOException("stopped at " + s); }));
+                Check(said == "stopped at " + stage && whole(), "a failure at '" + stage + "' puts the old version back: " + said + "; " + string.Join(", ", System.IO.Directory.GetFileSystemEntries(game).Select(System.IO.Path.GetFileName)));
+            }
+            Switcher.Install(good, game);
+            Check(System.IO.File.ReadAllText(System.IO.Path.Combine(mod, "RDR2Coop.dll")) == "mod 1", "and the same download still installs afterwards");
+        }
+        finally { System.IO.Directory.Delete(root, true); }
+    }
+
     // ---- wear and emotes (0.8.0) ----
     static void WearRules()
     {

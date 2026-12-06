@@ -2,9 +2,12 @@
 # Builds the GitHub release files in release/upload/ (one download since 2 Dec 2026, the author: "remove all the extra
 # github downloads"):
 #   RDR2-Coop-<v>.zip (+ .sig)   THE download: the mod (RDR2Coop.asi + RDR2Coop/ with its own .NET 9), settings, readme,
-#                                Windows installer (RDR2CoopSetup.exe), Linux installer (setup.py), the server, the
-#                                enRage co-op patch and the old ScriptHookRDR2DotNet build. The updater unpacks only
-#                                RDR2Coop.asi + RDR2Coop/ from it (src/Mod/Updater.cs Unpack).
+#                                Windows installer (RDR2CoopSetup.exe) and version manager (RDR2CoopManager.exe),
+#                                Linux installer (setup.py), the server, the enRage co-op patch and the old
+#                                ScriptHookRDR2DotNet build. The updater unpacks only RDR2Coop.asi + RDR2Coop/ from
+#                                it (src/Mod/Updater.cs Unpack), and so do the version manager and setup.py --switch,
+#                                from ANY release's zip: its name, its .sig and those two paths in it are a
+#                                contract with every copy of them already on players' disks (BUILDING.md, Release).
 #   RDR2Coop.dll, RDR2Coop.net9.dll (+ .sig), latest.txt: the in-game updater's files.
 # All unpack into a folder called RDR2-Coop, so they land together. The main file
 # carries the .NET runtime (Microsoft, MIT; ~35 MB zipped), so its first Nexus
@@ -137,6 +140,9 @@ the same RDR2-Coop folder.
                      that setup.py installs ScriptHookRDR2DotNet and offers
                      prepare-prefix.sh.
                      python3 setup.py --uninstall takes it out again.
+                     python3 setup.py --versions lists the mod's versions,
+                     python3 setup.py --switch <version> puts another one in
+                     your game (older or newer; settings and saves stay).
   prepare-prefix.sh  Gives a fresh Proton prefix .NET 4.8 (10-20 minutes);
                      only the ScriptHookRDR2DotNet version needs it.
 EOF
@@ -228,11 +234,13 @@ cp "$ADDON"/enrage-coop-patch/NemesisMod.coop.patch "$ADDON"/enrage-coop-patch/p
 # RDR2CoopSetup.exe, with ScriptHookRDR2DotNet V2 bundled (zlib licence; the enRage
 # option needs it) since Windows can't unpack its .rar.
 dotnet build tools/WinSetup/RDR2CoopSetup.csproj -c Release -nologo -v q > /dev/null
+dotnet build tools/WinManager/RDR2CoopManager.csproj -c Release -nologo -v q > /dev/null
 WIN=release/.stage/win/$N
 mkdir -p release/.stage/win && cp -r "$MAIN" release/.stage/win/ && cp -r "$SHDN"/. "$SERVER"/. "$TOOLS"/. "$ADDON"/. "$WIN"/
 cp tools/WinSetup/bin/Release/net48/RDR2CoopSetup.exe tools/WinSetup/bin/Release/net48/RDR2CoopSetup.exe.config "$WIN/"
+cp tools/WinManager/bin/Release/net48/RDR2CoopManager.exe tools/WinManager/bin/Release/net48/RDR2CoopManager.exe.config "$WIN/"
 # Nothing we build may carry the build machine's paths (a .pdb path names the home folder).
-for f in "$WIN/RDR2CoopSetup.exe" dist/RDR2Coop/RDR2Coop.dll dist/RDR2Coop/RDR2Coop.Core.dll dist/RDR2Coop/RDR2Coop.Api.dll dist/shdn/scripts/RDR2Coop.dll dist/RDR2Coop.asi; do
+for f in "$WIN/RDR2CoopSetup.exe" "$WIN/RDR2CoopManager.exe" dist/RDR2Coop/RDR2Coop.dll dist/RDR2Coop/RDR2Coop.Core.dll dist/RDR2Coop/RDR2Coop.Api.dll dist/shdn/scripts/RDR2Coop.dll dist/RDR2Coop.asi; do
   if [ -f "$f" ] && { strings -n 6 "$f"; strings -n 6 -el "$f"; } | grep -q "$HOME"; then echo "privacy: $f contains $HOME (a debug path?), not releasing" >&2; exit 1; fi
 done
 mkdir -p "$WIN/scripthookdotnet" && cp vendor/scripthookdotnet/* "$WIN/scripthookdotnet/"

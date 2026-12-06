@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The version manager: a .NET Framework 4.8 window (WPF, built into Windows 10/11), beside the installer.
+       dotnet build tools/WinManager/RDR2CoopManager.csproj -c Release
+       Window.xaml is an embedded resource read at run time, not compiled XAML: no WPF build step, so this builds
+       with the reference assemblies alone, like tools/WinSetup. Releases.cs and Switcher.cs are also compiled
+       into tests/NetTests. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>RDR2CoopManager</AssemblyName>
+    <LangVersion>7.3</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DebugType>none</DebugType>   <!-- no .pdb: its path (the build machine's home folder) would be baked into the exe -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- GameFiles.cs: where the game is, shared with the installer. UpdateCheck.cs: the release key and its check, shared with the mod. -->
+    <Compile Include="*.cs;../WinSetup/GameFiles.cs;../../src/Net/UpdateCheck.cs" />
+    <EmbeddedResource Include="Window.xaml" LogicalName="Window.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+</Project>
