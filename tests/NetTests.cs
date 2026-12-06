@@ -58,6 +58,7 @@ static class NetTests
         Run("entity ids stay stable and are forgotten", EntityIdsStable);
         Run("selector: nearest first, riders bring horses, cap holds", SelectorPicks);
         Run("save search: finds save folders under the roots, keeps to its depth", SaveSearchFinds);
+        Run("settings: every key in RDR2Coop.ini has a row in F10 > Settings", SettingsCoverIni);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
         Run("world buffer blends positions per entity", WorldBufferBlends);
         Run("world buffer drops entities gone from the newest snapshot", WorldBufferDrops);
@@ -2645,6 +2646,34 @@ static class NetTests
 
     static Candidate C(int h, float x, int mount = 0, bool dead = false, bool hostile = false) =>
         new Candidate { Handle = h, Position = new Vec3(x, 0, 0), MountHandle = mount, Dead = dead, Hostile = hostile };
+
+    // The author (6 Dec 2026): settings like AppearAs belong in the menu. A new ini key without a row fails here.
+    static void SettingsCoverIni()
+    {
+        var dir = new System.IO.DirectoryInfo(System.IO.Directory.GetCurrentDirectory());
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "RDR2Coop.ini"))) dir = dir.Parent;
+        Check(dir != null, "RDR2Coop.ini found from the working folder");
+        string tab = System.IO.File.ReadAllText(System.IO.Path.Combine(dir.FullName, "src", "Mod", "SettingsTab.cs"));
+        var rows = new System.Collections.Generic.HashSet<string>();
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\\s*\"(Coop|Visuals|Gameplay|Convenience|Net|Testing)\",\\s*\"(\\w+)\""))
+            rows.Add(m.Groups[1].Value + "." + m.Groups[2].Value);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\"(\\w+)\", \"Key: "))
+            rows.Add("Keys." + m.Groups[1].Value);
+        var fileOnly = new System.Collections.Generic.HashSet<string> { "Coop.Password", "Coop.RunServer", "Coop.ListServer", "Testing.LogsInstall" };
+        string section = null; var missing = new System.Collections.Generic.List<string>();
+        foreach (var raw in System.IO.File.ReadAllLines(System.IO.Path.Combine(dir.FullName, "RDR2Coop.ini")))
+        {
+            var line = raw.Trim();
+            var sec = System.Text.RegularExpressions.Regex.Match(line, "^\\[(\\w+)\\]");
+            if (sec.Success) { section = sec.Groups[1].Value; continue; }
+            var kv = System.Text.RegularExpressions.Regex.Match(line, "^(\\w+)\\s*=");
+            if (section == null || !kv.Success) continue;
+            string key = section + "." + kv.Groups[1].Value;
+            if (!fileOnly.Contains(key) && !rows.Contains(key)) missing.Add(key);
+        }
+        Check(missing.Count == 0, "no setting is missing from the menu: " + string.Join(", ", missing));
+        Check(rows.Contains("Coop.AppearAs") && rows.Contains("Keys.ShowStatus") && rows.Contains("Gameplay.HostWorld"), "AppearAs, keys and HostWorld have rows");
+    }
 
     static void SaveSearchFinds()
     {

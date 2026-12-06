@@ -1,9 +1,10 @@
 // F10 > Settings (2 Dec 2026, the author: "set settings on the fly via the F10 menu"): the everyday settings of
 // scripts\RDR2Coop.ini as menu rows (no password row: hosting asks for one each time, and [Coop] Password is the
 // last joined game's). Enter flips an on/off row (the menu stays open) or asks for a text; each change is
-// written to the ini at once (Ini.Set, comments kept) and the on/off ones take effect straight away. Name, room and
-// hosting settings are read when you next join or host. Settings that touch story saves (HostWorld,
-// OwnMissionsAsGuest) and the testing ones stay in the file only.
+// written to the ini at once (Ini.Set, comments kept); each row says when it takes effect (now, the next join or host,
+// or the mod's next start). 6 Dec 2026, the author: every setting players use belongs here, so tests/NetTests.cs (SettingsCoverIni) fails
+// the build when a key in RDR2Coop.ini has no row (only Password, RunServer and ListServer stay file-only). Ones that
+// touch story saves or are experimental only change outside a session.
 using System;
 using System.Collections.Generic;
 using RDR2Coop.Net;
@@ -14,7 +15,7 @@ namespace RDR2Coop.Mod
     {
         sealed class Toggle
         {
-            public string Section, Key, Label, Help; public bool Default, NextGame;
+            public string Section, Key, Label, Help, When; public bool Default, OutOfSession;
         }
 
         static readonly Toggle[] Toggles =
@@ -51,43 +52,93 @@ namespace RDR2Coop.Mod
             T("Convenience", "Scoreboard", "Scoreboard", "The session's kills, downs, wins and winnings.", true, false),
             T("Convenience", "Spectate", "Watch a partner when down", "Watch a partner while you're down or dead.", true, false),
             T("Convenience", "EmoteMenu", "Emotes (wave, tip hat...)", "The mod's emotes. Off: you don't see your partners' either.", true, false),
+            T2("Coop", "UpdateCheck", "Check for updates", "Tells you in game when a newer version is out.", true, Start),
+            T2("Visuals", "GameFont", "Menu in the game's fonts", "Off: a plain font, if the menu's text looks wrong.", true, ""),
+            T2("Gameplay", "HostWorld", "Play in the host's world", "As a guest playing the host's character: their story, camp and missions while you're in their session; your own saves are kept safe and come back when you leave.", true, "", true),
+            T2("Gameplay", "OwnMissionsAsGuest", "My own missions as a guest", "As a guest: start your own story missions (their people appear on top of the host's).", false, "", true),
+            T2("Gameplay", "Bubbles", "Split up (experimental)", "Each player's game runs the area around them, so players can be far apart.", false, "", true),
+            T2("Gameplay", "CompanionPlay", "Companions (experimental)", "A guest can play as a mission companion.", false, "", true),
+            T2("Gameplay", "EntityMigration", "Hand NPCs over (experimental)", "People and animals move to the game of the player nearest them.", false, "", true),
+            T2("Testing", "SendLogs", "Send my logs (betas)", "On beta builds: sends your co-op logs to the developer (addresses, server names and user folders removed first).", false, Start),
+            T2("Testing", "RecordMissions", "Record missions (betas, testers)", "Reads each mission's memory into the logs. Story cutscenes crash far more often with it on: leave it off unless asked.", false, Start),
         };
 
-        static Toggle T(string s, string k, string l, string h, bool d, bool next) => new Toggle { Section = s, Key = k, Label = l, Help = h, Default = d, NextGame = next };
+        // Text and number rows: (section, key, label, help + when, max characters, check: null = fine, else what's wrong).
+        static readonly (string Section, string Key, string Label, string Help, int Max, Func<string, string> Check)[] Texts =
+        {
+            ("Coop", "Server", "Join by address: server", "The host's internet address (numbers like 86.12.34.56). The Games tab fills it in for you." + Start, 64, null),
+            ("Coop", "Port", "Join by address: port", "The host's port (27460 unless they changed it)." + Start, 5, v => Number(v, 1, 65535)),
+            ("Coop", "AppearAs", "Appear to others as", "A character model name, e.g. CS_charlessmith. Empty = your own character." + Start, 48,
+                v => v.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Za-z0-9_]+$") ? null : "a model name is letters, digits and _ only"),
+            ("Gameplay", "SaveFolder", "My story saves folder", "Only if your saves (SRDR3... files) aren't found by themselves: the folder they're in." + Out, 200, null),
+            ("Net", "SendHz", "Network: updates sent a second", "5 to 60 (30)." + Start, 2, v => Number(v, 5, 60)),
+            ("Net", "WorldHz", "Network: world updates a second", "2 to 30 (20)." + Start, 2, v => Number(v, 2, 30)),
+            ("Net", "SmoothingMs", "Network: smoothing (ms)", "0 to 500 (70): lower = less delay, higher = smoother on a bad line." + Start, 3, v => Number(v, 0, 500)),
+            ("Net", "RetaskMs", "Network: stand-in retask (ms)", "50 to 1000 (150)." + Start, 4, v => Number(v, 50, 1000)),
+            ("Net", "VehicleMode", "Network: wagons and boats", "glide (exact path) or drive (an AI driver chases it)." + Start, 5, v => v.ToLowerInvariant() == "glide" || v.ToLowerInvariant() == "drive" ? null : "glide or drive"),
+        };
+
+        // Key rows: empty = none (menu only), else a key name like F7, T or NumPad5.
+        static readonly (string Key, string Label, string Default)[] KeyRows =
+        {
+            ("ShowStatus", "Key: co-op menu and status", "F10"), ("Revive", "Key: revive a partner", "F7"), ("TeleportToPartner", "Key: watch the next partner when down", "F9"),
+            ("Chat", "Key: chat", "T"), ("Nemeses", "Key: nemeses (guests)", "F11"), ("MissionParty", "Key: mission party", ""), ("RideDouble", "Key: ride double", ""),
+            ("PartyList", "Key: keep the party list on screen", ""), ("Ping", "Key: ping", ""), ("EmoteMenu", "Key: emote menu", ""),
+            ("Scoreboard", "Key: scoreboard", ""), ("ServerBrowser", "Key: server browser", ""),
+        };
+
+        static string Number(string v, int min, int max) => int.TryParse(v, out int n) && n >= min && n <= max ? null : $"a number from {min} to {max}";
+        static string KeyName(string v) => v.Length == 0 || (Enum.TryParse(v, true, out System.Windows.Forms.Keys k) && k != System.Windows.Forms.Keys.None) ? null : "not a key name (examples: F7, T, NumPad5)";
+
+        const string Next = " Takes effect when you next host or join.", Start = " Takes effect when the mod next starts (Insert, or restart the game).",
+                     Out = " Change it while you're not in a session.";
+        static Toggle T(string s, string k, string l, string h, bool d, bool next) => new Toggle { Section = s, Key = k, Label = l, Help = h, Default = d, When = next ? Next : "" };
+        static Toggle T2(string s, string k, string l, string h, bool d, string when, bool outOfSession = false) => new Toggle { Section = s, Key = k, Label = l, Help = h, Default = d, When = when, OutOfSession = outOfSession };
 
         static string _path;
         static Ini _ini;
         static Action<Ini> _apply;
+        static Func<bool> _inSession;
 
         public const int NameChars = 24, RoomChars = 40;
 
         /// <summary>Adds the rows. apply: re-reads the on/off settings into the mod (CoopScript's Visuals/Sync/Extras/Games.Load).</summary>
-        public static void Register(string iniPath, Action<Ini> apply)
+        public static void Register(string iniPath, Action<Ini> apply, Func<bool> inSession)
         {
-            _path = iniPath; _apply = apply; _ini = Ini.Load(iniPath);
+            _path = iniPath; _apply = apply; _inSession = inSession; _ini = Ini.Load(iniPath);
             Text("Coop", "Name", "Your name", NameChars, () => "Shown to the other players. Takes effect when you next join or host.");
             Text("Coop", "RoomName", "Your game's name", RoomChars, () => "When you host: its name in the Games tab (empty = \"<your name>'s game\"). Takes effect when you next host.");
             foreach (var t in Toggles)
             {
                 var row = t;
                 ServerBrowser.Extras.Add(new MenuExtra(() => row.Label + ": " + (On(row) ? "On" : "Off"), () => Flip(row), MenuExtra.Settings,
-                    () => row.Help + (row.NextGame ? " Takes effect when you next host or join." : ""), keepOpen: true));
+                    () => row.Help + row.When + (row.OutOfSession ? Out : ""), keepOpen: true));
             }
+            foreach (var t in Texts) { var r = t; Text(r.Section, r.Key, r.Label, r.Max, () => r.Help, r.Check, r.Section == "Gameplay" && r.Key == "SaveFolder"); }
+            foreach (var k in KeyRows) { var r = k; Text("Keys", r.Key, r.Label + (r.Default.Length > 0 ? " (" + r.Default + ")" : ""), 16, () => "A key name like F7, T or NumPad5; empty = " + (r.Default.Length > 0 ? r.Default : "none (use the menu)") + "." + Start, KeyName, false); }
         }
 
-        static void Text(string section, string key, string label, int max, Func<string> help)
+        static void Text(string section, string key, string label, int max, Func<string> help) => Text(section, key, label, max, help, null, false);
+
+        static void Text(string section, string key, string label, int max, Func<string> help, Func<string, string> check, bool outOfSession)
         {
             ServerBrowser.Extras.Add(new MenuExtra(() =>
             {
                 string v = _ini.Get(section, key, "");
                 return label + ": " + (v.Length == 0 ? "(none)" : v);
-            }, () => PickList.AskFor(label, "Type it, then Enter (Esc keeps the old one)", false, max, v =>
+            }, () =>
             {
-                if (v == null) return;
-                v = Clean(v, max);
-                if (key == "Name" && v.Length == 0) { CoopScript.Say("A name can't be empty."); return; }
-                if (Save(section, key, v)) CoopScript.Say(label + ": " + (v.Length == 0 ? "(none)" : v) + ".");
-            }), MenuExtra.Settings, help));
+                if (outOfSession && _inSession()) { CoopScript.Say("Change this while you're not in a session."); return; }
+                PickList.AskFor(label, "Type it, then Enter (Esc keeps the old one)", false, max, v =>
+                {
+                    if (v == null) return;
+                    v = Clean(v, max);
+                    string bad = check?.Invoke(v);
+                    if (bad != null) { CoopScript.Say(label + ": " + bad + ". Not changed."); return; }
+                    if (key == "Name" && v.Length == 0) { CoopScript.Say("A name can't be empty."); return; }
+                    if (Save(section, key, v)) CoopScript.Say(label + ": " + (v.Length == 0 ? "(none)" : v) + ".");
+                });
+            }, MenuExtra.Settings, help));
         }
 
         /// <summary>One line, trimmed, no ini-breaking characters, at most max characters.</summary>
@@ -112,6 +163,7 @@ namespace RDR2Coop.Mod
 
         static void Flip(Toggle t)
         {
+            if (t.OutOfSession && _inSession()) { CoopScript.Say("Change this while you're not in a session."); return; }
             bool now = !On(t);
             if (Save(t.Section, t.Key, now ? "Yes" : "No")) CoopScript.Log($"settings: {t.Section} {t.Key} = {(now ? "Yes" : "No")} (F10 > Settings)");
         }

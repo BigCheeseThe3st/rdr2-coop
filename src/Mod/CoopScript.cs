@@ -230,7 +230,7 @@ namespace RDR2Coop.Mod
                 _public = fresh.Get("Coop", "Public", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
                 _upnpOn = !fresh.Get("Coop", "UPnP", "Yes").StartsWith("n", StringComparison.OrdinalIgnoreCase);
                 _preferHost = fresh.Get("Coop", "PreferHost", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
-            });
+            }, () => _link != null && _link.State == LinkState.Connected);
             ServerBrowser.Extras.Add(new MenuExtra(() => "Support the mod",
                 () => Say("Co-op is free. Tips at ko-fi.com/rdr2_coop help keep it going. Thank you!"), MenuExtra.More,
                 () => "The mod is free. Optional tips: ko-fi.com/rdr2_coop."));

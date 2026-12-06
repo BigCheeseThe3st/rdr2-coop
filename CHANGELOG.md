@@ -3,6 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.10 (beta, 6 Dec 2026) - protocol 14
+- F10 > Settings now has every setting players use, not just the on/off ones:
+  - Appear to others as (AppearAs), join by address (server and port), your
+    story saves folder.
+  - Play in the host's world, your own missions as a guest, and the
+    experimental ones (split up, companions, hand NPCs over). These touch
+    story saves, so they only change while you're not in a session.
+  - Update checks, the menu font, sending logs (betas) and the betas' mission
+    recorder.
+  - Every key: the co-op menu (F10), revive, chat, ping and the rest. Type a key
+    name like F7, T or NumPad5.
+  - The network values (send rates, smoothing, wagons and boats).
+  Each row says when it takes effect, and a value that isn't valid is refused
+  instead of saved. Not tested in game yet.
+
 ## 0.9.1-beta.9 (beta, 6 Dec 2026) - protocol 14
 - Partners' guns (#97): when a partner held a gun that YOUR story hasn't
   unlocked yet (the Double-Action, the LeMat and others you buy or find later),
