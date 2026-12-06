@@ -68,8 +68,6 @@ namespace RDR2Coop.Mod
         {
             ("Coop", "Server", "Join by address: server", "The host's internet address (numbers like 86.12.34.56). The Games tab fills it in for you." + Start, 64, null),
             ("Coop", "Port", "Join by address: port", "The host's port (27460 unless they changed it)." + Start, 5, v => Number(v, 1, 65535)),
-            ("Coop", "AppearAs", "Appear to others as", "A character model name, e.g. CS_charlessmith. Empty = your own character." + Start, 48,
-                v => v.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Za-z0-9_]+$") ? null : "a model name is letters, digits and _ only"),
             ("Gameplay", "SaveFolder", "My story saves folder", "Only if your saves (SRDR3... files) aren't found by themselves: the folder they're in." + Out, 200, null),
             ("Net", "SendHz", "Network: updates sent a second", "5 to 60 (30)." + Start, 2, v => Number(v, 5, 60)),
             ("Net", "WorldHz", "Network: world updates a second", "2 to 30 (20)." + Start, 2, v => Number(v, 2, 30)),
@@ -86,6 +84,59 @@ namespace RDR2Coop.Mod
             ("PartyList", "Key: keep the party list on screen", ""), ("Ping", "Key: ping", ""), ("EmoteMenu", "Key: emote menu", ""),
             ("Scoreboard", "Key: scoreboard", ""), ("ServerBrowser", "Key: server browser", ""),
         };
+
+        // The AppearAs list (6 Dec 2026, the author: "a dropdown to scroll through"). Names the game doesn't have are
+        // left out when the list opens, so a wrong guess here only means a missing row.
+        static readonly (string Name, string Model)[] Characters =
+        {
+            ("Arthur Morgan", "PLAYER_ZERO"), ("John Marston", "PLAYER_THREE"), ("Dutch van der Linde", "CS_dutch"), ("Hosea Matthews", "CS_hoseamatthews"),
+            ("Sadie Adler", "CS_mrsadler"), ("Charles Smith", "CS_charlessmith"), ("Javier Escuella", "CS_javierescuella"), ("Bill Williamson", "CS_billwilliamson"),
+            ("Micah Bell", "CS_micahbell"), ("Lenny Summers", "CS_lenny"), ("Sean MacGuire", "CS_sean"), ("Sean MacGuire", "CS_seanmacguire"),
+            ("Uncle", "CS_uncle"), ("Kieran Duffy", "CS_kieran"), ("Kieran Duffy", "CS_kieranduffy"), ("Simon Pearson", "CS_mrpearson"),
+            ("Leopold Strauss", "CS_leostrauss"), ("Josiah Trelawny", "CS_josiahtrelawny"), ("Reverend Swanson", "CS_revswanson"),
+            ("Reverend Swanson", "CS_reverendswanson"), ("Abigail Roberts", "CS_abigailroberts"), ("Jack Marston", "CS_jackmarston"),
+            ("Molly O'Shea", "CS_mollyoshea"), ("Karen Jones", "CS_karen"), ("Mary-Beth Gaskill", "CS_marybeth"), ("Tilly Jackson", "CS_tilly"),
+            ("Tilly Jackson", "CS_tillyjackson"), ("Susan Grimshaw", "CS_susangrimshaw"), ("Eagle Flies", "CS_eagleflies"), ("Rains Fall", "CS_rainsfall"),
+            ("Agent Milton", "CS_andrewmilton"), ("Edgar Ross", "CS_edgarross"), ("Leviticus Cornwall", "CS_leviticuscornwall"), ("Colm O'Driscoll", "CS_colmodriscoll"),
+        };
+
+        static void AppearRow()
+        {
+            const string help = "Your partners see you as this character, and so do you outside story missions (for missions and cutscenes you're yourself again). Takes effect now.";
+            ServerBrowser.Extras.Add(new MenuExtra(() =>
+            {
+                string v = _ini.Get("Coop", "AppearAs", "").Trim();
+                if (v.Length == 0) return "Appear as: your own character";
+                foreach (var c in Characters) if (c.Model.Equals(v, StringComparison.OrdinalIgnoreCase)) return "Appear as: " + c.Name;
+                return "Appear as: " + v;
+            }, () =>
+            {
+                var rows = new List<(string, Action)> { ("Your own character", () => SaveAppear("")) };
+                var seen = new HashSet<string>();
+                foreach (var c in Characters)
+                {
+                    uint hash = RDR2.Native.MISC.GET_HASH_KEY(c.Model);
+                    if (seen.Contains(c.Name) || !new RDR2.Model(hash).IsInCdImage || !RDR2.Native.STREAMING.IS_MODEL_A_PED(hash)) continue;
+                    seen.Add(c.Name);
+                    string model = c.Model;
+                    rows.Add((c.Name, () => SaveAppear(model)));
+                }
+                rows.Add(("Type a model name...", () => PickList.AskFor("Appear as (a model name)", "e.g. CS_charlessmith, then Enter (Esc keeps the old one)", false, 48, v =>
+                {
+                    if (v == null) return;
+                    v = Clean(v, 48);
+                    if (v.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Za-z0-9_]+$")) { CoopScript.Say("A model name is letters, digits and _ only. Not changed."); return; }
+                    SaveAppear(v);
+                })));
+                CoopScript.Log($"settings: appear-as list: {rows.Count - 2} characters in this game");
+                PickList.Open("Appear as", rows, null, "Up/Down to scroll, Enter to pick, Esc to keep the current one");
+            }, MenuExtra.Settings, () => help));
+        }
+
+        static void SaveAppear(string model)
+        {
+            if (Save("Coop", "AppearAs", model)) CoopScript.Say("Appear as: " + (model.Length == 0 ? "your own character" : model) + ".");
+        }
 
         static string Number(string v, int min, int max) => int.TryParse(v, out int n) && n >= min && n <= max ? null : $"a number from {min} to {max}";
         static string KeyName(string v) => v.Length == 0 || (Enum.TryParse(v, true, out System.Windows.Forms.Keys k) && k != System.Windows.Forms.Keys.None) ? null : "not a key name (examples: F7, T, NumPad5)";
@@ -114,6 +165,7 @@ namespace RDR2Coop.Mod
                 ServerBrowser.Extras.Add(new MenuExtra(() => row.Label + ": " + (On(row) ? "On" : "Off"), () => Flip(row), MenuExtra.Settings,
                     () => row.Help + row.When + (row.OutOfSession ? Out : ""), keepOpen: true));
             }
+            AppearRow();   // ("Coop", "AppearAs") for the settings test
             foreach (var t in Texts) { var r = t; Text(r.Section, r.Key, r.Label, r.Max, () => r.Help, r.Check, r.Section == "Gameplay" && r.Key == "SaveFolder"); }
             foreach (var k in KeyRows) { var r = k; Text("Keys", r.Key, r.Label + (r.Default.Length > 0 ? " (" + r.Default + ")" : ""), 16, () => "A key name like F7, T or NumPad5; empty = " + (r.Default.Length > 0 ? r.Default : "none (use the menu)") + "." + Start, KeyName, false); }
         }

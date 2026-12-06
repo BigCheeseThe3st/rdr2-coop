@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.11 (beta, 6 Dec 2026) - protocol 14
+- Appear as: F10 > Settings > Appear as is now a list to scroll through (Dutch,
+  Sadie, Charles, John and the rest of the gang, plus "Type a model name..."),
+  and it takes effect at once.
+- You now see yourself as that character too, not just your partners. For story
+  missions and cutscenes you're your own character again (they're made for
+  Arthur or John), with your outfit back, and the chosen one comes back
+  afterwards. Animal models are still shown to the others only. The log says
+  "appear as:" at each change. Not tested in game yet.
+
 ## 0.9.1-beta.10 (beta, 6 Dec 2026) - protocol 14
 - F10 > Settings now has every setting players use, not just the on/off ones:
   - Appear to others as (AppearAs), join by address (server and port), your

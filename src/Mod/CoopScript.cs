@@ -173,6 +173,7 @@ namespace RDR2Coop.Mod
                 server = "127.0.0.1";   // our own server (or whatever already runs on that port here)
             }
             _appearAs = string.IsNullOrWhiteSpace(appearAs) ? 0 : MISC.GET_HASH_KEY(appearAs.Trim());
+            SelfLook.Want(_appearAs);
             _teleportKey = ParseKey(ini.Get("Keys", "TeleportToPartner", "F9"), Keys.F9);
             _statusKey = ParseKey(ini.Get("Keys", "ShowStatus", "F10"), Keys.F10);
             _spawnWagonKey = ParseKey(ini.Get("Keys", "SpawnWagon", ""), Keys.None);   // testing aids: off unless set in the ini
@@ -230,6 +231,9 @@ namespace RDR2Coop.Mod
                 _public = fresh.Get("Coop", "Public", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
                 _upnpOn = !fresh.Get("Coop", "UPnP", "Yes").StartsWith("n", StringComparison.OrdinalIgnoreCase);
                 _preferHost = fresh.Get("Coop", "PreferHost", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
+                string appear = fresh.Get("Coop", "AppearAs", "").Trim();   // now: the others see it and we wear it
+                _appearAs = appear.Length == 0 ? 0 : MISC.GET_HASH_KEY(appear);
+                SelfLook.Want(_appearAs);
             }, () => _link != null && _link.State == LinkState.Connected);
             ServerBrowser.Extras.Add(new MenuExtra(() => "Support the mod",
                 () => Say("Co-op is free. Tips at ko-fi.com/rdr2_coop help keep it going. Thank you!"), MenuExtra.More,
@@ -794,8 +798,9 @@ namespace RDR2Coop.Mod
             }
 
             Trace("tick: look");
-            // Our look, when it changes (and every 15 s for anyone who joined late).
-            if (_appearAs == 0 && now - _lastLookCheck > 2000)
+            SelfLook.Tick(now);
+            // Our look, when it changes (and every 15 s for anyone who joined late); with AppearAs, while we wear that model.
+            if ((_appearAs == 0 || ENTITY.GET_ENTITY_MODEL(me.Handle) == _appearAs) && now - _lastLookCheck > 2000)
             {
                 _lastLookCheck = now;
                 var look = Looks.Capture(me.Handle);
@@ -1304,6 +1309,7 @@ namespace RDR2Coop.Mod
         void OnAborted(object sender, EventArgs e)
         {
             _hostWorld?.OnAbort();   // never leave the player frozen behind a restore's black screen
+            SelfLook.Stop();
             AppDomain.CurrentDomain.FirstChanceException -= OnFirstChance;   // Insert loads a new copy of the mod: one trace each
             PickList.Close();
             _logs?.OnStop();
