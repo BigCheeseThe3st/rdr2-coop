@@ -89,19 +89,26 @@ namespace RDR2Coop.Mod
                 _clearedFor = weapon;
                 if (!_clearLogged) { _clearLogged = true; CoopScript.Log($"stand-in weapons: everything taken away before showing {weapon:X8} (#97)"); }
             }
+            // bIgnoreUnlocks: a gun OUR story hasn't unlocked yet (Double-Action, LeMat...) was refused, so the stand-in
+            // kept the default revolver (logs 5 Dec: those failed 50-85%, the starting Cattleman/carbine/lasso 2-6%).
             if (!WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false) || _equipMisses > 0)
-                WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, 100, true, false, 0, false, 0.5f, 1f, 0, false, 0f, false);
+                WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, 100, true, false, 0, false, 0.5f, 1f, 0, true, 0f, false);
             WEAPON.SET_CURRENT_PED_WEAPON(_ped, weapon, true, 0, false, false);
             if (Peds.CurrentWeapon(_ped) == weapon)
             {
                 if (_equipMisses > 0) CoopScript.Log($"stand-in weapons: {weapon:X8} in hand after {_equipMisses} miss(es)");
                 _equipMisses = 0; return true;
             }
-            if (++_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
+            if (++_equipMisses >= 3 && weapon != _missLoggedFor)
+            {
+                _missLoggedFor = weapon;   // once per weapon: refused by the game (has it False) or given but not put in hand
+                CoopScript.Log($"stand-in weapons: {weapon:X8} not in hand after {_equipMisses} tries (has it {WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false)}, holds {Peds.CurrentWeapon(_ped):X8})");
+            }
+            if (_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;
         }
         int _equipMisses;
-        uint _clearedFor;
+        uint _clearedFor, _missLoggedFor;
         static bool _clearLogged;
 
         // On while our game runs the area this player is in: our NPCs' hits on

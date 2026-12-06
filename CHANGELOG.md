@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.9 (beta, 6 Dec 2026) - protocol 14
+- Partners' guns (#97): when a partner held a gun that YOUR story hasn't
+  unlocked yet (the Double-Action, the LeMat and others you buy or find later),
+  the game refused it to their stand-in, so in your game they kept the default
+  revolver or empty hands: no aiming shown, and their shots didn't look or sound
+  like theirs. The stand-in now gets the partner's gun whatever your story has
+  unlocked. If it still doesn't show, the log now says why ("stand-in weapons:
+  ... not in hand"). Not tested in game yet.
+
 ## 0.9.1-beta.8 (beta, 5 Dec 2026) - protocol 14
 - Running into a partner no longer knocks them over in your game only (#103):
   their stand-in can't be bumped down by players any more. When they really
