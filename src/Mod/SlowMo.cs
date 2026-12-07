@@ -32,7 +32,56 @@ namespace RDR2Coop.Mod
 
         static void Log(string s) { if (_logged++ < MaxLogged) CoopScript.Log("slow motion: " + s); }
 
-        public static void OnNotice(byte from, string text, long now) { if (On) _share.OnNotice(from, text, now); }
+        // Everyone's or no one's (the author, 7 Dec 2026: "it should either be all players slowmo, or none (no matter which
+        // player triggers it)"): the host's SharedSlowMotion rules every game, sent as "rule 1" / "rule 0" every few
+        // seconds (older versions read that as a bad pace and ignore it). Our own setting rules until the host's arrives.
+        const int RuleEveryMs = 3000, RuleLapseMs = 10000;
+        static int _hostRule = -1;
+        static long _ruleAt, _ruleSentAt;
+        static bool _everyoneWas = true;
+        static int _stillSlowLogged;
+
+        public static void OnNotice(byte from, string text, ServerLink link, long now)
+        {
+            if ((text ?? "").StartsWith("rule "))
+            {
+                if (from != link.HostId) return;
+                int rule = text.EndsWith("1") ? 1 : 0;
+                if (rule != _hostRule) Log($"the host's rule: slow motion is {(rule == 1 ? "everyone's" : "no one's")}");
+                _hostRule = rule; _ruleAt = now;
+                return;
+            }
+            _share.OnNotice(from, text, now);
+        }
+
+        static bool Everyone(ServerLink link, long now) => link.IAmHost || _hostRule < 0 || now - _ruleAt > RuleLapseMs ? On : _hostRule == 1;
+
+        // No one's: the menu slow-down (weapon wheel, satchel) is switched off and the pace held at 1 (beta.8.5's way),
+        // and Dead Eye is switched off (the author, 7 Dec: the pace can't stop Dead Eye's slow motion, so no one has it). It
+        // comes back when the rule turns to everyone's, we leave the session or the mod stops. The log says when the game
+        // still runs slow (a few times).
+        static bool _deadEyeOff;
+
+        static void DeadEye(bool off)
+        {
+            if (off == _deadEyeOff) return;
+            _deadEyeOff = off;
+            PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), off);
+            Log(off ? "Dead Eye switched off (no one's slow motion)" : "Dead Eye back");
+        }
+
+        public static void Stop() { if (_deadEyeOff) { _deadEyeOff = false; PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), false); } }
+
+        static void NoOne(bool quiet)
+        {
+            DeadEye(true);
+            if (quiet) return;
+            HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
+            MISC.SET_TIME_SCALE(1f);
+            float real = MISC.GET_SYSTEM_TIME_STEP(), game = MISC.GET_FRAME_TIME();
+            if (real > 0.0005f && real <= SlowDetector.MaxRealStep && game / real < SlowDetector.SlowBelow && _stillSlowLogged < 6)
+            { _stillSlowLogged++; Log($"no one's slow motion, but ours still runs at x{game / real:0.00}{(Game.Player.IsInDeadEye ? " (Dead Eye)" : "")}"); }
+        }
 
         // A player's "1" while their pause menu is open (every second), "0" when it closes.
         public static void OnPause(byte from, string text, ServerLink link, long now)
@@ -45,10 +94,24 @@ namespace RDR2Coop.Mod
         {
             if (HostPause) Pause(link, now);
             if (_pausedByHost) return;   // nothing else sets the pace while the host has us paused
-            if (!On) return;
-            if (!_said) { _said = true; CoopScript.Log("slow motion: shared: Dead Eye, the weapon wheel and the like slow every player's game ([Gameplay] SharedSlowMotion=No turns it off)"); }
             bool connected = link.State == LinkState.Connected && link.Roster.Count > 1;
             bool quiet = Cutscenes.Playing || MissionProbe.InMissionScene || HUD.IS_PAUSE_MENU_ACTIVE() || DLC.GET_IS_LOADING_SCREEN_ACTIVE();
+            if (connected && link.IAmHost && now - _ruleSentAt >= RuleEveryMs)
+            {
+                link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, On ? "rule 1" : "rule 0");
+                _ruleSentAt = now;
+            }
+            bool everyone = Everyone(link, now);
+            if (everyone != _everyoneWas) { _everyoneWas = everyone; Log(everyone ? "everyone's from now on" : "no one's from now on"); }
+            if (!everyone)
+            {
+                if (_sent < 1f) { link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, SlowMoShare.Format(1f)); _sent = 1f; }
+                _applied = 1f; _from = 0;
+                if (connected) NoOne(quiet); else DeadEye(false);
+                return;
+            }
+            DeadEye(false);
+            if (!_said) { _said = true; CoopScript.Log("slow motion: everyone's: Dead Eye, the weapon wheel and the like slow every player's game ([Gameplay] SharedSlowMotion=No: no one's)"); }
 
             // Ours: measured only while we don't run at a partner's pace.
             float mine = 1f;

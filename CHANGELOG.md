@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.15 (beta, 7 Dec 2026) - protocol 14
+- Slow motion is everyone's or no one's: F10 > Settings > "Slow motion:
+  everyone's". On (as before): when any player's game slows (Dead Eye, the
+  weapon wheel...), every player's game slows with it. Off: nothing slows
+  anyone's game: the weapon wheel and menus don't, and Dead Eye is switched off
+  for every player while in a session (it comes back when you leave or turn the
+  setting on). The host's choice applies to every player, whoever triggers it
+  (players on older versions follow their own). Not tested in game.
+
 ## 0.9.1-beta.14 (beta, 7 Dec 2026) - protocol 14
 - In-game update with the game in Program Files (the Rockstar Launcher's usual
   folder): it failed with "Access to the path ... is denied", because only an

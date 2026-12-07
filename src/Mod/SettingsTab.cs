@@ -23,7 +23,7 @@ namespace RDR2Coop.Mod
             T("Coop", "Public", "List my game online", "When you host: Yes = your game shows in everyone's Games tab (they still need your password). No = only your home network sees it.", false, true),
             T("Coop", "UPnP", "Ask my router to open the port", "When you host: asks your router for UDP 27460. Friends can join without it anyway (through your router, or a relay).", true, true),
             T("Coop", "PreferHost", "Prefer to host the story", "Your story, missions and enRage world are the shared ones whenever you're in the game.", false, true),
-            T("Gameplay", "SharedSlowMotion", "Shared slow motion", "When one player's game slows (Dead Eye, the weapon wheel...), everyone's slows with it.", true, false),
+            T("Gameplay", "SharedSlowMotion", "Slow motion: everyone's", "On: when any player's game slows (Dead Eye, the weapon wheel...), everyone's slows. Off: nothing slows anyone's game: the weapon wheel and menus don't, and Dead Eye is switched off for everyone. The host's choice applies to all players.", true, false),
             T("Gameplay", "HostPauseForAll", "A pause pauses everyone", "When any player opens the pause menu, every player's game pauses too (players on 0.9.0 only follow the host's).", true, false),
             T("Gameplay", "Markers", "Host's mission markers on my map", "Where the host's story missions start.", true, false),
             T("Gameplay", "MissionSteps", "Call the host to a mission marker", "In a mission party, a guest at a marker can call the host over.", true, false),
