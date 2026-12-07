@@ -139,7 +139,11 @@ namespace RDR2Coop.Net
         // Guest story achievements mirrored from host stats/ratings (#104, src/Net/AchievementDiff.cs).
         Achievement = 29,
         // Story mission scripted dialogue outside cutscenes (src/Net/MissionDialogue.cs).
-        Dialogue = 30 }
+        Dialogue = 30,
+        // Host's in-mission objective markers, broadcast when they change (IceMunkz PR #80 / Erekle2909's fork, src/Net/Objective.cs).
+        Objective = 49,
+        // Host's mission name and objective text/label for guests (IceMunkz PR #80 / zzyrrup's fork, src/Net/MissionCard.cs).
+        MissionCard = 50 }
 
     public struct NoticeMsg
     {

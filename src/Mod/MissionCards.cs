@@ -1,0 +1,229 @@
+// The host's mission card and localized objective text for guests ([Gameplay] MissionCard; from IceMunkz PR #80 and
+// zzyrrup's fork, notice & rules: src/Net/MissionCard.cs). Host: reads the mission's name label from the story table,
+// and reads the current objective GXT hash (1491.50 f_5302 via ObjectiveLabelData) to send ID-only objlabel <block> <label>
+// when known and placeholder-free, falling back to _UILOG_GET_CACHED_OBJECTIVE only when no static label is reachable
+// (rcm_*, formatted ~1~/~a~ lines). Guest: requests the short text block (e.g. WNT1), resolves the objective in their own
+// game language, and shows it via CoopScript.Say once cutscenes/fades/pause clear (never _UI_FEED_POST_OBJECTIVE).
+using System;
+using RDR2.Native;
+using RDR2Coop.Net;
+
+namespace RDR2Coop.Mod
+{
+    sealed class MissionCards
+    {
+        public enum Style { Off, Box }
+        public static Style Show = Style.Box;
+
+        const int ReadEveryMs = 750, AfterTitleMs = 3500, BlockTimeoutMs = 3000;
+
+        // Host
+        readonly CardSource _source = new CardSource();
+        long _readMs = long.MinValue / 2, _sentMs;
+        string _sent = "", _labelFor, _label, _title = "", _lastResolvedLog;
+        readonly ulong[] _hashBuf = new ulong[1];
+        bool _disabled;
+
+        // Guest
+        readonly CardWatch _watch = new CardWatch();
+        long _titleAtMs = long.MinValue / 2, _blockWaitSince = -1;
+        string _loadedBlock;
+        bool _blockTimedOut;
+
+        /// <summary>Host side, every tick. mission: the story (or story rcm_*) mission running here, null for none.</summary>
+        public void HostTick(ServerLink link, string mission, long now)
+        {
+            if (now - _readMs < ReadEveryMs) return;
+            _readMs = now;
+            if (Show == Style.Off || _disabled) mission = null;
+            if (mission != _labelFor) { _labelFor = mission; ReadTitle(mission); }
+            string objBlock = null, objLabel = null, objFallback = "";
+            bool hintActive = false;
+            if (mission != null) ReadObjective(mission, out objBlock, out objLabel, out objFallback, out hintActive);
+            // Followed alone too: a guest who joins mid-mission gets the current objective, not stale pre-mission text.
+            var card = _source.Next(mission, _label, _title, objBlock, objLabel, objFallback, hintActive);
+            if (link.Roster.Count < 2) { _sent = ""; return; }
+            string text = card == null ? (_sent.Length > 0 && _sent != "end" ? "end" : "") : card.Write();
+            if (text.Length == 0 || text == "end" && _sent == "end") return;
+            if (text == _sent && now - _sentMs < MissionCard.ResendMs) return;
+            if (text != _sent) CoopScript.Log("mission card for the guests: " + text.Replace('\n', '|'));
+            link.SendNotice(Protocol.Broadcast, NoticeKind.MissionCard, text);
+            if (text == "end") link.SendNotice(Protocol.Broadcast, NoticeKind.MissionCard, text);   // the last word, twice
+            _sent = text;
+            _sentMs = now;
+        }
+
+        void ReadTitle(string mission)
+        {
+            _label = mission == null ? null : MissionProbe.MissionLabel(mission);
+            _title = _label != null ? LabelText(_label) : "";
+            _lastResolvedLog = null;
+            if (mission != null) CoopScript.Log($"mission card: {mission} label {_label ?? "-"}, title '{_title}'");
+        }
+
+        void ReadObjective(string mission, out string objBlock, out string objLabel, out string fallback, out bool hintActive)
+        {
+            objBlock = null;
+            objLabel = null;
+            fallback = "";
+            hintActive = false;
+            try
+            {
+                int slot = ObjectiveLabelData.HashSlot(mission);
+                if (slot >= 0 && ScriptMemory.Check(ScriptMemory.GameDir())
+                    && ScriptMemory.Read(MISC.GET_HASH_KEY(mission), slot, _hashBuf) > 0)
+                {
+                    uint h = (uint)_hashBuf[0];
+                    if (h != 0)
+                    {
+                        string lbl = ObjectiveLabelData.Lookup(mission, h, out bool hasPlaceholder);
+                        if (!string.IsNullOrEmpty(lbl) && MissionCard.IsHintLabel(lbl))
+                        {
+                            hintActive = true;
+                            if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
+                            {
+                                _lastResolvedLog = lbl;
+                                CoopScript.Log($"objective hint ignored: {lbl}");
+                            }
+                            return;
+                        }
+                        if (!string.IsNullOrEmpty(lbl) && !hasPlaceholder && HUD.DOES_TEXT_LABEL_EXIST(lbl))
+                        {
+                            objBlock = ObjectiveLabelData.TextBlock(mission);
+                            objLabel = lbl;
+                            if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
+                            {
+                                _lastResolvedLog = lbl;
+                                CoopScript.Log($"objective: {lbl} (block {objBlock ?? "-"})");
+                            }
+                            return;
+                        }
+                    }
+                }
+                fallback = MissionCard.Clean(UILOG._UILOG_GET_CACHED_OBJECTIVE());
+            }
+            catch (Exception e)
+            {
+                _disabled = true;
+                CoopScript.Log("mission card: disabled for this session: " + e.Message);
+            }
+        }
+
+        static string LabelText(string label, bool keepInputs = false)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(label) || !HUD.DOES_TEXT_LABEL_EXIST(label)) return "";
+                string raw = HUD.GET_FILENAME_FOR_AUDIO_CONVERSATION(label);
+                return keepInputs ? MissionCard.CleanLocalGxt(raw) : MissionCard.Clean(raw);
+            }
+            catch (Exception) { return ""; }
+        }
+
+        public void OnNotice(byte from, string text, ServerLink link, long now)
+        {
+            if (from != link.HostId || link.IAmHost) return;
+            var card = MissionCard.Read(text);
+            if (card == null) return;
+            _watch.Heard(card, now);
+        }
+
+        /// <summary>Guest side, every tick. withHost: in host's mission party; hostState: latest host state.</summary>
+        public void GuestTick(bool withHost, PlayerState? hostState, string hostName, long now)
+        {
+            if (Show == Style.Off || !withHost)
+            {
+                if (_watch.TitleDue || _watch.ObjectiveDue || _watch.Card != null) _watch.Reset();
+                ReleaseBlock();
+                return;
+            }
+            if (_watch.Card == null && !string.IsNullOrEmpty(_loadedBlock)) ReleaseBlock();
+            if (!_watch.TitleDue && !_watch.ObjectiveDue) return;
+            // Wait until cutscenes, fades, and pause menu are clear so text appears cleanly like native mission updates.
+            if (Cutscenes.Playing || MissionProbe.InMissionScene || CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT() || HUD.IS_PAUSE_MENU_ACTIVE()) return;
+            if (hostState.HasValue && (hostState.Value.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0) return;
+
+            var card = _watch.Card;
+            if (card == null) return;
+
+            if (card.ObjectiveLabel != null && !string.IsNullOrEmpty(card.ObjectiveBlock)
+                && !string.Equals(_loadedBlock, card.ObjectiveBlock, StringComparison.OrdinalIgnoreCase))
+            {
+                HUD.TEXT_BLOCK_REQUEST(card.ObjectiveBlock);
+                if (!HUD.TEXT_BLOCK_IS_LOADED(card.ObjectiveBlock))
+                {
+                    if (_blockWaitSince < 0) _blockWaitSince = now;
+                    if (now - _blockWaitSince < BlockTimeoutMs) return;
+                    if (!_blockTimedOut)
+                    {
+                        _blockTimedOut = true;
+                        CoopScript.Log($"mission card: text block {card.ObjectiveBlock} not loaded after 3 s; showing fallback");
+                    }
+                }
+                else
+                {
+                    ReleaseBlock();
+                    _loadedBlock = card.ObjectiveBlock;
+                    _blockWaitSince = -1;
+                    _blockTimedOut = false;
+                }
+            }
+
+            string host = MissionCard.Clean(hostName);
+            string objText = ResolveObjective(card);
+
+            if (_watch.TitleDue)
+            {
+                _watch.TitleShown();
+                string title = card.Label != null ? LabelText(card.Label) : "";
+                if (title.Length == 0) title = card.Title;
+                if (title.Length == 0 && card.Label == null && objText.Length == 0)
+                {
+                    CoopScript.Log($"mission card: {card.Mission} has no title to show");
+                    return;
+                }
+                string head = title.Length > 0 ? title : card.Mission;
+                string line = $"Co-op: {host}'s mission: {head}" + (objText.Length > 0 ? " - " + objText : "");
+                CoopScript.Say(line);
+                _watch.ObjectiveShown();   // title and initial objective on the same line
+                _titleAtMs = now;
+                CoopScript.Log($"mission card: {host}'s mission {card.Mission} '{title}' shown" + (objText.Length > 0 ? $" (obj: '{objText}')" : ""));
+                return;
+            }
+
+            if (now - _titleAtMs < AfterTitleMs) return;   // show subsequent objectives after the title settles
+            _watch.ObjectiveShown();
+            if (objText.Length == 0) return;
+            CoopScript.Say($"Co-op: {host}'s objective: {objText}");
+            CoopScript.Log($"objective: {card.ObjectiveLabel ?? "-"} -> '{objText}' shown");
+        }
+
+        static string ResolveObjective(MissionCard card)
+        {
+            if (!string.IsNullOrEmpty(card.ObjectiveLabel))
+            {
+                string localized = LabelText(card.ObjectiveLabel, keepInputs: true);
+                if (localized.Length > 0) return localized;
+            }
+            return card.Objective ?? "";
+        }
+
+        void ReleaseBlock()
+        {
+            _blockWaitSince = -1;
+            _blockTimedOut = false;
+            if (string.IsNullOrEmpty(_loadedBlock)) return;
+            try { HUD._TEXT_BLOCK_DELETE(_loadedBlock); } catch (Exception) { }
+            _loadedBlock = null;
+        }
+
+        /// <summary>The session is over or the mod stops: nothing waits, text block is freed, and a new session's host sends its card again.</summary>
+        public void Clear()
+        {
+            _watch.Reset();
+            ReleaseBlock();
+            _sent = ""; _labelFor = null; _label = null; _title = ""; _lastResolvedLog = null;
+            _disabled = false;
+        }
+    }
+}

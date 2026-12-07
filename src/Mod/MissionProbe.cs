@@ -26,6 +26,49 @@ namespace RDR2Coop.Mod
             "sadie5", "dreamanim",
         };
 
+        // Story-related stranger missions (rcm_*) watched by MissionObjectives and MissionCards (from Erekle2909's fork):
+        // StoryMission, the mission party, and cutscenes keep them free-roam as before.
+        internal static readonly string[] StoryRcmNames =
+        {
+            "rcm_abigail11", "rcm_abigail31",
+            "rcm_beau_and_penelope10", "rcm_beau_and_penelope11", "rcm_beau_and_penelope12", "rcm_beau_and_penelope21",
+            "rcm_beechers11", "rcm_beechers12",
+            "rcm_braithwaites01",
+            "rcm_calderon1", "rcm_calderon2", "rcm_calderon21", "rcm_calderon22",
+            "rcm_doctors_opinion1",
+            "rcm_down1", "rcm_down3",
+            "rcm_dutch11", "rcm_dutch21", "rcm_dutch31",
+            "rcm_edith_down21", "rcm_edith_down22",
+            "rcm_gang02",
+            "rcm_jack2",
+            "rcm_mary01", "rcm_marybeth1",
+            "rcm_mob01", "rcm_mob02",
+            "rcm_monroe11",
+            "rcm_mudtown3_1", "rcm_mudtown3_2", "rcm_mudtown3_3",
+            "rcm_native1", "rcm_native2",
+            "rcm_pearson1",
+            "rcm_rains_fall1",
+            "rcm_sadie11",
+            "rcm_strauss11", "rcm_strauss21", "rcm_strauss31", "rcm_strauss33",
+        };
+        static uint[] _rcmHashes;
+        static string _rcm;
+        static long _rcmMs = long.MinValue / 2;
+
+        /// <summary>The story rcm_* mission running in this game (null: none), looked for at most once a second.</summary>
+        internal static string RunningRcm(long now)
+        {
+            if (now - _rcmMs < 1000) return _rcm;
+            _rcmMs = now;
+            if (_rcmHashes == null) { _rcmHashes = new uint[StoryRcmNames.Length]; for (int i = 0; i < StoryRcmNames.Length; i++) _rcmHashes[i] = MISC.GET_HASH_KEY(StoryRcmNames[i]); }
+            string running = null;
+            for (int i = 0; i < _rcmHashes.Length && running == null; i++)
+                if (SCRIPTS.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(_rcmHashes[i]) > 0) running = StoryRcmNames[i];
+            if (running != _rcm) CoopScript.Log(running != null ? $"story rcm mission running: {running}" : $"story rcm mission ended: {_rcm}");
+            _rcm = running;
+            return running;
+        }
+
         readonly List<(string name, uint hash)> _missions = new List<(string, uint)>();
         long _lastCheckMs = -1000;
         bool _checkedGlobal;
@@ -159,6 +202,22 @@ namespace RDR2Coop.Mod
             var sb = new System.Text.StringBuilder();
             for (int i = 0; i < maxBytes && p[i] != 0; i++) sb.Append((char)p[i]);
             return sb.ToString();
+        }
+
+        /// <summary>The mission's title text label from the story mission table (.f_8, what the game passes to
+        /// SET_MISSION_NAME and _UI_FEED_POST_MISSION_NAME). Null when the globals don't fit or it isn't there.</summary>
+        internal static string MissionLabel(string script)
+        {
+            if (!GlobalsOk || string.IsNullOrEmpty(script)) return null;
+            int count = Math.Max(0, Math.Min(GInt(StoryMissionTable), 128));
+            for (int i = 0; i < count; i++)
+            {
+                int b = StoryMissionTable + 1 + StoryMissionSize * i;
+                if (!string.Equals(GlobalText(b + 3, 32), script, StringComparison.OrdinalIgnoreCase)) continue;
+                string label = GlobalText(b + 8, 16);
+                return RDR2Coop.Net.MissionCard.LabelOk(label) ? label : null;
+            }
+            return null;
         }
     }
 }

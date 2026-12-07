@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Mission objectives & mission card (#80, credits IceMunkz, Erekle2909, zzyrrup): sync the host's in-mission objective markers, area circles, and nearest-objective GPS route (`[Gameplay] GuestObjectives=Yes`, `NoticeKind.Objective = 49`) plus localized mission titles and objective text (`[Gameplay] MissionCard=Yes`, `NoticeKind.MissionCard = 50`).
+
 ## 0.9.1-beta.30 (beta, 10 Dec 2026) - protocol 14
 - Players who joined through the relay no longer lose their place in the
   session during a long loading screen or while paused (#127, found by
