@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.13 (beta, 7 Dec 2026) - protocol 14
+- Getting into wagons: people in the other game's wagons now walk up and climb
+  in on your screen instead of appearing in their seat (when they're close and
+  the wagon is still; far off, moving, or stuck after 6 s they're put in their
+  seat as before). From a suggestion in #suggestions. Not tested in game yet.
+- Appear as on yourself: the game still puts your own character back a second
+  later on some installs; this beta keeps the chosen model loaded while you wear
+  it and logs more, to find out why. Your partners see your pick either way.
+
 ## 0.9.1-beta.12 (beta, 7 Dec 2026) - protocol 14
 - Appear as: in some games the game kept switching you back to your own
   character every second, so you flickered between the two and dropped your

@@ -162,7 +162,7 @@ namespace RDR2Coop.Mod
             if (vehicle != 0)
             {
                 if (_wasMounted) Dismount();
-                Peds.SitIn(_ped, vehicle, s.Seat);
+                Peds.SitIn(_ped, vehicle, s.Seat, now);
                 return;
             }
             if (PED.IS_PED_IN_ANY_VEHICLE(_ped, false))

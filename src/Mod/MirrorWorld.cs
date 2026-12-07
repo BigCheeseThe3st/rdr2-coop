@@ -424,7 +424,7 @@ namespace RDR2Coop.Mod
             bool seated = false;
             int inside = VehicleHandle(e.VehicleId);   // a copy wagon, or a copy train's engine
             if (inside != 0)
-                seated = Peds.SitIn(m.Ped, inside, e.Seat);
+                seated = Peds.SitIn(m.Ped, inside, e.Seat, now);
             else if (PED.IS_PED_IN_ANY_VEHICLE(m.Ped, false))
                 TASK.CLEAR_PED_TASKS_IMMEDIATELY(m.Ped, false, true);   // got out in the owner's game
 

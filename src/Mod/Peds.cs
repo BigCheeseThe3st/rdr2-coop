@@ -179,14 +179,46 @@ namespace RDR2Coop.Mod
         }
 
         // Puts `ped` in a seat unless it is already there; false while the seat is taken.
-        public static bool SitIn(int ped, int vehicle, int seat)
+        // Getting in (a suggestion in #suggestions, 6 Dec 2026: copies "walk to the wagon, then teleport into it"): next to a
+        // still vehicle the copy climbs in with the game's own enter task; far off, the vehicle moving, or not in after
+        // BoardMs, it's put in the seat as before. True while it's on its way in, so callers don't steer it meanwhile.
+        const float BoardWithin = 8f, StillBelow = 1f;
+        const int BoardMs = 6000;
+        static readonly Dictionary<int, long> _boarding = new Dictionary<int, long>();
+        static int _walkedIn, _putIn, _seatTaken;
+        static long _boardLogMs;
+
+        public static bool SitIn(int ped, int vehicle, int seat, long now)
         {
             if (!Exists(ped) || !Exists(vehicle)) return false;
             if (seat < -1 || seat >= VEHICLE.GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(vehicle)) return false;   // a seat from the network it hasn't got
             int there = VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, seat);
-            if (there == ped) return true;
-            if (there != 0) return false;
+            if (there == ped)
+            {
+                if (_boarding.Remove(ped)) _walkedIn++;
+                return true;
+            }
+            if (there != 0)
+            {
+                if (_seatTaken++ % 50 == 0) CoopScript.Log($"boarding: seat {seat} of {ENTITY.GET_ENTITY_MODEL(vehicle):X8} is taken by {(Ours.Contains(there) ? "another copy" : "one of this game's own people")} ({ENTITY.GET_ENTITY_MODEL(there):X8}); {ENTITY.GET_ENTITY_MODEL(ped):X8} stays out ({_seatTaken}x)");
+                return false;
+            }
+            bool near = Position(ped).DistanceTo(ENTITY.GET_ENTITY_COORDS(vehicle, true, true)) < BoardWithin && ENTITY.GET_ENTITY_SPEED(vehicle) < StillBelow;
+            if (near && !PED.IS_PED_IN_ANY_VEHICLE(ped, false))
+            {
+                if (!_boarding.TryGetValue(ped, out long since))
+                {
+                    if (_boarding.Count > 256) _boarding.Clear();   // copies gone some other way
+                    _boarding[ped] = now;
+                    TASK.TASK_ENTER_VEHICLE(ped, vehicle, BoardMs, seat, 1f, 1, 0);
+                    return true;
+                }
+                if (now - since < BoardMs) return true;   // still climbing in
+            }
+            _boarding.Remove(ped);
+            _putIn++;
             PED.SET_PED_INTO_VEHICLE(ped, vehicle, seat);
+            if (now - _boardLogMs > 60000) { _boardLogMs = now; CoopScript.Log($"boarding: copies climbed in {_walkedIn}x, put in their seat {_putIn}x (far, moving or stuck), seat taken {_seatTaken}x"); }
             return true;
         }
 
