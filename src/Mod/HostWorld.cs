@@ -70,6 +70,7 @@ namespace RDR2Coop.Mod
         public HostWorld(Func<byte, PlayerState?> stateOf) { _stateOf = stateOf; }
 
         public bool InHostStory => _guard != null;
+        public bool Joined => _g == G.Joined;
 
         /// <summary>Every frame, connected or not, host or guest.</summary>
         public void Tick(ServerLink link, long now)

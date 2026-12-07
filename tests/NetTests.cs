@@ -17,6 +17,8 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("guest achievements: baseline after join, ch1->2 across reswap, dry run, retry queue, cheat drop, mirror", GuestAchievements);
+        Run("pending achievements: round trip, restart dedupe, journal skip, no double award, failed gate kept", PendingAchievementsTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3974,5 +3976,143 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void GuestAchievements()
+    {
+        var journal = new AchievementJournal();
+        var tracker = new AchievementTracker(journal);
+        var logs = new System.Collections.Generic.List<string>();
+        var snap = new AchievementSnapshot { Chapter = 1, Camp = 0 };
+        snap.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);   // already completed before joining
+
+        // 1. Not Joined yet (even if swapping or before settle): never baselines or awards.
+        tracker.Step(true, false, 1, false, false, 1000, () => snap, logs.Add);
+        tracker.Step(true, false, 1, false, true, 7000, () => snap, logs.Add);
+        Check(!tracker.HasBaseline && tracker.PendingCount == 0, "no baseline before HostWorld.Joined");
+
+        // 2. Joined + settle waits SettleMs, then captures baseline without awarding old progress.
+        tracker.Step(true, false, 1, true, false, 10000, () => snap, logs.Add);
+        Check(!tracker.HasBaseline, "arms settle timer");
+        tracker.Step(true, false, 1, true, false, 10000 + AchievementTracker.SettleMs - 1, () => snap, logs.Add);
+        Check(!tracker.HasBaseline, "waits full settle time");
+        tracker.Step(true, false, 1, true, false, 10000 + AchievementTracker.SettleMs, () => snap, logs.Add);
+        Check(tracker.HasBaseline && tracker.PendingCount == 0, "baseline taken with zero old awards");
+
+        // 3. Chapter 1 -> 2 across a reswap: baseline preserved while swapping, new chapter detected after settle.
+        tracker.Step(true, false, 1, false, true, 20000, () => snap, logs.Add);
+        Check(tracker.HasBaseline, "baseline preserved during reswap");
+        var snap2 = new AchievementSnapshot { Chapter = 2, Camp = 1 };
+        snap2.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        tracker.Step(true, false, 1, true, false, 21000, () => snap2, logs.Add);
+        Check(tracker.PendingCount == 0, "waits settle after reswap");
+        tracker.Step(true, false, 1, true, false, 21000 + AchievementTracker.SettleMs, () => snap2, logs.Add);
+        Check(tracker.PendingCount == 1, "Ch1->2 across reswap enqueues ACH_CHP2");
+
+        // 4. DryRun isolation: marks DryRun only, keeps real journal clean, real run still awards once.
+        var applied = new System.Collections.Generic.List<string>();
+        tracker.Flush(true, false, true, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 0 && journal.DryRunCount == 1 && journal.AwardedCount == 0, "DryRun does not touch real journal");
+
+        // 5. Pending retry queue: held when missionBlocked=true, awarded once mission ends, never dropped!
+        var snap3 = new AchievementSnapshot { Chapter = 2, Camp = 1, Mary3Done = true };
+        snap3.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        snap3.CompletedRcFinalsIndices.Add(12);
+        tracker.Step(true, false, 1, true, false, 30000, () => snap3, logs.Add);
+        Check(tracker.PendingCount == 2, "Mary3 + RC strand queued");
+        tracker.Flush(true, true, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 0 && tracker.PendingCount == 2, "missionBlocked holds pending intents instead of dropping");
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "held intents flush once mission ends");
+
+        // 6. No double award across duplicate snapshots or repeated Flush calls.
+        tracker.Step(true, false, 1, true, false, 32000, () => snap3, logs.Add);
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2, "no double award");
+
+        // 7. Cheat lock drops queued intents.
+        var snap4 = new AchievementSnapshot { Chapter = 2, Camp = 1, Mary3Done = true, Crackpot3Done = true };
+        snap4.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        snap4.CompletedRcFinalsIndices.Add(12);
+        tracker.Step(true, false, 1, true, false, 35000, () => snap4, logs.Add);
+        Check(tracker.PendingCount == 1, "Crackpot3 queued");
+        tracker.Flush(false, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "SP_ACHIEVEMENTS locked drops intent");
+
+        // 8. Mirror message formatting, parsing, and validation + NoticeKind round-trip.
+        string gm = AchievementMirror.FormatGoal("ACH_GOLDRUSH", 1, 7);
+        var gi = AchievementMirror.TryParse(gm);
+        Check(gi != null && gi.Kind == AchievementAwardKind.GoalInt && gi.TargetId == "ACH_GOLDRUSH" && gi.EventKey == "mirror:ACH_GOLDRUSH:7" && gi.Value == 1, "mirror goal parses");
+        string mm = AchievementMirror.FormatMission("WNT2", 5);
+        var mi = AchievementMirror.TryParse(mm);
+        Check(mi != null && mi.Kind == AchievementAwardKind.MissionRating && mi.TargetId == "WNT2" && mi.Value == 5, "mirror mission parses");
+        Check(AchievementMirror.TryParse("ach:v1:goal:BAD_GOAL:1:1") == null, "unknown goal rejected");
+        Check(AchievementMirror.TryParse("ach:v1:goal:ACH_GOLDRUSH:0:1") == null, "non-positive delta rejected");
+        Check(AchievementMirror.TryParse("ach:v1:mission:WNT2:2") == null && AchievementMirror.TryParse("ach:v1:mission:WNT2:6") == null, "rating outside 3..5 rejected");
+        Check(AchievementMirror.TryParse("ach:v1:mission:BAD:4") == null, "unknown mission rejected");
+        var pkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Achievement, Text = gm }, 2);
+        var dec = Protocol.Read(pkt, pkt.Length);
+        Check(dec != null && dec.Notice.Kind == NoticeKind.Achievement && dec.Notice.Text == gm, "Achievement notice round-trips");
+    }
+
+    static void PendingAchievementsTests()
+    {
+        // 1. Round trip (with host context and pipe/tab escaping) + invalid line rejection
+        var journal = new AchievementJournal();
+        var store = new PendingAchievementStore();
+        var utc = new DateTime(2026, 12, 7, 1, 2, 3, DateTimeKind.Utc);
+        var wnt2 = new AchievementIntent { EventKey = "mission:WNT2", Kind = AchievementAwardKind.MissionRating, TargetId = "WNT2", Value = 3, DisplayName = "Just a|Scratch" };
+        var added = store.Add(wnt2, utc, journal, "Host|One", 1, "winter2");
+        Check(added != null && store.Count == 1, "adds WNT2 pending intent");
+        string serialized = added.FormatLine();
+        var parsed = PendingAchievement.TryParseLine(serialized);
+        Check(parsed != null && parsed.EventKey == "mission:WNT2" && parsed.Utc == utc
+              && parsed.Kind == AchievementAwardKind.MissionRating && parsed.TargetId == "WNT2" && parsed.Value == 3
+              && parsed.DisplayName == "Just a Scratch" && parsed.HostName == "Host One" && parsed.HostChapter == 1 && parsed.HostMission == "winter2",
+              "pending line round-trips cleanly");
+        Check(PendingAchievement.TryParseLine("bad\tline") == null && PendingAchievement.TryParseLine("# comment") == null
+              && PendingAchievement.TryParseLine("mission:X\t2026-12-07T00:00:00Z\tMissionRating|X|0|Zero") == null, "malformed pending lines refused");
+
+        // 2. Dedupe in-memory + across restarts + real journal skip
+        Check(store.Add(wnt2, utc, journal) == null && store.Count == 1, "in-memory duplicate ignored");
+        var journal2 = new AchievementJournal();
+        journal2.LoadLines(new[] { AchievementJournal.FormatLine("ach:ACH_CHP1", utc, "GoalInt:ACH_CHP1=1") });
+        var ch1Intent = new AchievementIntent { EventKey = "ach:ACH_CHP1", Kind = AchievementAwardKind.GoalInt, TargetId = "ACH_CHP1", Value = 1, DisplayName = "Back in the Mud" };
+        var ch1Line = new PendingAchievement { EventKey = "ach:ACH_CHP1", Utc = utc, Kind = AchievementAwardKind.GoalInt, TargetId = "ACH_CHP1", Value = 1, DisplayName = "Back in the Mud" }.FormatLine();
+        var store2 = new PendingAchievementStore();
+        Check(store2.Add(ch1Intent, utc, journal2) == null && store2.Count == 0, "Add skips event already in real journal");
+        bool pruned = store2.LoadLines(new[] { ch1Line, serialized, serialized }, journal2);
+        Check(pruned && store2.Count == 1 && store2.Items[0].EventKey == "mission:WNT2", "LoadLines dedupes duplicates and skips events already in real journal");
+        Check(journal2.Has("mission:WNT2", true) && !journal2.Has("mission:WNT2", false), "LoadLines marks DryRun seen across restarts without marking real journal");
+
+        // 3. Closed gates keep pending items untouched without calling apply
+        int calls = 0;
+        var logs = new System.Collections.Generic.List<string>();
+        var r1 = store2.AwardAll(false, true, false, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
+        var r2 = store2.AwardAll(true, false, false, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
+        var r3 = store2.AwardAll(true, true, true, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
+        var r4 = store2.AwardAll(true, true, false, true, journal2, i => { calls++; return true; }, null, null, logs.Add);
+        Check(calls == 0 && store2.Count == 1 && !journal2.Has("mission:WNT2", false)
+              && r1.BlockedReason != null && r2.BlockedReason != null && r3.BlockedReason != null && r4.BlockedReason != null,
+              "every closed gate keeps event pending and invokes apply 0 times");
+
+        // Apply throwing keeps item pending and unrecorded in journal
+        var rErr = store2.AwardAll(true, true, false, false, journal2, i => throw new InvalidOperationException("boom"), null, null, logs.Add);
+        Check(rErr.Failed == 1 && store2.Count == 1 && !journal2.Has("mission:WNT2", false), "exception keeps item pending");
+
+        // 4. Successful award moves to real journal and second press / reload cannot award twice
+        int journalWrites = 0, pendingSaves = 0;
+        logs.Clear();
+        var okRes = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return true; }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        Check(okRes.Awarded == 1 && calls == 1 && journalWrites == 1 && pendingSaves == 1 && store2.Count == 0 && journal2.Has("mission:WNT2", false),
+              "successful award records journal and empties pending");
+        Check(logs.Any(l => l.Contains("achievements: pending award WNT2 (Just a Scratch) awarded")), "exact audit log emitted");
+
+        var secondPress = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return true; }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        Check(secondPress.Awarded == 0 && calls == 1 && journalWrites == 1, "second press cannot award twice");
+
+        var reloaded = new PendingAchievementStore();
+        reloaded.LoadLines(new[] { serialized }, journal2);
+        Check(reloaded.Count == 0, "reloading old pending line after award still finds 0 items");
     }
 }

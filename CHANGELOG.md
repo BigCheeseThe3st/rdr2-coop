@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Guest story achievements (#104): optional observer + host mirror for story and Strangers achievements while in the host's world (`[Gameplay] GuestAchievements=No`, `AchievementsDryRun=Yes`, pending DryRun awards reviewable in F10 > Session with confirmation).
+
 ## 0.9.1-beta.22 (beta, 9 Dec 2026) - protocol 14
 - Installer: when it can't download ScriptHookRDR2 (some PCs can't reach
   dev-c.com: "The remote name could not be resolved"), it no longer stops
