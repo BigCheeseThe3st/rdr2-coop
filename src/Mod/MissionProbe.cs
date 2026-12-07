@@ -26,30 +26,61 @@ namespace RDR2Coop.Mod
             "sadie5", "dreamanim",
         };
 
-        // Story-related stranger missions (rcm_*) watched by MissionObjectives and MissionCards (from Erekle2909's fork):
-        // StoryMission, the mission party, and cutscenes keep them free-roam as before.
+        // Side/stranger/activity missions watched by MissionObjectives and MissionCards (from 1491.50 inventory):
+        // StoryMission, the mission party, and cutscenes keep them free-roam as before. Camp scripts are excluded.
         internal static readonly string[] StoryRcmNames =
         {
-            "rcm_abigail11", "rcm_abigail31",
-            "rcm_beau_and_penelope10", "rcm_beau_and_penelope11", "rcm_beau_and_penelope12", "rcm_beau_and_penelope21",
-            "rcm_beechers11", "rcm_beechers12",
+            "rcm_abigail11", "rcm_abigail22", "rcm_abigail31",
+            "rcm_beau_and_penelope10", "rcm_beau_and_penelope11", "rcm_beau_and_penelope12", "rcm_beau_and_penelope20", "rcm_beau_and_penelope21",
+            "rcm_beechers11", "rcm_beechers12", "rcm_beechers21",
+            "rcm_bh_bandito_mine", "rcm_bh_bandito_shack", "rcm_bh_blackwater_hunt", "rcm_bh_camp_return",
+            "rcm_bh_laramie_sleeping", "rcm_bh_sd_saloon", "rcm_bh_shack_escape", "rcm_bh_skinner_brother",
+            "rcm_bh_skinner_search", "rcm_bh_wife_and_lover",
+            "rcm_bounty_duel1", "rcm_bounty_exconfed1", "rcm_bounty_rancher1",
             "rcm_braithwaites01",
             "rcm_calderon1", "rcm_calderon2", "rcm_calderon21", "rcm_calderon22",
-            "rcm_doctors_opinion1",
-            "rcm_down1", "rcm_down3",
+            "rcm_callaway1", "rcm_callaway12", "rcm_callaway2", "rcm_callaway3",
+            "rcm_chain_gang1", "rcm_chain_gang2", "rcm_chain_gang3", "rcm_chain_gang4", "rcm_chain_gang5", "rcm_chain_gang6", "rcm_chain_gang7",
+            "rcm_coach_robbery1",
+            "rcm_collect_cigarette_cards1", "rcm_collect_dinosaur_bones11", "rcm_collect_dinosaur_bones12",
+            "rcm_collect_exotics1", "rcm_collect_exotics2", "rcm_collect_exotics3", "rcm_collect_exotics4", "rcm_collect_exotics5", "rcm_collect_exotics6",
+            "rcm_collect_rare_fish1", "rcm_collect_rare_fish2", "rcm_collect_rock_faces1", "rcm_collect_rock_faces2",
+            "rcm_collect_taxidermy1", "rcm_collect_taxidermy2",
+            "rcm_crackpot1", "rcm_crackpot2", "rcm_crackpot3",
+            "rcm_crawley1", "rcm_creole1", "rcm_doctors_opinion1",
+            "rcm_down1", "rcm_down1_2", "rcm_down2", "rcm_down3",
+            "rcm_dusters21", "rcm_dusters61", "rcm_dusters62",
             "rcm_dutch11", "rcm_dutch21", "rcm_dutch31",
             "rcm_edith_down21", "rcm_edith_down22",
-            "rcm_gang02",
-            "rcm_jack2",
-            "rcm_mary01", "rcm_marybeth1",
-            "rcm_mob01", "rcm_mob02",
-            "rcm_monroe11",
+            "rcm_evelyn_miller1", "rcm_evelyn_miller2", "rcm_evelyn_miller3", "rcm_evelyn_miller4", "rcm_evelyn_miller5",
+            "rcm_exconfed11",
+            "rcm_for_my_art1", "rcm_for_my_art2", "rcm_for_my_art3", "rcm_for_my_art4",
+            "rcm_fundraiser", "rcm_gang01", "rcm_gang02",
+            "rcm_gunslinger1_1", "rcm_gunslinger1_2", "rcm_gunslinger2_1", "rcm_gunslinger3_1", "rcm_gunslinger5_1",
+            "rcm_herbalist_camp",
+            "rcm_here_kitty_kitty1", "rcm_here_kitty_kitty2", "rcm_here_kitty_kitty3", "rcm_here_kitty_kitty4", "rcm_here_kitty_kitty5",
+            "rcm_homerob00", "rcm_homerob01", "rcm_jack2",
+            "rcm_mary01", "rcm_mary02", "rcm_mary31", "rcm_marybeth1",
+            "rcm_mason1", "rcm_mason2", "rcm_mason3", "rcm_mason4", "rcm_mason5",
+            "rcm_mob01", "rcm_mob02", "rcm_monroe11",
+            "rcm_mr_mayor1", "rcm_mr_mayor2", "rcm_mr_mayor3",
             "rcm_mudtown3_1", "rcm_mudtown3_2", "rcm_mudtown3_3",
             "rcm_native1", "rcm_native2",
+            "rcm_oh_brother1", "rcm_oh_brother2", "rcm_oh_brother3",
             "rcm_pearson1",
+            "rcm_poisoned_well1", "rcm_poisoned_well2", "rcm_poisoned_well3", "rcm_poisoned_well4", "rcm_poisoned_well5",
             "rcm_rains_fall1",
-            "rcm_sadie11",
-            "rcm_strauss11", "rcm_strauss21", "rcm_strauss31", "rcm_strauss33",
+            "rcm_ride_the_lightning1", "rcm_ride_the_lightning2", "rcm_ride_the_lightning3", "rcm_ride_the_lightning4",
+            "rcm_ride_the_lightning5", "rcm_ride_the_lightning6", "rcm_ride_the_lightning7",
+            "rcm_sadie11", "rcm_serial_killer1", "rcm_slave_catcher1", "rcm_slave_catcher2",
+            "rcm_strauss11", "rcm_strauss21", "rcm_strauss31", "rcm_strauss32", "rcm_strauss33",
+            "rcm_the_odd_fellows1", "rcm_the_odd_fellows2", "rcm_tilly1", "rcm_treasure_hunter",
+            "rcm_war_veteran1", "rcm_war_veteran2", "rcm_war_veteran3", "rcm_war_veteran4",
+            "loanshark_catfish", "loanshark_horsechase1", "loanshark_hunter", "loanshark_miner1", "loanshark_miner2",
+            "loanshark_sellhorse1", "loanshark_soldier", "loanshark_undertaker", "loanshark_womancry",
+            "coachrobberies_gang1", "coachrobberies_gang2", "coachrobberies_gang3", "coachrobberies_gang4",
+            "act_bankrobbery01", "act_cajav_homerob1", "act_caunc_rustling",
+            "act_fishing01", "act_fishing03", "act_fishing06", "act_hunting_2",
         };
         static uint[] _rcmHashes;
         static string _rcm;
@@ -79,10 +110,12 @@ namespace RDR2Coop.Mod
         // Global_N[i /*size*/].f_k = N + 1 + size * i + k). Only used once the
         // self-check says they fit this game.
         const int StoryMissionTable = 1835011, StoryMissionSize = 74;   // [79]: .f_3 script name
+        const int RcmMissionTable = 1347702, RcmMissionSize = 49, RcmMissionCount = 200;   // .f_3 title label, .f_4 script name
         const int StageInfo = 1572864;          // .f_8 mission record, .f_9 checkpoint, .f_10 next stage
         const int SceneHandle = 43800, SceneLabelGlobal = 43802;   // the anim scene story cutscenes play in
 
         public static bool GlobalsOk { get; private set; }
+        public static bool RcmGlobalsOk { get; private set; }
         public static bool InMissionScene { get; private set; }   // a story cutscene (anim scene) is playing
         public static int Scene { get; private set; }             // ... its anim scene
         public static string SceneLabel { get; private set; }     // ... and label (cutscene@<label>)
@@ -111,6 +144,7 @@ namespace RDR2Coop.Mod
                 int g = GInt(35), me = PLAYER.PLAYER_PED_ID();
                 string mud = GlobalText(StoryMissionTable + 1 + StoryMissionSize * 4 + 3, 32);
                 GlobalsOk = g == me && mud == "mudtown1";
+                RcmGlobalsOk = GlobalsOk && string.Equals(GlobalText(RcmMissionTable + 1 + RcmMissionSize * 120 + 4, 32), "rcm_pearson1", StringComparison.OrdinalIgnoreCase);
                 CoopScript.Log($"script globals: global 35 = {g}, player ped = {me}, mission table [4] = '{mud}' -> " +
                                (GlobalsOk ? "decompiled 1491.50 globals match this game" : "globals DON'T match (different build?): global reads off"));
 #if !NET48
@@ -204,8 +238,8 @@ namespace RDR2Coop.Mod
             return sb.ToString();
         }
 
-        /// <summary>The mission's title text label from the story mission table (.f_8, what the game passes to
-        /// SET_MISSION_NAME and _UI_FEED_POST_MISSION_NAME). Null when the globals don't fit or it isn't there.</summary>
+        /// <summary>The mission's title text label from the story table (.f_8) or RCM table (Global_1347702 .f_3).
+        /// Null when the globals don't fit or it isn't registered there.</summary>
         internal static string MissionLabel(string script)
         {
             if (!GlobalsOk || string.IsNullOrEmpty(script)) return null;
@@ -216,6 +250,16 @@ namespace RDR2Coop.Mod
                 if (!string.Equals(GlobalText(b + 3, 32), script, StringComparison.OrdinalIgnoreCase)) continue;
                 string label = GlobalText(b + 8, 16);
                 return RDR2Coop.Net.MissionCard.LabelOk(label) ? label : null;
+            }
+            if (RcmGlobalsOk)
+            {
+                for (int i = 0; i < RcmMissionCount; i++)
+                {
+                    int b = RcmMissionTable + 1 + RcmMissionSize * i;
+                    if (!string.Equals(GlobalText(b + 4, 32), script, StringComparison.OrdinalIgnoreCase)) continue;
+                    string label = GlobalText(b + 3, 12);
+                    return RDR2Coop.Net.MissionCard.LabelOk(label) ? label : null;
+                }
             }
             return null;
         }

@@ -89,6 +89,15 @@ namespace RDR2Coop.Net
                 || u.EndsWith("_HELP", StringComparison.Ordinal);
         }
 
+        /// <summary>True when a raw unlabelled objective string from _UILOG_GET_CACHED_OBJECTIVE embeds native RDR2
+        /// input-prompt glyphs (~INPUT_...~ / ~INPUTGROUP_...~), indicating control help rather than an objective.</summary>
+        public static bool IsControlHintText(string rawText)
+        {
+            if (string.IsNullOrEmpty(rawText)) return false;
+            return rawText.IndexOf("~INPUT_", StringComparison.OrdinalIgnoreCase) >= 0
+                || rawText.IndexOf("~INPUTGROUP_", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>Text for the screen from a network notice: the game's ~x~ colour codes out, no &lt; &gt; or control characters.</summary>
         public static string Clean(string text) => CleanCore(text, keepInputsAndColors: false);
 

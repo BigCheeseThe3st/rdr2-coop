@@ -21,6 +21,7 @@ namespace RDR2Coop.Mod
         readonly CardSource _source = new CardSource();
         long _readMs = long.MinValue / 2, _sentMs;
         string _sent = "", _labelFor, _label, _title = "", _lastResolvedLog;
+        string _loggedNoLabelsFor, _lastHintRawLog, _cachedRawMission, _cachedRawText, _cachedMatchedLabel;
         readonly ulong[] _hashBuf = new ulong[1];
         bool _disabled;
 
@@ -58,6 +59,11 @@ namespace RDR2Coop.Mod
             _label = mission == null ? null : MissionProbe.MissionLabel(mission);
             _title = _label != null ? LabelText(_label) : "";
             _lastResolvedLog = null;
+            _lastHintRawLog = null;
+            _cachedRawMission = null;
+            _cachedRawText = null;
+            _cachedMatchedLabel = null;
+            if (mission == null) _loggedNoLabelsFor = null;
             if (mission != null) CoopScript.Log($"mission card: {mission} label {_label ?? "-"}, title '{_title}'");
         }
 
@@ -77,36 +83,107 @@ namespace RDR2Coop.Mod
                     if (h != 0)
                     {
                         string lbl = ObjectiveLabelData.Lookup(mission, h, out bool hasPlaceholder);
-                        if (!string.IsNullOrEmpty(lbl) && MissionCard.IsHintLabel(lbl))
-                        {
-                            hintActive = true;
-                            if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
-                            {
-                                _lastResolvedLog = lbl;
-                                CoopScript.Log($"objective hint ignored: {lbl}");
-                            }
+                        if (AcceptLabel(mission, lbl, hasPlaceholder, out objBlock, out objLabel, out hintActive))
                             return;
-                        }
-                        if (!string.IsNullOrEmpty(lbl) && !hasPlaceholder && HUD.DOES_TEXT_LABEL_EXIST(lbl))
-                        {
-                            objBlock = ObjectiveLabelData.TextBlock(mission);
-                            objLabel = lbl;
-                            if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
-                            {
-                                _lastResolvedLog = lbl;
-                                CoopScript.Log($"objective: {lbl} (block {objBlock ?? "-"})");
-                            }
-                            return;
-                        }
                     }
                 }
-                fallback = MissionCard.Clean(UILOG._UILOG_GET_CACHED_OBJECTIVE());
+
+                string raw = UILOG._UILOG_GET_CACHED_OBJECTIVE() ?? "";
+                if (slot < 0)
+                {
+                    string[] knownLabels = ObjectiveLabelData.LabelsFor(mission);
+                    if (knownLabels.Length == 0)
+                    {
+                        if (!string.Equals(_loggedNoLabelsFor, mission, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _loggedNoLabelsFor = mission;
+                            CoopScript.Log($"objectives: no labels for {mission}: sending the host's text");
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(raw))
+                    {
+                        string matched = MatchCachedLabel(mission, raw, knownLabels);
+                        if (AcceptLabel(mission, matched, ObjectiveLabelData.HasPlaceholder(matched), out objBlock, out objLabel, out hintActive))
+                            return;
+                    }
+                }
+
+                if (MissionCard.IsControlHintText(raw))
+                {
+                    hintActive = true;
+                    if (!string.Equals(raw, _lastHintRawLog, StringComparison.Ordinal))
+                    {
+                        _lastHintRawLog = raw;
+                        CoopScript.Log($"objective hint ignored (input glyph): {MissionCard.Clean(raw)}");
+                    }
+                    return;
+                }
+                fallback = MissionCard.Clean(raw);
             }
             catch (Exception e)
             {
                 _disabled = true;
                 CoopScript.Log("mission card: disabled for this session: " + e.Message);
             }
+        }
+
+        bool AcceptLabel(string mission, string lbl, bool hasPlaceholder, out string objBlock, out string objLabel, out bool hintActive)
+        {
+            objBlock = null;
+            objLabel = null;
+            hintActive = false;
+            if (string.IsNullOrEmpty(lbl)) return false;
+            if (MissionCard.IsHintLabel(lbl))
+            {
+                hintActive = true;
+                if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
+                {
+                    _lastResolvedLog = lbl;
+                    CoopScript.Log($"objective hint ignored: {lbl}");
+                }
+                return true;
+            }
+            if (!hasPlaceholder && HUD.DOES_TEXT_LABEL_EXIST(lbl))
+            {
+                objBlock = ObjectiveLabelData.TextBlock(mission);
+                objLabel = lbl;
+                if (!string.Equals(lbl, _lastResolvedLog, StringComparison.Ordinal))
+                {
+                    _lastResolvedLog = lbl;
+                    CoopScript.Log($"objective: {lbl} (block {objBlock ?? "-"})");
+                }
+                return true;
+            }
+            return false;
+        }
+
+        string MatchCachedLabel(string mission, string raw, string[] knownLabels)
+        {
+            if (string.Equals(_cachedRawMission, mission, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_cachedRawText, raw, StringComparison.Ordinal))
+                return _cachedMatchedLabel;
+
+            _cachedRawMission = mission;
+            _cachedRawText = raw;
+            _cachedMatchedLabel = null;
+
+            string rawLocal = MissionCard.CleanLocalGxt(raw);
+            string rawClean = MissionCard.Clean(raw);
+            for (int i = 0; i < knownLabels.Length; i++)
+            {
+                string lbl = knownLabels[i];
+                if (!HUD.DOES_TEXT_LABEL_EXIST(lbl)) continue;
+                string gxt = HUD.GET_FILENAME_FOR_AUDIO_CONVERSATION(lbl);
+                if (string.IsNullOrEmpty(gxt)) continue;
+                if (string.Equals(raw, gxt, StringComparison.Ordinal)
+                    || (rawLocal.Length >= 4 && string.Equals(rawLocal, MissionCard.CleanLocalGxt(gxt), StringComparison.Ordinal))
+                    || (rawClean.Length >= 4 && string.Equals(rawClean, MissionCard.Clean(gxt), StringComparison.Ordinal)))
+                {
+                    _cachedMatchedLabel = lbl;
+                    return lbl;
+                }
+            }
+            return null;
         }
 
         static string LabelText(string label, bool keepInputs = false)
@@ -223,6 +300,7 @@ namespace RDR2Coop.Mod
             _watch.Reset();
             ReleaseBlock();
             _sent = ""; _labelFor = null; _label = null; _title = ""; _lastResolvedLog = null;
+            _loggedNoLabelsFor = null; _lastHintRawLog = null; _cachedRawMission = null; _cachedRawText = null; _cachedMatchedLabel = null;
             _disabled = false;
         }
     }

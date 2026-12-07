@@ -4808,6 +4808,17 @@ static class NetTests
         string rawGxt = "Hold ~INPUT_HORSE_MOVE_UP_ONLY|PromptId=INPUT_WNT1_MSPEED~ to match ~o~Dutch~s~<>";
         Check(MissionCard.CleanLocalGxt(rawGxt) == "Hold ~INPUT_HORSE_MOVE_UP_ONLY~ to match ~o~Dutch~s~", "CleanLocalGxt keeps INPUT & color: " + MissionCard.CleanLocalGxt(rawGxt));
         Check(MissionCard.Clean(rawGxt) == "Hold to match Dutch", "Clean strips ~...~ for network notices");
+
+        // Unlabelled control-help filter on raw _UILOG_GET_CACHED_OBJECTIVE() text
+        Check(MissionCard.IsControlHintText("Hold ~INPUT_PICKUP_CARRIABLE|PromptId=CarriablePrompt,Gutter~ to pick up the ~o~deer carcass~s~"), "IsControlHintText catches ~INPUT_...");
+        Check(MissionCard.IsControlHintText("~INPUT_WHISTLE~ Whistle for your ~o~horse~s~"), "IsControlHintText catches ~INPUT_WHISTLE~");
+        Check(MissionCard.IsControlHintText("Use ~INPUTGROUP_RADIAL_MENU_NAV~ to select Longarms"), "IsControlHintText catches ~INPUTGROUP_...");
+        Check(!MissionCard.IsControlHintText("Follow ~o~Charles~s~") && !MissionCard.IsControlHintText("Hunt for deer"), "IsControlHintText preserves real objectives");
+
+        var rcmSrc = new CardSource();
+        var rcm1 = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", "Follow Charles");
+        var rcmHint = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", null, null, "", hintActive: true);
+        Check(rcm1.Objective == "Follow Charles" && rcmHint.Objective == "Follow Charles", "CardSource holds previous objective during hintActive: true");
     }
 
     static void ObjectiveLabelDataTests()
@@ -4825,5 +4836,16 @@ static class NetTests
         }
         string col = ObjectiveLabelData.Lookup("winter1", TestJoaat("COL_CC_CARD_FOUND_OBJ"), out bool colPh);
         Check(col == "COL_CC_CARD_FOUND_OBJ" && colPh, "~1~ of ~2~ label flagged as placeholder so fallback is used");
+
+        // Extended RCM, loanshark & companion objective label tables
+        Check(ObjectiveLabelData.TextBlock("rcm_pearson1") == "RPRSN", "rcm_pearson1 block RPRSN");
+        var p1Labels = ObjectiveLabelData.LabelsFor("rcm_pearson1");
+        Check(System.Array.IndexOf(p1Labels, "PRS1_O_FOLLOW") >= 0
+              && System.Array.IndexOf(p1Labels, "PRS1_BC_PLACE0") >= 0
+              && System.Array.IndexOf(p1Labels, "PRS1_BC_PLACE1") >= 0, "rcm_pearson1 objective and BC hint labels present");
+        Check(MissionCard.IsHintLabel("PRS1_BC_PLACE0") && MissionCard.IsHintLabel("PRS1_BC_PLACE1") && !MissionCard.IsHintLabel("PRS1_O_FOLLOW"),
+            "PRS1_BC_* treated as hints while PRS1_O_* stays objective");
+        Check(ObjectiveLabelData.TextBlock("loanshark_catfish") == "LOAN" && ObjectiveLabelData.TextBlock("act_fishing01") == "CFSH",
+            "loanshark and companion activity objective blocks present");
     }
 }
