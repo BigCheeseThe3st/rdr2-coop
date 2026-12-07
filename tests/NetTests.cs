@@ -19,6 +19,7 @@ static class NetTests
         Run("network errors say the inner reason", NetErrorWords);
         Run("guest achievements: baseline after join, ch1->2 across reswap, dry run, retry queue, cheat drop, mirror", GuestAchievements);
         Run("pending achievements: round trip, restart dedupe, journal skip, no double award, failed gate kept", PendingAchievementsTests);
+        Run("mission rating snapshot: capture, reswap hold, tsv reload, restore changed only, journal rejoin dedupe", MissionRatingSnapshotTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -4011,7 +4012,7 @@ static class NetTests
 
         // 4. DryRun isolation: marks DryRun only, keeps real journal clean, real run still awards once.
         var applied = new System.Collections.Generic.List<string>();
-        tracker.Flush(true, false, true, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        tracker.Flush(true, false, true, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
         Check(applied.Count == 0 && journal.DryRunCount == 1 && journal.AwardedCount == 0, "DryRun does not touch real journal");
 
         // 5. Pending retry queue: held when missionBlocked=true, awarded once mission ends, never dropped!
@@ -4020,14 +4021,14 @@ static class NetTests
         snap3.CompletedRcFinalsIndices.Add(12);
         tracker.Step(true, false, 1, true, false, 30000, () => snap3, logs.Add);
         Check(tracker.PendingCount == 2, "Mary3 + RC strand queued");
-        tracker.Flush(true, true, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        tracker.Flush(true, true, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
         Check(applied.Count == 0 && tracker.PendingCount == 2, "missionBlocked holds pending intents instead of dropping");
-        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
         Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "held intents flush once mission ends");
 
         // 6. No double award across duplicate snapshots or repeated Flush calls.
         tracker.Step(true, false, 1, true, false, 32000, () => snap3, logs.Add);
-        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
         Check(applied.Count == 2, "no double award");
 
         // 7. Cheat lock drops queued intents.
@@ -4036,7 +4037,7 @@ static class NetTests
         snap4.CompletedRcFinalsIndices.Add(12);
         tracker.Step(true, false, 1, true, false, 35000, () => snap4, logs.Add);
         Check(tracker.PendingCount == 1, "Crackpot3 queued");
-        tracker.Flush(false, false, false, it => { applied.Add(it.EventKey); return true; }, (it, dry) => { }, logs.Add);
+        tracker.Flush(false, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
         Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "SP_ACHIEVEMENTS locked drops intent");
 
         // 8. Mirror message formatting, parsing, and validation + NoticeKind round-trip.
@@ -4088,10 +4089,10 @@ static class NetTests
         // 3. Closed gates keep pending items untouched without calling apply
         int calls = 0;
         var logs = new System.Collections.Generic.List<string>();
-        var r1 = store2.AwardAll(false, true, false, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
-        var r2 = store2.AwardAll(true, false, false, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
-        var r3 = store2.AwardAll(true, true, true, false, journal2, i => { calls++; return true; }, null, null, logs.Add);
-        var r4 = store2.AwardAll(true, true, false, true, journal2, i => { calls++; return true; }, null, null, logs.Add);
+        var r1 = store2.AwardAll(false, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r2 = store2.AwardAll(true, false, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r3 = store2.AwardAll(true, true, true, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r4 = store2.AwardAll(true, true, false, true, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
         Check(calls == 0 && store2.Count == 1 && !journal2.Has("mission:WNT2", false)
               && r1.BlockedReason != null && r2.BlockedReason != null && r3.BlockedReason != null && r4.BlockedReason != null,
               "every closed gate keeps event pending and invokes apply 0 times");
@@ -4103,16 +4104,117 @@ static class NetTests
         // 4. Successful award moves to real journal and second press / reload cannot award twice
         int journalWrites = 0, pendingSaves = 0;
         logs.Clear();
-        var okRes = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return true; }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        var okRes = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok("rating 0->3"); }, _ => journalWrites++, () => pendingSaves++, logs.Add);
         Check(okRes.Awarded == 1 && calls == 1 && journalWrites == 1 && pendingSaves == 1 && store2.Count == 0 && journal2.Has("mission:WNT2", false),
               "successful award records journal and empties pending");
         Check(logs.Any(l => l.Contains("achievements: pending award WNT2 (Just a Scratch) awarded")), "exact audit log emitted");
 
-        var secondPress = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return true; }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        var secondPress = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, _ => journalWrites++, () => pendingSaves++, logs.Add);
         Check(secondPress.Awarded == 0 && calls == 1 && journalWrites == 1, "second press cannot award twice");
 
         var reloaded = new PendingAchievementStore();
         reloaded.LoadLines(new[] { serialized }, journal2);
         Check(reloaded.Count == 0, "reloading old pending line after award still finds 0 items");
+    }
+
+    static void MissionRatingSnapshotTests()
+    {
+        // 1. Capture reads all 5 MilestoneMissions and holds across reswaps without overwriting
+        var ratings = new System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["WNT2"] = 0, ["DST5"] = 3, ["FIN1"] = 0, ["BE22"] = 0, ["FIN2"] = 4
+        };
+        var snap = new MissionRatingSnapshot();
+        Check(snap.Capture(gxt => ratings[gxt]) && snap.HasSnapshot && snap.Count == AchievementMirror.MilestoneMissions.Length,
+              "captures all milestone ratings");
+        ratings["WNT2"] = 5;
+        Check(!snap.Capture(gxt => ratings[gxt]) && snap.TryGet("WNT2", out int savedWnt2) && savedWnt2 == 0,
+              "second capture (e.g. reswap) does not overwrite active snapshot");
+
+        // 2. TSV round-trip + malformed/unknown/out-of-range filtering (crash recovery)
+        var tsvLines = snap.FormatAllLines();
+        Check(tsvLines.Count == AchievementMirror.MilestoneMissions.Length, "formats one TSV line per mission");
+        var badAndGood = new System.Collections.Generic.List<string>(tsvLines)
+        {
+            "", "# comment", "BADLINE", "UNKNOWN\t4", "WNT2\t9", "DST5\t-1", "FIN1\tabc"
+        };
+        var loaded = new MissionRatingSnapshot();
+        Check(loaded.LoadLines(badAndGood) && loaded.Count == AchievementMirror.MilestoneMissions.Length
+              && loaded.TryGet("WNT2", out int lw) && lw == 0
+              && loaded.TryGet("DST5", out int ld) && ld == 3
+              && loaded.TryGet("FIN2", out int lf) && lf == 4,
+              "loads valid TSV entries and ignores malformed/unknown/out-of-range rows");
+
+        // 3. Restore writes back only changed ratings, emits exact log format, and clears snapshot
+        ratings["WNT2"] = 5;
+        ratings["DST5"] = 4;
+        var writes = new System.Collections.Generic.List<(string Gxt, int Val)>();
+        var logs = new System.Collections.Generic.List<string>();
+        int restored = loaded.Restore(gxt => ratings[gxt], (gxt, v) => { ratings[gxt] = v; writes.Add((gxt, v)); }, logs.Add);
+        Check(restored == 2 && !loaded.HasSnapshot && writes.Count == 2 && ratings["WNT2"] == 0 && ratings["DST5"] == 3,
+              "restores only changed mission ratings and clears snapshot");
+        Check(logs.Contains("achievements: restored own mission rating WNT2 5 -> 0")
+              && logs.Contains("achievements: restored own mission rating DST5 4 -> 3")
+              && logs.Contains("achievements: restored 2 own mission rating(s)"),
+              "emits exact restore and count log lines");
+
+        // 4. Restore with 0 changes performs 0 writes and logs 0 count
+        var clean = new MissionRatingSnapshot();
+        clean.Capture(gxt => ratings[gxt]);
+        writes.Clear();
+        logs.Clear();
+        int zero = clean.Restore(gxt => ratings[gxt], (gxt, v) => writes.Add((gxt, v)), logs.Add);
+        Check(zero == 0 && writes.Count == 0 && !clean.HasSnapshot
+              && logs.Contains("achievements: own mission ratings unchanged (0 restored)"),
+              "unchanged restore writes 0 times and clears snapshot");
+
+        // 5. Exception during write keeps snapshot intact so caller won't delete disk backup
+        var keepOnErr = new MissionRatingSnapshot();
+        keepOnErr.Capture(gxt => ratings[gxt]);
+        ratings["WNT2"] = 5;
+        bool threw = false;
+        try { keepOnErr.Restore(gxt => ratings[gxt], (gxt, v) => throw new InvalidOperationException("io"), logs.Add); }
+        catch (InvalidOperationException) { threw = true; }
+        Check(threw && keepOnErr.HasSnapshot, "exception preserves snapshot for retry");
+
+        // 6. Real mode Flush logs awarded + detail, and journal blocks duplicate on rejoin and after restart
+        var realJournal = new AchievementJournal();
+        var tracker = new AchievementTracker(realJournal);
+        var journalLines = new System.Collections.Generic.List<string>();
+        logs.Clear();
+        var wnt2Intent = AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5));
+        tracker.Enqueue(wnt2Intent);
+        int applyCount = 0;
+        tracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok("rating 0->5"); },
+            (it, dry) => { if (!dry) journalLines.Add(AchievementJournal.FormatLine(it.EventKey, DateTime.UtcNow, $"{it.Kind}:{it.TargetId}={it.Value}")); },
+            logs.Add);
+        Check(applyCount == 1 && journalLines.Count == 1 && realJournal.Has("mission:WNT2", false)
+              && logs.Contains("achievements: awarded WNT2 (Just a Scratch) [rating 0->5]"),
+              "real flush logs awarded with result and appends journal");
+
+        // Rejoin in same session
+        tracker.Reset();
+        tracker.Enqueue(AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5)));
+        logs.Clear();
+        tracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok(); },
+            (it, dry) => journalLines.Add("should-not-append"),
+            logs.Add);
+        Check(applyCount == 1 && logs.Contains("achievements: skipped WNT2 (already in journal)"),
+              "rejoin in same session blocked by journal");
+
+        // Restart from saved journal TSV
+        var restartedJournal = new AchievementJournal();
+        restartedJournal.LoadLines(journalLines);
+        var restartedTracker = new AchievementTracker(restartedJournal);
+        restartedTracker.Enqueue(AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5)));
+        logs.Clear();
+        restartedTracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok(); },
+            (it, dry) => journalLines.Add("should-not-append"),
+            logs.Add);
+        Check(applyCount == 1 && journalLines.Count == 1 && logs.Contains("achievements: skipped WNT2 (already in journal)"),
+              "restart with loaded journal blocks second award");
     }
 }

@@ -19,10 +19,12 @@ namespace RDR2Coop.Mod
         const int PollEveryMs = 1000;
         static readonly string JournalPath = Path.Combine("RDR2Coop", "achievements.tsv");
         static readonly string PendingPath = Path.Combine("RDR2Coop", "achievements-pending.txt");
+        static readonly string RatingsPath = Path.Combine("RDR2Coop", "achievements-ratings.tsv");
 
         readonly AchievementJournal _journal = new AchievementJournal();
         readonly PendingAchievementStore _pendingStore = new PendingAchievementStore();
         readonly AchievementTracker _tracker;
+        readonly MissionRatingSnapshot _ratings = new MissionRatingSnapshot();
         readonly Dictionary<string, int> _hostGoalProg = new Dictionary<string, int>(StringComparer.Ordinal);
         readonly Dictionary<string, int> _hostRatings = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -30,6 +32,7 @@ namespace RDR2Coop.Mod
         bool _layoutChecked;
         bool _layoutOk;
         bool _hostBaselined;
+        bool _needsStartupRestore;
         long _nextPollMs;
 
         public Achievements()
@@ -37,10 +40,39 @@ namespace RDR2Coop.Mod
             _tracker = new AchievementTracker(_journal);
         }
 
+        // Pure file check at constructor time (no game natives yet): recovers leftover rating snapshots after a crash.
+        public void AtStart()
+        {
+            try
+            {
+                if (!File.Exists(RatingsPath)) return;
+                if (_ratings.LoadLines(File.ReadAllLines(RatingsPath, Encoding.UTF8)))
+                {
+                    _needsStartupRestore = true;
+                    CoopScript.Log($"achievements: found leftover own mission ratings snapshot ({_ratings.FormatSummary()}): will restore");
+                }
+                else
+                {
+                    File.Delete(RatingsPath);
+                }
+            }
+            catch (Exception e)
+            {
+                CoopScript.Log("achievements: couldn't read own mission ratings snapshot: " + e.Message);
+            }
+        }
+
         public void Clear()
         {
             _tracker.Reset();
             ResetHostMirror();
+            RestoreOwnRatings("session cleared");
+        }
+
+        public void OnAbort()
+        {
+            RestoreOwnRatings("mod aborted");
+            Clear();
         }
 
         void ResetHostMirror()
@@ -52,9 +84,15 @@ namespace RDR2Coop.Mod
 
         public void Tick(ServerLink link, HostWorld hostWorld, long now)
         {
+            if (_needsStartupRestore && MissionProbe.GlobalsOk && !HostWorld.Swapping)
+            {
+                _needsStartupRestore = false;
+                RestoreOwnRatings("startup recovery");
+            }
+
             if (!On || link == null || link.State != LinkState.Connected)
             {
-                if (_tracker.HasBaseline || _tracker.PendingCount > 0 || _hostBaselined) Clear();
+                if (_tracker.HasBaseline || _tracker.PendingCount > 0 || _hostBaselined || _ratings.HasSnapshot) Clear();
                 return;
             }
             if (now < _nextPollMs) return;
@@ -78,6 +116,8 @@ namespace RDR2Coop.Mod
 
             _tracker.Step(true, false, link.HostId, hostWorld != null && hostWorld.Joined, HostWorld.Swapping,
                           now, ReadSnapshot, CoopScript.Log);
+
+            if (_tracker.HasBaseline) EnsureRatingSnapshot();
 
             // Global_1572899 is SP (-1) / MP (0); use live mission threads (MissionProbe.StoryMission) rather than Global_1572872.
             bool spUnlocked = UNLOCK.UNLOCK_IS_UNLOCKED(MISC.GET_HASH_KEY("SP_ACHIEVEMENTS"));
@@ -291,6 +331,7 @@ namespace RDR2Coop.Mod
             bool swapping = HostWorld.Swapping;
             bool missionBlocked = (MissionProbe.GlobalsOk && MissionProbe.GInt(AchievementGlobals.SpMode) != -1)
                                   || MissionProbe.StoryMission;
+            if (joined) EnsureRatingSnapshot();
             var res = _pendingStore.AwardAll(spUnlocked, joined, swapping, missionBlocked, _journal, ApplyNative,
                                              item => AppendJournal(item.ToIntent()), SavePendingFile, CoopScript.Log);
             if (res.BlockedReason != null)
@@ -396,7 +437,53 @@ namespace RDR2Coop.Mod
             return snap;
         }
 
-        static bool ApplyNative(AchievementIntent intent)
+        void EnsureRatingSnapshot()
+        {
+            if (_ratings.HasSnapshot || !MissionProbe.GlobalsOk) return;
+            if (!_ratings.Capture(ReadMissionRating)) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(RatingsPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string tmp = RatingsPath + ".tmp";
+                File.WriteAllLines(tmp, _ratings.FormatAllLines(), Encoding.UTF8);
+                File.Copy(tmp, RatingsPath, true);
+                File.Delete(tmp);
+                CoopScript.Log($"achievements: saved own mission ratings snapshot ({_ratings.FormatSummary()})");
+            }
+            catch (Exception e)
+            {
+                CoopScript.Log("achievements: couldn't save own mission ratings snapshot: " + e.Message);
+            }
+        }
+
+        public void RestoreOwnRatings(string reason = null)
+        {
+            if (!_ratings.HasSnapshot) return;
+            if (!MissionProbe.GlobalsOk)
+            {
+                _needsStartupRestore = true;
+                return;
+            }
+            _needsStartupRestore = false;
+            try
+            {
+                _ratings.Restore(ReadMissionRating, WriteMissionRating, CoopScript.Log);
+                if (File.Exists(RatingsPath)) File.Delete(RatingsPath);
+            }
+            catch (Exception e)
+            {
+                CoopScript.Log($"achievements: couldn't restore own mission ratings ({reason ?? ""}): {e.Message}");
+            }
+        }
+
+        static int ReadMissionRating(string gxt) =>
+            MISSIONDATA.MISSIONDATA_GET_RATING(MISC.GET_HASH_KEY(gxt));
+
+        static void WriteMissionRating(string gxt, int rating) =>
+            MISSIONDATA._MISSIONDATA_SET_MISSION_RATING(MISC.GET_HASH_KEY(gxt), rating);
+
+        AchievementApplyResult ApplyNative(AchievementIntent intent)
         {
             switch (intent.Kind)
             {
@@ -404,23 +491,29 @@ namespace RDR2Coop.Mod
                     {
                         uint sp = MISC.GET_HASH_KEY("SP_ACHIEVEMENTS");
                         uint goal = MISC.GET_HASH_KEY(intent.TargetId);
-                        if (STATS.CHAL_ACHIEVEMENT_IS_COMPLETE(sp, goal)) return false;
+                        int before = STATS.CHAL_ACHIEVEMENT_GET_PROGRESS_INT(sp, goal);
+                        if (STATS.CHAL_ACHIEVEMENT_IS_COMPLETE(sp, goal))
+                            return AchievementApplyResult.Skip($"progress={before}, alreadyComplete=True");
                         STATS.CHAL_ADD_GOAL_PROGRESS_INT(sp, goal, intent.Value);
-                        return true;
+                        int after = STATS.CHAL_ACHIEVEMENT_GET_PROGRESS_INT(sp, goal);
+                        bool nowComplete = STATS.CHAL_ACHIEVEMENT_IS_COMPLETE(sp, goal);
+                        return AchievementApplyResult.Ok($"progress {before}->{after}, complete={nowComplete}");
                     }
                 case AchievementAwardKind.ScoreId:
                     STATS.CHAL_ADD_GOAL_PROGRESS_INT_BY_SCORE_ID(MISC.GET_HASH_KEY(intent.TargetId), intent.Value);
-                    return true;
+                    return AchievementApplyResult.Ok($"score +{intent.Value}");
                 case AchievementAwardKind.MissionRating:
                     {
-                        uint m = MISC.GET_HASH_KEY(intent.TargetId);
-                        int cur = MISSIONDATA.MISSIONDATA_GET_RATING(m);
-                        if (cur >= intent.Value) return false;
-                        MISSIONDATA._MISSIONDATA_SET_MISSION_RATING(m, intent.Value);
-                        return true;
+                        EnsureRatingSnapshot();
+                        int before = ReadMissionRating(intent.TargetId);
+                        if (before >= intent.Value)
+                            return AchievementApplyResult.Skip($"rating {before}>={intent.Value}");
+                        WriteMissionRating(intent.TargetId, intent.Value);
+                        int after = ReadMissionRating(intent.TargetId);
+                        return AchievementApplyResult.Ok($"rating {before}->{after}");
                     }
             }
-            return false;
+            return AchievementApplyResult.Skip("unknown kind");
         }
     }
 }

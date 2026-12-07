@@ -284,6 +284,111 @@ namespace RDR2Coop.Net
         }
     }
 
+    public struct AchievementApplyResult
+    {
+        public bool Awarded;
+        public string Detail;
+
+        public static AchievementApplyResult Ok(string detail = null) =>
+            new AchievementApplyResult { Awarded = true, Detail = detail ?? "" };
+
+        public static AchievementApplyResult Skip(string detail = null) =>
+            new AchievementApplyResult { Awarded = false, Detail = detail ?? "" };
+    }
+
+    /// <summary>Snapshots and restores the guest's own MISSIONDATA ratings for MilestoneMissions across a host-world join.</summary>
+    public sealed class MissionRatingSnapshot
+    {
+        readonly Dictionary<string, int> _ownRatings = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        public bool HasSnapshot => _ownRatings.Count > 0;
+        public int Count => _ownRatings.Count;
+
+        public bool TryGet(string gxt, out int rating)
+        {
+            if (string.IsNullOrEmpty(gxt)) { rating = 0; return false; }
+            return _ownRatings.TryGetValue(gxt, out rating);
+        }
+
+        public bool Capture(Func<string, int> readRating)
+        {
+            if (HasSnapshot || readRating == null) return false;
+            foreach (var m in AchievementMirror.MilestoneMissions)
+                _ownRatings[m.Gxt] = readRating(m.Gxt);
+            return HasSnapshot;
+        }
+
+        public List<string> FormatAllLines()
+        {
+            var lines = new List<string>(_ownRatings.Count);
+            foreach (var m in AchievementMirror.MilestoneMissions)
+                if (_ownRatings.TryGetValue(m.Gxt, out int rating))
+                    lines.Add($"{m.Gxt}\t{rating.ToString(CultureInfo.InvariantCulture)}");
+            return lines;
+        }
+
+        public string FormatSummary()
+        {
+            var parts = new List<string>(_ownRatings.Count);
+            foreach (var m in AchievementMirror.MilestoneMissions)
+                if (_ownRatings.TryGetValue(m.Gxt, out int rating))
+                    parts.Add($"{m.Gxt}={rating}");
+            return string.Join(", ", parts);
+        }
+
+        public bool LoadLines(IEnumerable<string> lines)
+        {
+            _ownRatings.Clear();
+            if (lines == null) return false;
+            foreach (string raw in lines)
+            {
+                if (raw == null) continue;
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                string[] cols = line.Split('\t');
+                if (cols.Length < 2) continue;
+                string gxt = cols[0].Trim();
+                if (!IsMilestoneGxt(gxt)) continue;
+                if (!int.TryParse(cols[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rating)
+                    || rating < 0 || rating > 5)
+                    continue;
+                _ownRatings[gxt] = rating;
+            }
+            return HasSnapshot;
+        }
+
+        public int Restore(Func<string, int> readRating, Action<string, int> writeRating, Action<string> log)
+        {
+            if (!HasSnapshot) return 0;
+            if (readRating == null || writeRating == null) return 0;
+            int restored = 0;
+            foreach (var m in AchievementMirror.MilestoneMissions)
+            {
+                if (!_ownRatings.TryGetValue(m.Gxt, out int oldRating)) continue;
+                int cur = readRating(m.Gxt);
+                if (cur != oldRating)
+                {
+                    writeRating(m.Gxt, oldRating);
+                    restored++;
+                    log?.Invoke($"achievements: restored own mission rating {m.Gxt} {cur} -> {oldRating}");
+                }
+            }
+            log?.Invoke(restored > 0
+                ? $"achievements: restored {restored} own mission rating(s)"
+                : "achievements: own mission ratings unchanged (0 restored)");
+            _ownRatings.Clear();
+            return restored;
+        }
+
+        static bool IsMilestoneGxt(string gxt)
+        {
+            foreach (var m in AchievementMirror.MilestoneMissions)
+                if (string.Equals(m.Gxt, gxt, StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+    }
+
     public sealed class AchievementTracker
     {
         public const int SettleMs = 5000;
@@ -377,7 +482,7 @@ namespace RDR2Coop.Net
         }
 
         public void Flush(bool spAchievementsUnlocked, bool missionBlocked, bool dryRun,
-                          Func<AchievementIntent, bool> apply, Action<AchievementIntent, bool> persist, Action<string> log)
+                          Func<AchievementIntent, AchievementApplyResult> apply, Action<AchievementIntent, bool> persist, Action<string> log)
         {
             if (_pending.Count == 0) return;
 
@@ -406,7 +511,11 @@ namespace RDR2Coop.Net
 
             foreach (var intent in batch)
             {
-                if (_journal.Has(intent.EventKey, dryRun)) continue;
+                if (_journal.Has(intent.EventKey, dryRun))
+                {
+                    if (!dryRun) log?.Invoke($"achievements: skipped {intent.TargetId} (already in journal)");
+                    continue;
+                }
 
                 if (dryRun)
                 {
@@ -418,12 +527,23 @@ namespace RDR2Coop.Net
                     continue;
                 }
 
-                bool awarded = apply != null && apply(intent);
+                AchievementApplyResult res;
+                try
+                {
+                    res = apply != null ? apply(intent) : AchievementApplyResult.Skip("no applier");
+                }
+                catch (Exception e)
+                {
+                    log?.Invoke($"achievements: award {intent.TargetId} ({intent.DisplayName}) failed: {e.Message}");
+                    continue;
+                }
+
                 if (_journal.Mark(intent.EventKey, false))
                 {
-                    log?.Invoke(awarded
-                        ? $"achievements: awarded {intent.TargetId} ({intent.DisplayName})"
-                        : $"achievements: skipped {intent.TargetId} (already complete)");
+                    string suffix = string.IsNullOrEmpty(res.Detail) ? "" : $" [{res.Detail}]";
+                    log?.Invoke(res.Awarded
+                        ? $"achievements: awarded {intent.TargetId} ({intent.DisplayName}){suffix}"
+                        : $"achievements: skipped {intent.TargetId} (already complete){suffix}");
                     persist?.Invoke(intent, false);
                 }
             }
@@ -580,7 +700,7 @@ namespace RDR2Coop.Net
         }
 
         public PendingAwardResult AwardAll(bool spAchievementsUnlocked, bool joinedToHost, bool swapping, bool missionBlocked,
-                                           AchievementJournal journal, Func<AchievementIntent, bool> apply,
+                                           AchievementJournal journal, Func<AchievementIntent, AchievementApplyResult> apply,
                                            Action<PendingAchievement> persistJournal, Action persistPending, Action<string> log)
         {
             var res = new PendingAwardResult();
@@ -612,10 +732,10 @@ namespace RDR2Coop.Net
                 }
 
                 log?.Invoke($"achievements: pending award {item.TargetId} ({item.DisplayName})");
-                bool ok;
+                AchievementApplyResult applyRes;
                 try
                 {
-                    ok = apply != null && apply(item.ToIntent());
+                    applyRes = apply != null ? apply(item.ToIntent()) : AchievementApplyResult.Skip("no applier");
                 }
                 catch (Exception e)
                 {
@@ -629,15 +749,16 @@ namespace RDR2Coop.Net
                 RemoveItem(item);
                 persistPending?.Invoke();
 
-                if (ok)
+                string suffix = string.IsNullOrEmpty(applyRes.Detail) ? "" : $" [{applyRes.Detail}]";
+                if (applyRes.Awarded)
                 {
                     res.Awarded++;
-                    log?.Invoke($"achievements: pending award {item.TargetId} ({item.DisplayName}) awarded");
+                    log?.Invoke($"achievements: pending award {item.TargetId} ({item.DisplayName}) awarded{suffix}");
                 }
                 else
                 {
                     res.AlreadyComplete++;
-                    log?.Invoke($"achievements: pending award {item.TargetId} ({item.DisplayName}) skipped (already complete)");
+                    log?.Invoke($"achievements: pending award {item.TargetId} ({item.DisplayName}) skipped (already complete){suffix}");
                 }
             }
             return res;
