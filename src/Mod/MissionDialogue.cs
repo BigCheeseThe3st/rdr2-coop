@@ -1,0 +1,334 @@
+// Story mission dialogue sync outside cutscenes ([Gameplay] MissionDialogue; wire format: src/Net/MissionDialogue.cs).
+// Host: watches AUDIO._IS_ANY_CONVERSATION_PLAYING and the active mission's pre-extracted roots (MissionDialogueData),
+// reads Rockstar's [24 /*4*/] + .f_97 speaker table from ScriptMemory, and broadcasts ID-only play/stop notices.
+// Guest (in host's world + mission party + near + not in any cutscene): requests <shortCode>AUD text block for native
+// localized subtitles, binds stand-in and entity copies via ADD_PED_TO_CONVERSATION, and plays the conversation.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using RDR2.Native;
+using RDR2Coop.Net;
+
+namespace RDR2Coop.Mod
+{
+    sealed class MissionDialogue
+    {
+        const int MaxSlots = 32768, Piece = 16384, SpeakerScanMs = 1000, RootScanMs = 250, DiagEveryMs = 5000, BlockTimeoutMs = 3000;
+
+        // Host state
+        string _hostRoot, _hostMission, _speakerMission;
+        long _hostSentMs, _lastSpeakerScanMs, _lastRootScanMs, _lastDiagMs;
+        ulong[] _buf;
+        List<KeyValuePair<string, int>> _speakers = new List<KeyValuePair<string, int>>();
+        List<string> _dynamicRoots = new List<string>();
+
+        // Guest state
+        DialogueMsg _pending;
+        long _pendingAt, _blockWaitSince = -1;
+        bool _blockTimedOut;
+        string _playingRoot, _loadedBlock;
+
+        public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hostingParty, long now)
+        {
+            if (!Sync.MissionDialogue || !link.IAmHost || !hostingParty || link.Roster.Count < 2
+                || string.IsNullOrEmpty(mission) || MissionProbe.InMissionScene)
+            {
+                SendStop(link, MissionProbe.InMissionScene ? "cutscene started" : "left mission/party");
+                return;
+            }
+            string textBlock = MissionDialogueData.TextBlock(mission);
+            string[] roots = MissionDialogueData.Roots(mission);
+            if (!string.Equals(_hostMission, mission, StringComparison.OrdinalIgnoreCase))
+            {
+                SendStop(link, "mission changed");
+                _hostMission = mission;
+                _speakerMission = null;
+                _speakers.Clear();
+                _dynamicRoots.Clear();
+                _lastRootScanMs = 0;
+                _lastDiagMs = 0;
+            }
+            if (string.IsNullOrEmpty(textBlock))
+            {
+                SendStop(link, "no dialogue table");
+                return;
+            }
+
+            if (now - _lastSpeakerScanMs >= SpeakerScanMs)
+            {
+                _lastSpeakerScanMs = now;
+                RefreshSpeakers(mission);
+            }
+
+            if (roots.Length == 0 && _dynamicRoots.Count == 0)
+            {
+                SendStop(link, "no dialogue roots");
+                return;
+            }
+
+            string active = IsRootActive(_hostRoot) ? _hostRoot : null;
+            if (active == null && (!string.IsNullOrEmpty(_hostRoot) || now - _lastRootScanMs >= RootScanMs))
+            {
+                _lastRootScanMs = now;
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    if (IsRootActive(roots[i])) { active = roots[i]; break; }
+                }
+                if (active == null)
+                {
+                    for (int i = 0; i < _dynamicRoots.Count; i++)
+                    {
+                        if (IsRootActive(_dynamicRoots[i])) { active = _dynamicRoots[i]; break; }
+                    }
+                }
+            }
+
+            if (active == null)
+            {
+                SendStop(link, "conversation ended");
+                LogHostDiag(mission, textBlock, roots.Length, now);
+                return;
+            }
+
+            bool isNew = !string.Equals(active, _hostRoot, StringComparison.Ordinal);
+            if (!isNew && now - _hostSentMs < DialogueMsg.ResendEveryMs) return;
+
+            int line = Math.Max(0, AUDIO.GET_CURRENT_SCRIPTED_CONVERSATION_LINE(active));
+            int me = PLAYER.PLAYER_PED_ID();
+            var msg = new DialogueMsg { Root = active, TextBlock = textBlock, Line = line };
+            var seenHandles = new HashSet<int>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var sp in _speakers)
+            {
+                if (seenNames.Contains(sp.Key)) continue;
+                ushort sid = sp.Value == me ? CutsceneMsg.Host : owned.IdOf(sp.Value);
+                if (sid == 0 && sp.Value != me) continue;
+                msg.Speakers.Add(new KeyValuePair<string, ushort>(sp.Key, sid));
+                seenHandles.Add(sp.Value);
+                seenNames.Add(sp.Key);
+            }
+            foreach (int ally in MissionRoles.Allies())
+            {
+                if (seenHandles.Contains(ally)) continue;
+                string rname = MissionRoles.NameOf(ally);
+                if (string.IsNullOrEmpty(rname)) continue;
+                string upper = rname.ToUpperInvariant();
+                if (!DialogueMsg.SpeakerToken(upper, 23) || seenNames.Contains(upper)) continue;
+                ushort sid = owned.IdOf(ally);
+                if (sid == 0) continue;
+                msg.Speakers.Add(new KeyValuePair<string, ushort>(upper, sid));
+                seenHandles.Add(ally);
+                seenNames.Add(upper);
+            }
+
+            link.SendNotice(Protocol.Broadcast, NoticeKind.Dialogue, msg.Write());
+            _hostSentMs = now;
+            if (isNew)
+            {
+                _hostRoot = active;
+                string spList = msg.Speakers.Count == 0 ? "none" : string.Join(", ", msg.Speakers.Select(s => s.Key));
+                CoopScript.Log($"mission dialogue: host playing {active} ({textBlock}, line {line}, speakers: {spList})");
+            }
+        }
+
+        static bool IsRootActive(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return false;
+            if (!AUDIO._IS_SCRIPTED_CONVERSATION_CREATED(root)) return false;
+            return AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(root) || AUDIO._IS_SCRIPTED_CONVERSION_ONGOING(root);
+        }
+
+        void LogHostDiag(string mission, string textBlock, int staticCount, long now)
+        {
+            if (now - _lastDiagMs < DiagEveryMs) return;
+            bool anyConv = AUDIO._IS_ANY_CONVERSATION_PLAYING(true);
+            var activePeds = new List<string>();
+            int me = PLAYER.PLAYER_PED_ID();
+            CheckSpeaking(me, "me", activePeds);
+            foreach (var sp in _speakers)
+            {
+                if (sp.Value != me) CheckSpeaking(sp.Value, sp.Key, activePeds);
+            }
+            if (!anyConv && activePeds.Count == 0) return;
+            _lastDiagMs = now;
+            CoopScript.Log($"mission dialogue diag: {mission} ({textBlock}) active=none anyConv={anyConv} staticRoots={staticCount} dynRoots={_dynamicRoots.Count} speech=[{string.Join(", ", activePeds)}]");
+        }
+
+        static void CheckSpeaking(int ped, string name, List<string> dst)
+        {
+            if (ped == 0 || !ENTITY.DOES_ENTITY_EXIST(ped)) return;
+            bool sp = AUDIO.IS_ANY_SPEECH_PLAYING(ped);
+            bool conv = AUDIO._IS_PED_IN_ANY_CONVERSATION(ped, true);
+            if (sp || conv) dst.Add($"{name}:sp={sp}/conv={conv}");
+        }
+
+        void RefreshSpeakers(string mission)
+        {
+            if (!ScriptMemory.Check(ScriptMemory.GameDir())) return;
+            uint hash = MISC.GET_HASH_KEY(mission);
+            if (ScriptMemory.Info(hash, out int size, out int sp) <= 0) return;
+            int count = Math.Min(MaxSlots, sp > 0 && sp <= size ? sp : size);
+            if (count < 98) return;
+            if (_buf == null || _buf.Length < count) _buf = new ulong[MaxSlots];
+            for (int at = 0; at < count; at += Piece)
+                if (ScriptMemory.Read(hash, at, _buf, at, Math.Min(Piece, count - at)) <= 0) return;
+            int me = PLAYER.PLAYER_PED_ID();
+            var found = DialogueMsg.FindSpeakerTable(_buf, count, me);
+            if (found != null && found.Count > 0)
+            {
+                bool logNew = !string.Equals(_speakerMission, mission, StringComparison.OrdinalIgnoreCase) || found.Count != _speakers.Count;
+                _speakers = found;
+                _speakerMission = mission;
+                if (logNew) CoopScript.Log($"mission dialogue: {mission} speaker table: {string.Join(", ", found.Select(s => s.Key))}");
+            }
+            int fwBase = MissionDialogueData.FrameworkBase(mission);
+            if (fwBase >= 0)
+            {
+                var dyn = DialogueMsg.ReadDynamicRoots(_buf, count, fwBase);
+                if (dyn.Count != _dynamicRoots.Count || !dyn.SequenceEqual(_dynamicRoots))
+                {
+                    _dynamicRoots = dyn;
+                    if (dyn.Count > 0) CoopScript.Log($"mission dialogue: {mission} dynamic roots ({dyn.Count}): {string.Join(", ", dyn)}");
+                }
+            }
+        }
+
+        void SendStop(ServerLink link, string why)
+        {
+            if (string.IsNullOrEmpty(_hostRoot)) return;
+            link.SendNotice(Protocol.Broadcast, NoticeKind.Dialogue, new DialogueMsg { Stop = true, Root = _hostRoot }.Write());
+            CoopScript.Log($"mission dialogue: host stopped {_hostRoot} ({why})");
+            _hostRoot = null;
+            _hostSentMs = 0;
+        }
+
+        public void OnNotice(byte from, byte hostId, string text, long now)
+        {
+            if (from != hostId) return;
+            var msg = DialogueMsg.Read(text);
+            if (msg == null) return;
+            if (msg.Stop)
+            {
+                if (_pending != null && string.Equals(_pending.Root, msg.Root, StringComparison.Ordinal)) _pending = null;
+                if (string.Equals(_playingRoot, msg.Root, StringComparison.Ordinal)) StopLocal("host stopped " + msg.Root);
+                return;
+            }
+            if (string.Equals(_playingRoot, msg.Root, StringComparison.Ordinal) && AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(msg.Root)) return;
+            if (_pending != null && string.Equals(_pending.Root, msg.Root, StringComparison.Ordinal))
+            {
+                _pendingAt = now;
+                return;
+            }
+            _pending = msg;
+            _pendingAt = now;
+            _blockWaitSince = -1;
+            _blockTimedOut = false;
+        }
+
+        public void GuestTick(bool eligible, MirrorWorld mirror, Func<byte, int> standIn, byte hostId, long now)
+        {
+            if (!eligible)
+            {
+                _pending = null;
+                if (_playingRoot != null) StopLocal("not eligible / cutscene");
+                return;
+            }
+            if (_playingRoot != null && !AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(_playingRoot))
+            {
+                CoopScript.Log($"mission dialogue: {_playingRoot} finished locally");
+                _playingRoot = null;
+            }
+            if (_pending == null) return;
+            if (now - _pendingAt > DialogueMsg.StaleMs)
+            {
+                _pending = null;
+                return;
+            }
+            if (string.Equals(_playingRoot, _pending.Root, StringComparison.Ordinal) && AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(_playingRoot))
+            {
+                _pending = null;
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_pending.TextBlock) && !string.Equals(_loadedBlock, _pending.TextBlock, StringComparison.OrdinalIgnoreCase))
+            {
+                HUD.TEXT_BLOCK_REQUEST(_pending.TextBlock);
+                if (!HUD.TEXT_BLOCK_IS_LOADED(_pending.TextBlock))
+                {
+                    if (_blockWaitSince < 0) _blockWaitSince = now;
+                    if (now - _blockWaitSince < BlockTimeoutMs) return;
+                    if (!_blockTimedOut)
+                    {
+                        _blockTimedOut = true;
+                        CoopScript.Log($"mission dialogue: text block {_pending.TextBlock} still not loaded after 3 s; starting {_pending.Root} anyway");
+                    }
+                }
+                else
+                {
+                    ReleaseBlock();
+                    _loadedBlock = _pending.TextBlock;
+                }
+            }
+
+            if (_playingRoot != null)
+            {
+                AUDIO.STOP_SCRIPTED_CONVERSATION(_playingRoot, true, true);
+                _playingRoot = null;
+            }
+
+            bool created = AUDIO.CREATE_NEW_SCRIPTED_CONVERSATION(_pending.Root);
+            var bound = new List<string>();
+            foreach (var sp in _pending.Speakers)
+            {
+                int h = sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value);
+                if (h == 0 || !Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
+                AUDIO.ADD_PED_TO_CONVERSATION(_pending.Root, h, sp.Key);
+                bound.Add(sp.Key);
+            }
+            AUDIO.START_SCRIPT_CONVERSATION(_pending.Root, true, true, false);
+            int skips = Math.Min(Math.Max(0, _pending.Line), 12);
+            for (int i = 0; i < skips; i++) AUDIO.SKIP_TO_NEXT_SCRIPTED_CONVERSATION_LINE(_pending.Root);
+
+            CoopScript.Log($"mission dialogue: playing {_pending.Root} ({_pending.TextBlock}, line {_pending.Line}, created={created}, bound=[{(bound.Count == 0 ? "none" : string.Join(", ", bound))}])");
+            _playingRoot = _pending.Root;
+            _pending = null;
+        }
+
+        public void StopForCutscene()
+        {
+            _pending = null;
+            if (_playingRoot != null) StopLocal("cutscene preparing");
+        }
+
+        void StopLocal(string why)
+        {
+            if (_playingRoot == null) return;
+            string root = _playingRoot;
+            _playingRoot = null;
+            AUDIO.STOP_SCRIPTED_CONVERSATION(root, true, true);
+            CoopScript.Log($"mission dialogue: stopped {root} ({why})");
+        }
+
+        void ReleaseBlock()
+        {
+            if (string.IsNullOrEmpty(_loadedBlock)) return;
+            HUD._TEXT_BLOCK_DELETE(_loadedBlock);
+            _loadedBlock = null;
+        }
+
+        public void Reset()
+        {
+            _hostRoot = null; _hostMission = null; _speakerMission = null; _hostSentMs = 0; _lastSpeakerScanMs = 0; _lastRootScanMs = 0; _lastDiagMs = 0;
+            _speakers.Clear();
+            _dynamicRoots.Clear();
+            _pending = null;
+            if (_playingRoot != null)
+            {
+                AUDIO.STOP_SCRIPTED_CONVERSATION(_playingRoot, true, true);
+                _playingRoot = null;
+            }
+            ReleaseBlock();
+        }
+    }
+}

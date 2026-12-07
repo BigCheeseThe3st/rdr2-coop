@@ -17,6 +17,7 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("mission dialogue: notice round trip, speaker table scanner, story text blocks, roots and dynamic f_1406", MissionDialogueTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3974,5 +3975,72 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void MissionDialogueTests()
+    {
+        var m = new DialogueMsg { Root = "WNT1_APPROACH", TextBlock = "WNT1AUD", Line = 2 };
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", CutsceneMsg.Host));
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("DUTCH", 41));
+        var wire = m.Write();
+        var r = DialogueMsg.Read(wire + "\nspk bad;name 5\nspk X 0\nspk Y abc\njunk");
+        Check(r != null && !r.Stop && r.Root == "WNT1_APPROACH" && r.TextBlock == "WNT1AUD" && r.Line == 2, "play header round-trips");
+        Check(r.Speakers.Count == 2 && r.Speakers[0].Key == "ARTHUR" && r.Speakers[0].Value == CutsceneMsg.Host && r.Speakers[1].Key == "DUTCH" && r.Speakers[1].Value == 41, "speakers parsed, bad lines dropped");
+
+        var stop = DialogueMsg.Read(new DialogueMsg { Stop = true, Root = "WNT1_APPROACH" }.Write());
+        Check(stop != null && stop.Stop && stop.Root == "WNT1_APPROACH", "stop notice round-trips");
+        Check(DialogueMsg.Read("play WNT1 AUD WNT1AUD 1") == null && DialogueMsg.Read("play bad;root WNT1AUD 0") == null && DialogueMsg.Read("play WNT1_A WNT1AUD -1") == null, "malformed dialogue rejected");
+
+        var npkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Dialogue, Text = wire }, 4);
+        var ndec = Protocol.Read(npkt, npkt.Length);
+        Check(ndec != null && ndec.Notice.Kind == NoticeKind.Dialogue && ndec.Notice.Text == wire, "NoticeKind.Dialogue round-trips");
+
+        // Synthetic [24 /*4*/] + .f_97 speaker table in ScriptMemory layout
+        ulong PackAscii(string s)
+        {
+            ulong v = 0;
+            for (int i = 0; i < s.Length && i < 8; i++) v |= ((ulong)(byte)s[i]) << (8 * i);
+            return v;
+        }
+        var mem = new ulong[200];
+        int b = 40;
+        mem[b] = 24;
+        mem[b + 1 + 0] = 1001; mem[b + 2] = PackAscii("ARTHUR");
+        mem[b + 1 + 4] = 1002; mem[b + 6] = PackAscii("DUTCH");
+        mem[b + 1 + 8] = 1003; mem[b + 10] = PackAscii("MICAH_BE"); mem[b + 11] = PackAscii("LL");
+        mem[b + 97] = 3;
+        var found = DialogueMsg.FindSpeakerTable(mem, mem.Length, 1001);
+        Check(found != null && found.Count == 3 && found[0].Key == "ARTHUR" && found[0].Value == 1001 && found[1].Key == "DUTCH" && found[2].Key == "MICAH_BELL", "speaker table decoded");
+        Check(DialogueMsg.FindSpeakerTable(new ulong[120], 120, 1001) == null, "empty buffer returns null");
+
+        // Dynamic f_1406[i /*41*/].f_22 roots + standalone FrameworkBase table
+        Check(MissionDialogueData.FrameworkBase("winter1") == 1553 && MissionDialogueData.FrameworkBase("unknown_script") == -1, "framework base slots");
+        const int fwBase = 1553;
+        var dynBuf = new ulong[4096];
+        int arrSlot = fwBase + 1406;
+        dynBuf[arrSlot] = 3UL;
+        void WriteAt(int slot, string text)
+        {
+            for (int i = 0; i <= text.Length; i++)
+            {
+                byte c = i < text.Length ? (byte)text[i] : (byte)0;
+                dynBuf[slot + i / 8] |= (ulong)c << (8 * (i % 8));
+            }
+        }
+        WriteAt(arrSlot + 1 + 41 * 0 + 22, "WNT1_TALK");
+        WriteAt(arrSlot + 1 + 41 * 1 + 22, "WNT1_BANT");
+        WriteAt(arrSlot + 1 + 41 * 2 + 22, "WNT1_TALK");
+        var dynRoots = DialogueMsg.ReadDynamicRoots(dynBuf, dynBuf.Length, fwBase);
+        Check(dynRoots.Count == 2 && dynRoots[0] == "WNT1_TALK" && dynRoots[1] == "WNT1_BANT", "ReadDynamicRoots reads f_1406[i].f_22 cleanly");
+        Check(DialogueMsg.ReadDynamicRoots(dynBuf, 100, fwBase).Count == 0, "short buffer returns empty safely");
+
+        // Extracted 1491.50 dialogue tables
+        Check(MissionDialogueData.TextBlock("winter1") == "WNT1AUD", "winter1 -> WNT1AUD");
+        Check(MissionDialogueData.TextBlock("mudtown3") == "MUD3AUD", "mudtown3 -> MUD3AUD");
+        Check(MissionDialogueData.TextBlock("unknown_script") == null && MissionDialogueData.Roots("unknown_script").Length == 0, "unknown mission empty");
+        var w1 = MissionDialogueData.Roots("winter1");
+        var m3 = MissionDialogueData.Roots("mudtown3");
+        Check(System.Array.IndexOf(w1, "WNT1_APPROACH") >= 0 && System.Array.IndexOf(w1, "WNT1_AMBUSH") >= 0, "winter1 roots present");
+        Check(m3.Length > 20, "mudtown3 roots populated");
     }
 }

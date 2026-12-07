@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Mission dialogue outside cutscenes: sync scripted conversations (such as riding talk) in a mission party by root ID, audio text block, and speaker table so guests hear native speech and localized subtitles (`[Gameplay] MissionDialogue=Yes`, `NoticeKind.Dialogue = 30`).
+
 ## 0.9.1-beta.22 (beta, 9 Dec 2026) - protocol 14
 - Installer: when it can't download ScriptHookRDR2 (some PCs can't reach
   dev-c.com: "The remote name could not be resolved"), it no longer stops
