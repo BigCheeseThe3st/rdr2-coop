@@ -12,7 +12,8 @@ namespace RDR2Coop.Mod
     {
         static uint _want, _own, _on, _failed;   // _on: the model we're wearing now (0 = our own)
         static Appearance _ownLook;
-        static long _nextMs;
+        static long _nextMs, _woreMs;
+        static int _quickResets;   // the game put our own model back soon after we wore another
 
         public static bool Swapped => _on != 0;
 
@@ -20,7 +21,7 @@ namespace RDR2Coop.Mod
         public static void Want(uint model)
         {
             if (model == _want) return;
-            _want = model; _failed = 0; _nextMs = 0;
+            _want = model; _failed = 0; _nextMs = 0; _quickResets = 0;
             CoopScript.Log(model == 0 ? "appear as: our own character" : $"appear as: {model:X8} (ourselves too, outside story missions)");
         }
 
@@ -32,20 +33,31 @@ namespace RDR2Coop.Mod
             if (me == 0 || ENTITY.IS_ENTITY_DEAD(me)) return;   // never swap a dead player: the death screen owns them
             if (_on != 0 && ENTITY.GET_ENTITY_MODEL(me) != _on)   // a save load or respawn put our own character back by itself
             {
-                CoopScript.Log($"appear as: the game made us {ENTITY.GET_ENTITY_MODEL(me):X8} again (was {_on:X8}): wearing it again outside story missions");
+                uint now_ = ENTITY.GET_ENTITY_MODEL(me), was = _on;
+                long after = now - _woreMs;
                 _on = 0;
+                // 0.9.1-beta.11 logs: on some games it comes back within a second, every second (flicker, weapon dropped each time)
+                _quickResets = after < 10000 ? _quickResets + 1 : 0;
+                if (_quickResets >= 2)
+                {
+                    _failed = _want;
+                    if (now_ == _own && _ownLook.Tags != null && _ownLook.Tags.Count > 0) Looks.Apply(me, _ownLook);
+                    CoopScript.Log($"appear as: the game put our own character {now_:X8} back {_quickResets} times within 10 s of wearing {was:X8} (ped {me}): staying ourselves; partners still see {was:X8}");
+                    return;
+                }
+                CoopScript.Log($"appear as: the game made us {now_:X8} again {after} ms after we wore {was:X8} (ped {me}): wearing it again outside story missions");
             }
             string hold = MissionProbe.StoryMission ? "a story mission" : MissionProbe.InMissionScene ? "a story cutscene" : null;
             uint target = hold != null || _want == _failed ? 0 : _want;
             if (target == _on) return;
             if (_on != 0) Back(hold ?? (_want == 0 ? "picked our own character" : "another model picked"));
-            if (target != 0) Wear(target, PLAYER.PLAYER_PED_ID());
+            if (target != 0) Wear(target, PLAYER.PLAYER_PED_ID(), now);
         }
 
         /// <summary>The mod is stopping: never leave the player as someone else.</summary>
         public static void Stop() { if (_on != 0) Back("the mod stopped"); }
 
-        static void Wear(uint model, int me)
+        static void Wear(uint model, int me, long now)
         {
             if (!Peds.Load(model)) { _failed = model; CoopScript.Log($"appear as: model {model:X8} isn't in this game: staying ourselves"); return; }
             _own = ENTITY.GET_ENTITY_MODEL(me);
@@ -54,6 +66,7 @@ namespace RDR2Coop.Mod
             PLAYER.SET_PLAYER_MODEL(PLAYER.PLAYER_ID(), model, false);
             STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model);
             int ped = PLAYER.PLAYER_PED_ID();
+            uint took = ENTITY.GET_ENTITY_MODEL(ped);   // logged only: the swap may land a frame later
             if (!PED.IS_PED_HUMAN(ped))
             {
                 _failed = model; _on = model;
@@ -61,8 +74,8 @@ namespace RDR2Coop.Mod
                 return;
             }
             PED._SET_RANDOM_OUTFIT_VARIATION(ped, true);   // a story model has no clothes until given an outfit
-            _on = model;
-            CoopScript.Log($"appear as: we're {model:X8} now (own model {_own:X8}, {_ownLook.Tags.Count} outfit pieces kept; weapon in hand {gunBefore:X8} -> {Peds.CurrentWeapon(ped):X8})");
+            _on = model; _woreMs = now;
+            CoopScript.Log($"appear as: we're {model:X8} now (own model {_own:X8}, ped {me} -> {ped} is {took:X8}, {_ownLook.Tags.Count} outfit pieces kept; weapon in hand {gunBefore:X8} -> {Peds.CurrentWeapon(ped):X8})");
         }
 
         static void Back(string why)

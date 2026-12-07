@@ -33,6 +33,14 @@ static class Setup
         {
             string v = Path.Combine(Here, "VERSION.txt");
             Console.WriteLine("RDR2 Co-op " + (File.Exists(v) ? File.ReadAllText(v).Trim() : "?") + " setup\n");
+            // Double-clicked inside the zip: Windows copies only the .exe to Temp, so the mod's files aren't beside it
+            if (!args.Contains("--uninstall") && (!File.Exists(Path.Combine(Here, "RDR2Coop.asi")) || !Directory.Exists(Path.Combine(Here, "RDR2Coop"))))
+            {
+                Console.WriteLine("The mod's files aren't next to RDR2CoopSetup.exe (" + Here + ").");
+                Console.WriteLine("Unpack the whole zip first: right-click RDR2-Coop-<version>.zip > Extract All..., then open the");
+                Console.WriteLine("extracted RDR2-Coop folder and run RDR2CoopSetup.exe from there. Nothing was changed.");
+                return 1;
+            }
             string game = PickGame();
             Console.WriteLine("Game: " + game + "\n");
             if (args.Contains("--uninstall") || (!args.Contains("--install")

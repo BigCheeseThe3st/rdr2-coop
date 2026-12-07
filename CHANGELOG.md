@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.12 (beta, 7 Dec 2026) - protocol 14
+- Appear as: in some games the game kept switching you back to your own
+  character every second, so you flickered between the two and dropped your
+  weapon each time. If the game puts your own character back twice within
+  10 seconds of the switch, you now stay yourself (with your outfit) and
+  partners still see the character you picked. The log says why ("appear as:"
+  lines). Not tested in game yet.
+- Windows installer: started from inside the zip without unpacking it, it
+  stopped at "Installing" with "could not find a part of the path". It now
+  says at once to unpack the whole zip first (right-click > Extract All) and
+  changes nothing.
+
 ## 0.9.1-beta.11 (beta, 6 Dec 2026) - protocol 14
 - Appear as: F10 > Settings > Appear as is now a list to scroll through (Dutch,
   Sadie, Charles, John and the rest of the gang, plus "Type a model name..."),
