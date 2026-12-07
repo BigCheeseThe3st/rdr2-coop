@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.14 (beta, 7 Dec 2026) - protocol 14
+- In-game update with the game in Program Files (the Rockstar Launcher's usual
+  folder): it failed with "Access to the path ... is denied", because only an
+  administrator may change files there. Now Windows asks for administrator
+  approval and the update goes in when you click Yes. Installs on an older
+  version need this beta installed once with RDR2CoopSetup.exe first.
+
 ## 0.9.1-beta.13 (beta, 7 Dec 2026) - protocol 14
 - Getting into wagons: people in the other game's wagons now walk up and climb
   in on your screen instead of appearing in their seat (when they're close and

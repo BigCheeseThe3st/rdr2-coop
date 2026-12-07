@@ -216,17 +216,61 @@ namespace RDR2Coop.Mod
                         return;
                     }
 #endif
-                    File.WriteAllBytes(_dll + ".new", dll);
-                    File.Copy(_dll + ".new", _dll, true);
-                    File.Delete(_dll + ".new");
+                    try
+                    {
+                        File.WriteAllBytes(_dll + ".new", dll);
+                        File.Copy(_dll + ".new", _dll, true);
+                        File.Delete(_dll + ".new");
+                    }
+                    catch (UnauthorizedAccessException e)   // the game under Program Files: only an administrator may write there (2 installs, 5-6 Dec)
+                    {
+                        CoopScript.Log($"{what}: no write access to the game folder ({e.Message}); asking Windows for administrator rights to copy it in");
+                        if (!CopyAsAdmin(dll, _dll, out string why))
+                        {
+                            _note = $"Co-op {what} failed: {why}";
+                            CoopScript.Log($"{what} failed: {why}");
+                            return;
+                        }
+                    }
                     _installed = v;
                     _done = true;
                     _note = $"Co-op {(what == "switch" ? "switched" : "updated")} to {v}: press Insert to load it (or restart the game)";
                     CoopScript.Log($"{what}: installed {v} ({dll.Length} bytes, signature good)");
                 }
+                catch (UnauthorizedAccessException e)   // the game under Program Files: only an administrator may write there (2 installs, 5-6 Dec)
+                {
+                    _note = $"Co-op {what} failed: Windows won't let the game change files in its folder. Download RDR2-Coop-{v}.zip from the mod's GitHub releases and run RDR2CoopSetup.exe (it asks for administrator rights)";
+                    CoopScript.Log($"{what} failed, no write access to the game folder (Program Files?): " + e);
+                }
                 catch (Exception e) { _note = $"Co-op {what} failed: " + e.Message; CoopScript.Log($"{what} failed: " + e); }
                 finally { _busy = false; }
             }) { IsBackground = true, Name = "RDR2Coop.Update" }.Start();
+        }
+
+        // Copies the verified bytes over `to` with Windows' administrator prompt (cmd's copy, run elevated). The bytes are
+        // staged in the player's own temp folder and the result is checked against them, so nothing else can be slipped in.
+        static bool CopyAsAdmin(byte[] bytes, string to, out string why)
+        {
+            string staged = Path.Combine(Path.GetTempPath(), "RDR2Coop-update-" + Guid.NewGuid().ToString("N") + ".dll");
+            try
+            {
+                File.WriteAllBytes(staged, bytes);
+                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c copy /y \"{staged}\" \"{Path.GetFullPath(to)}\"")
+                    { Verb = "runas", UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden };
+                using (var proc = System.Diagnostics.Process.Start(psi))
+                    if (proc == null || !proc.WaitForExit(120000)) { why = "the administrator copy didn't finish"; return false; }
+                byte[] now = File.ReadAllBytes(to);
+                if (!System.Linq.Enumerable.SequenceEqual(now, bytes)) { why = "the copy didn't take: run RDR2CoopSetup.exe from the release zip instead"; return false; }
+                why = null;
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)   // the prompt was answered No
+            {
+                why = "Windows' administrator prompt was declined (the game's folder needs it). Try again, or run RDR2CoopSetup.exe from the release zip";
+                return false;
+            }
+            catch (Exception e) { why = "couldn't copy it in as administrator: " + e.Message; return false; }
+            finally { try { File.Delete(staged); } catch (Exception) { } }
         }
 
 #if NET48
