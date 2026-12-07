@@ -55,6 +55,7 @@ namespace RDR2Coop.Mod
             T2("Coop", "UpdateCheck", "Check for updates", "Tells you in game when a newer version is out.", true, Start),
             T2("Visuals", "GameFont", "Menu in the game's fonts", "Off: a plain font, if the menu's text looks wrong.", true, ""),
             T2("Gameplay", "HostWorld", "Play in the host's world", "As a guest playing the host's character: their story, camp and missions while you're in their session; your own saves are kept safe and come back when you leave.", true, "", true),
+            T2("Gameplay", "StoryPull", "Join from chapter 1 or a mission", "Let a guest whose own save is in Chapter 1 or a story mission join the host's story cleanly.", true, "", true),
             T2("Gameplay", "OwnMissionsAsGuest", "My own missions as a guest", "As a guest: start your own story missions (their people appear on top of the host's).", false, "", true),
             T2("Gameplay", "Bubbles", "Split up (experimental)", "Each player's game runs the area around them, so players can be far apart.", false, "", true),
             T2("Gameplay", "CompanionPlay", "Companions (experimental)", "A guest can play as a mission companion.", false, "", true),

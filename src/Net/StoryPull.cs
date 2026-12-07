@@ -7,7 +7,7 @@ namespace RDR2Coop.Net
 {
     public enum WorldMoveKind { None, Join, Leave, Reswap, CharacterSwitch }
 
-    public enum WorldBlocker { None, Swap, Loading, Cutscene, Fade, Dead, Saving, OwnMission, Activity }
+    public enum WorldBlocker { None, Swap, Loading, Intro, Cutscene, Fade, Dead, Saving, OwnMission, Activity }
 
     public static class WorldBlockerInfo
     {
@@ -17,6 +17,7 @@ namespace RDR2Coop.Net
             {
                 case WorldBlocker.Swap: return "swap";
                 case WorldBlocker.Loading: return "loading";
+                case WorldBlocker.Intro: return "intro";
                 case WorldBlocker.Cutscene: return "cutscene";
                 case WorldBlocker.Fade: return "fade";
                 case WorldBlocker.Dead: return "dead";
@@ -33,6 +34,7 @@ namespace RDR2Coop.Net
             {
                 case WorldBlocker.Swap: return "world swap";
                 case WorldBlocker.Loading: return "loading screen";
+                case WorldBlocker.Intro: return "prologue intro";
                 case WorldBlocker.Cutscene: return "cutscene";
                 case WorldBlocker.Fade: return "fade";
                 case WorldBlocker.Dead: return "respawn";
@@ -44,7 +46,7 @@ namespace RDR2Coop.Net
         }
 
         public static bool IsLongWait(WorldBlocker blocker) =>
-            blocker == WorldBlocker.Cutscene || blocker == WorldBlocker.Fade || blocker == WorldBlocker.Loading;
+            blocker == WorldBlocker.Cutscene || blocker == WorldBlocker.Fade || blocker == WorldBlocker.Loading || blocker == WorldBlocker.Intro;
     }
 
     /// <summary>One pending guest story transition at a time, with named blockers, replacement rules, and 3-minute stuck logging.</summary>
@@ -170,6 +172,7 @@ namespace RDR2Coop.Net
         public string SubtitleText(string hostName)
         {
             if (Kind == WorldMoveKind.None || LastBlocker == WorldBlocker.None) return null;
+            if (LastBlocker == WorldBlocker.Intro) return "Co-op: joining after the prologue intro";
             string host = string.IsNullOrEmpty(hostName) ? "the host" : hostName;
             string label = WorldBlockerInfo.Label(LastBlocker);
             switch (Kind)
@@ -228,6 +231,31 @@ namespace RDR2Coop.Net
     public static class StoryPull
     {
         public const int ClockBackMs = 5000;
+        public const int PostLeaveRestartTimeoutMs = 45000;
+        public const float NextToM = 20f;
+
+        /// <summary>Whether a guest may join the host's story now (adapted from IceMunkz's PR #90).</summary>
+        public static bool CanJoin(bool calm, bool ownMissionClear, bool keepOwnMissions, Func<string> ownStoryMission)
+        {
+            if (!calm) return false;
+            if (ownMissionClear) return true;
+            return !keepOwnMissions && ownStoryMission != null && ownStoryMission() != null;
+        }
+
+        /// <summary>Holds MissionParty prompts and moves unconditionally while world swap, mission end, queued join,
+        /// prologue intro, own unjoined cutscene/Chapter 1 state, or post-leave restart is active.</summary>
+        public static bool HoldParty(
+            bool swapping,
+            bool endingOwnMission,
+            bool joinQueuedOrAsking,
+            bool inOwnPrologueIntro,
+            bool ownCutsceneNotJoined,
+            bool restartingOwnMission,
+            bool guestInChapter1NotJoined) =>
+            swapping || endingOwnMission || joinQueuedOrAsking || inOwnPrologueIntro
+            || ownCutsceneNotJoined || restartingOwnMission || guestInChapter1NotJoined;
+
+        public static bool NeedsPlacing(float distanceToHost) => distanceToHost > NextToM;
 
         /// <summary>The host's mod clock jumped backwards: their scripts or game restarted (adapted from IceMunkz's PR #90).</summary>
         public static bool HostRestarted(int lastMs, int nowMs) => lastMs >= 0 && nowMs < lastMs - ClockBackMs;
@@ -261,8 +289,8 @@ namespace RDR2Coop.Net
                 || float.IsNaN(pos.Z) || float.IsInfinity(pos.Z)
                 || (pos.X * pos.X + pos.Y * pos.Y) <= 1f)
                 return false;
-            if (chapter == 0 || camp == 43)   // Chapter 1: Grizzlies West / Colter envelope
-                return pos.X >= -2600f && pos.X <= 200f && pos.Y >= 1300f && pos.Y <= 3400f;
+            if (chapter == 0 || camp == 43)   // Chapter 1: Grizzlies West / Colter / Adler Ranch / winter4 train envelope
+                return pos.X >= -2600f && pos.X <= 400f && pos.Y >= 400f && pos.Y <= 3400f;
             if (chapter == 4 || camp == 22)   // Chapter 5: Guarma envelope (long_update.c:984)
                 return pos.X >= 200f && pos.X <= 3900f && pos.Y >= -9800f && pos.Y <= -5600f;
             return pos.X >= -5800f && pos.X <= 4200f && pos.Y >= -4800f && pos.Y <= 4400f;
@@ -279,5 +307,34 @@ namespace RDR2Coop.Net
             clamped = true;
             return InWorldBounds(fallback, chapter, camp) ? fallback : WorldLayout.CampAnchor(chapter, camp);
         }
+
+        /// <summary>True while the player is still in the Chapter 1 prologue intro (WS_COLTER_STAGE_WINTER1_INTRO active
+        /// in Global_40.f_283[1] bit 13, or winter1 is running before the player has control in Colter).</summary>
+        public static bool IsPrologueIntro(int chapter, string ownMission, bool winIntroWorldState, bool hasPlayerControl) =>
+            chapter == 0 && (winIntroWorldState || (ownMission == "winter1" && !hasPlayerControl));
+
+        /// <summary>When leaving back to a mid-mission Chapter 1 save (e.g. winter1), main.c:157 resets flow to stage 0
+        /// and activates Win_Intro; automatically restart it behind the black fade while keeping the player frozen.</summary>
+        public static bool ShouldAutoRestartPostLeave(string ownMission, int chapter) =>
+            !string.IsNullOrEmpty(ownMission) && chapter == 0;
+
+        /// <summary>Whether post-leave Chapter 1 restart behind the black fade may release the freeze/fade now.
+        /// Never unfreezes early while still in WS_COLTER_STAGE_WINTER1_INTRO without player control.</summary>
+        public static bool ShouldFinishPostLeaveRestart(
+            bool inMissionScene,
+            bool inPrologueIntro,
+            bool hasPlayerControl,
+            bool fadedOut,
+            bool ownMissionRunning,
+            long elapsedMs) =>
+            inMissionScene
+            || (elapsedMs >= 2000 && !fadedOut && ownMissionRunning && !inPrologueIntro && hasPlayerControl)
+            || elapsedMs > PostLeaveRestartTimeoutMs;
+
+        /// <summary>Whether MissionBlock may hold FLOW_DO_MISSION_NOW (Global_1935630 bit 1&lt;&lt;20).
+        /// While inHostStory is true, NEVER clear bit 20 on death so a brief lethal hit cannot relaunch winter1
+        /// inside the host's world. Outside host story, release bit 20 on death or own-mission restart.</summary>
+        public static bool ShouldSuppressFlow(bool blockingGuestMissions, bool inHostStory, bool restartingOwnMission, bool playerDead) =>
+            blockingGuestMissions && !restartingOwnMission && (inHostStory || !playerDead);
     }
 }
