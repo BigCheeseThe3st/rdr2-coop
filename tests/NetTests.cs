@@ -4042,5 +4042,20 @@ static class NetTests
         var m3 = MissionDialogueData.Roots("mudtown3");
         Check(System.Array.IndexOf(w1, "WNT1_APPROACH") >= 0 && System.Array.IndexOf(w1, "WNT1_AMBUSH") >= 0, "winter1 roots present");
         Check(m3.Length > 20, "mudtown3 roots populated");
+
+        // Extended RCM, side-mission, companion-activity and camp dialogue coverage
+        Check(MissionDialogueData.TextBlock("rcm_pearson1") == "PRSNAUD", "rcm_pearson1 -> PRSNAUD");
+        var p1 = MissionDialogueData.Roots("rcm_pearson1");
+        Check(System.Array.IndexOf(p1, "RPRSN_SET") >= 0 && System.Array.IndexOf(p1, "RPRSN_RIDEOUT") >= 0, "rcm_pearson1 roots populated");
+        Check(MissionDialogueData.TextBlock("rcm_dutch11") == "DTC1AUD", "rcm_dutch11 -> DTC1AUD");
+        Check(MissionDialogueData.TextBlock("rcm_sadie11") == "SAD11AU", "rcm_sadie11 -> SAD11AU");
+        Check(MissionDialogueData.TextBlock("rcm_mob01") == "MOB01AU", "rcm_mob01 -> MOB01AU");
+        Check(MissionDialogueData.TextBlock("rcm_treasure_hunter") == "RETHAUD", "rcm_treasure_hunter -> RETHAUD");
+        Check(MissionDialogueData.TextBlock("loanshark_catfish") == "LSCATAU", "loanshark_catfish -> LSCATAU");
+        Check(MissionDialogueData.TextBlock("coachrobberies_gang1") == "CHRC1A", "coachrobberies_gang1 -> CHRC1A");
+        Check(MissionDialogueData.TextBlock("act_caunc_rustling") == "CURUAUD", "act_caunc_rustling -> CURUAUD");
+        Check(MissionDialogueData.TextBlock("camp_horseshoeoverlook") == "CPGENAU", "camp_horseshoeoverlook -> CPGENAU");
+        Check(System.Array.IndexOf(MissionDialogueData.SideScripts, "act_bankrobbery01") >= 0 && MissionDialogueData.TextBlock("act_bankrobbery01") == null,
+            "datafile-driven companion activity tracked in SideScripts with null table");
     }
 }

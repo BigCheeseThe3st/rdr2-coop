@@ -1,6 +1,7 @@
-// Story mission dialogue sync outside cutscenes ([Gameplay] MissionDialogue; wire format: src/Net/MissionDialogue.cs).
-// Host: watches AUDIO._IS_ANY_CONVERSATION_PLAYING and the active mission's pre-extracted roots (MissionDialogueData),
-// reads Rockstar's [24 /*4*/] + .f_97 speaker table from ScriptMemory, and broadcasts ID-only play/stop notices.
+// Story, RCM, side, companion activity & camp dialogue sync outside cutscenes ([Gameplay] MissionDialogue; wire format: src/Net/MissionDialogue.cs).
+// Host: watches the active story/side/camp script's pre-extracted roots (MissionDialogueData) and reads Rockstar's
+// [24 /*4*/] + .f_97 speaker table from ScriptMemory, broadcasting ID-only play/stop notices (no safe runtime native or
+// global exposes the active root or audio block without the per-script table, so uncovered scripts log once and stay silent).
 // Guest (in host's world + mission party + near + not in any cutscene): requests <shortCode>AUD text block for native
 // localized subtitles, binds stand-in and entity copies via ADD_PED_TO_CONVERSATION, and plays the conversation.
 using System;
@@ -16,9 +17,10 @@ namespace RDR2Coop.Mod
         const int MaxSlots = 32768, Piece = 16384, SpeakerScanMs = 1000, RootScanMs = 250, DiagEveryMs = 5000, BlockTimeoutMs = 3000;
 
         // Host state
-        string _hostRoot, _hostMission, _speakerMission;
-        long _hostSentMs, _lastSpeakerScanMs, _lastRootScanMs, _lastDiagMs;
+        string _hostRoot, _hostMission, _speakerMission, _loggedNoTableMission, _resolvedSide;
+        long _hostSentMs, _lastSpeakerScanMs, _lastRootScanMs, _lastDiagMs, _lastScriptScanMs;
         ulong[] _buf;
+        uint[] _sideHashes, _campHashes;
         List<KeyValuePair<string, int>> _speakers = new List<KeyValuePair<string, int>>();
         List<string> _dynamicRoots = new List<string>();
 
@@ -30,10 +32,17 @@ namespace RDR2Coop.Mod
 
         public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hostingParty, long now)
         {
-            if (!Sync.MissionDialogue || !link.IAmHost || !hostingParty || link.Roster.Count < 2
-                || string.IsNullOrEmpty(mission) || MissionProbe.InMissionScene)
+            if (!Sync.MissionDialogue || !link.IAmHost || !hostingParty || link.Roster.Count < 2 || MissionProbe.InMissionScene)
             {
+                if (!MissionProbe.InMissionScene) _loggedNoTableMission = null;
                 SendStop(link, MissionProbe.InMissionScene ? "cutscene started" : "left mission/party");
+                return;
+            }
+            mission = ResolveActiveScript(mission, now);
+            if (string.IsNullOrEmpty(mission))
+            {
+                _loggedNoTableMission = null;
+                SendStop(link, "left mission/party");
                 return;
             }
             string textBlock = MissionDialogueData.TextBlock(mission);
@@ -50,6 +59,7 @@ namespace RDR2Coop.Mod
             }
             if (string.IsNullOrEmpty(textBlock))
             {
+                LogNoTableOnce(mission);
                 SendStop(link, "no dialogue table");
                 return;
             }
@@ -62,6 +72,7 @@ namespace RDR2Coop.Mod
 
             if (roots.Length == 0 && _dynamicRoots.Count == 0)
             {
+                if (MissionDialogueData.FrameworkBase(mission) < 0) LogNoTableOnce(mission);
                 SendStop(link, "no dialogue roots");
                 return;
             }
@@ -317,9 +328,39 @@ namespace RDR2Coop.Mod
             _loadedBlock = null;
         }
 
+        string ResolveActiveScript(string storyMission, long now)
+        {
+            if (!string.IsNullOrEmpty(storyMission)) return storyMission;
+            if (now - _lastScriptScanMs < SpeakerScanMs) return _resolvedSide;
+            _lastScriptScanMs = now;
+            _resolvedSide = FindRunning(MissionDialogueData.SideScripts, ref _sideHashes)
+                         ?? FindRunning(MissionDialogueData.CampScripts, ref _campHashes);
+            return _resolvedSide;
+        }
+
+        static string FindRunning(string[] names, ref uint[] hashes)
+        {
+            if (hashes == null)
+            {
+                hashes = new uint[names.Length];
+                for (int i = 0; i < names.Length; i++) hashes[i] = MISC.GET_HASH_KEY(names[i]);
+            }
+            for (int i = 0; i < hashes.Length; i++)
+                if (SCRIPTS.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(hashes[i]) > 0) return names[i];
+            return null;
+        }
+
+        void LogNoTableOnce(string mission)
+        {
+            if (string.Equals(_loggedNoTableMission, mission, StringComparison.OrdinalIgnoreCase)) return;
+            _loggedNoTableMission = mission;
+            CoopScript.Log($"mission dialogue: no dialogue table for {mission}: its conversations aren't sent");
+        }
+
         public void Reset()
         {
-            _hostRoot = null; _hostMission = null; _speakerMission = null; _hostSentMs = 0; _lastSpeakerScanMs = 0; _lastRootScanMs = 0; _lastDiagMs = 0;
+            _hostRoot = null; _hostMission = null; _speakerMission = null; _loggedNoTableMission = null; _resolvedSide = null;
+            _hostSentMs = 0; _lastSpeakerScanMs = 0; _lastRootScanMs = 0; _lastDiagMs = 0; _lastScriptScanMs = 0;
             _speakers.Clear();
             _dynamicRoots.Clear();
             _pending = null;
