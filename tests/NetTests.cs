@@ -4145,30 +4145,59 @@ static class NetTests
               && loaded.TryGet("FIN2", out int lf) && lf == 4,
               "loads valid TSV entries and ignores malformed/unknown/out-of-range rows");
 
-        // 3. Restore writes back only changed ratings, emits exact log format, and clears snapshot
+        // 3. Restore writes back only changed ratings, reads back to verify, emits exact log format, and clears snapshot
         ratings["WNT2"] = 5;
         ratings["DST5"] = 4;
         var writes = new System.Collections.Generic.List<(string Gxt, int Val)>();
         var logs = new System.Collections.Generic.List<string>();
-        int restored = loaded.Restore(gxt => ratings[gxt], (gxt, v) => { ratings[gxt] = v; writes.Add((gxt, v)); }, logs.Add);
-        Check(restored == 2 && !loaded.HasSnapshot && writes.Count == 2 && ratings["WNT2"] == 0 && ratings["DST5"] == 3,
+        var restoreRes = loaded.Restore(gxt => ratings[gxt], (gxt, v) => { ratings[gxt] = v; writes.Add((gxt, v)); }, logs.Add);
+        Check(restoreRes.Restored == 2 && restoreRes.Failed == 0 && restoreRes.AllClean && !loaded.HasSnapshot
+              && writes.Count == 2 && ratings["WNT2"] == 0 && ratings["DST5"] == 3,
               "restores only changed mission ratings and clears snapshot");
         Check(logs.Contains("achievements: restored own mission rating WNT2 5 -> 0")
               && logs.Contains("achievements: restored own mission rating DST5 4 -> 3")
               && logs.Contains("achievements: restored 2 own mission rating(s)"),
               "emits exact restore and count log lines");
 
-        // 4. Restore with 0 changes performs 0 writes and logs 0 count
+        // 4. Failed restore (engine refuses to lower WNT2): logs failure, keeps only failed entry for startup retry
+        var partial = new MissionRatingSnapshot();
+        ratings["WNT2"] = 0; ratings["DST5"] = 3;
+        partial.Capture(gxt => ratings[gxt]);
+        ratings["WNT2"] = 5;
+        ratings["DST5"] = 4;
+        writes.Clear();
+        logs.Clear();
+        var partialRes = partial.Restore(
+            gxt => ratings[gxt],
+            (gxt, v) => { writes.Add((gxt, v)); if (gxt != "WNT2") ratings[gxt] = v; },
+            logs.Add);
+        Check(partialRes.Restored == 1 && partialRes.Failed == 1 && !partialRes.AllClean
+              && partial.HasSnapshot && partial.Count == 1
+              && partial.TryGet("WNT2", out int failedWnt2) && failedWnt2 == 0,
+              "failed restore keeps only failed entry in snapshot");
+        Check(logs.Contains("achievements: restored own mission rating DST5 4 -> 3")
+              && logs.Contains("achievements: couldn't restore own mission rating WNT2: still 5 (wanted 0)")
+              && logs.Contains("achievements: mission rating restore incomplete (1 restored, 1 failed; kept 1 in snapshot for retry)"),
+              "failed restore logs exact mismatch and retry count");
+        var retainedLines = partial.FormatAllLines();
+        Check(retainedLines.Count == 1 && retainedLines[0] == "WNT2\t0", "retained TSV keeps only WNT2=0 for startup recovery");
+        var retried = new MissionRatingSnapshot();
+        Check(retried.LoadLines(retainedLines) && retried.Count == 1, "reloaded failed snapshot has WNT2=0");
+        var retryRes = retried.Restore(gxt => ratings[gxt], (gxt, v) => ratings[gxt] = v, logs.Add);
+        Check(retryRes.Restored == 1 && retryRes.Failed == 0 && retryRes.AllClean && !retried.HasSnapshot && ratings["WNT2"] == 0,
+              "startup recovery retry clears remaining failed entry when write succeeds");
+
+        // 5. Restore with 0 changes performs 0 writes and logs 0 count
         var clean = new MissionRatingSnapshot();
         clean.Capture(gxt => ratings[gxt]);
         writes.Clear();
         logs.Clear();
-        int zero = clean.Restore(gxt => ratings[gxt], (gxt, v) => writes.Add((gxt, v)), logs.Add);
-        Check(zero == 0 && writes.Count == 0 && !clean.HasSnapshot
+        var zero = clean.Restore(gxt => ratings[gxt], (gxt, v) => writes.Add((gxt, v)), logs.Add);
+        Check(zero.Restored == 0 && zero.Failed == 0 && zero.AllClean && writes.Count == 0 && !clean.HasSnapshot
               && logs.Contains("achievements: own mission ratings unchanged (0 restored)"),
               "unchanged restore writes 0 times and clears snapshot");
 
-        // 5. Exception during write keeps snapshot intact so caller won't delete disk backup
+        // 6. Exception during write keeps snapshot intact so caller won't delete disk backup
         var keepOnErr = new MissionRatingSnapshot();
         keepOnErr.Capture(gxt => ratings[gxt]);
         ratings["WNT2"] = 5;

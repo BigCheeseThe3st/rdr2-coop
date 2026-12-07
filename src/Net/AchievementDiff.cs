@@ -296,6 +296,13 @@ namespace RDR2Coop.Net
             new AchievementApplyResult { Awarded = false, Detail = detail ?? "" };
     }
 
+    public struct MissionRatingRestoreResult
+    {
+        public int Restored;
+        public int Failed;
+        public bool AllClean => Failed == 0;
+    }
+
     /// <summary>Snapshots and restores the guest's own MISSIONDATA ratings for MilestoneMissions across a host-world join.</summary>
     public sealed class MissionRatingSnapshot
     {
@@ -357,27 +364,43 @@ namespace RDR2Coop.Net
             return HasSnapshot;
         }
 
-        public int Restore(Func<string, int> readRating, Action<string, int> writeRating, Action<string> log)
+        public MissionRatingRestoreResult Restore(Func<string, int> readRating, Action<string, int> writeRating, Action<string> log)
         {
-            if (!HasSnapshot) return 0;
-            if (readRating == null || writeRating == null) return 0;
-            int restored = 0;
+            var res = new MissionRatingRestoreResult();
+            if (!HasSnapshot || readRating == null || writeRating == null) return res;
+            var failed = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var m in AchievementMirror.MilestoneMissions)
             {
                 if (!_ownRatings.TryGetValue(m.Gxt, out int oldRating)) continue;
                 int cur = readRating(m.Gxt);
-                if (cur != oldRating)
+                if (cur == oldRating) continue;
+                writeRating(m.Gxt, oldRating);
+                int after = readRating(m.Gxt);
+                if (after == oldRating)
                 {
-                    writeRating(m.Gxt, oldRating);
-                    restored++;
+                    res.Restored++;
                     log?.Invoke($"achievements: restored own mission rating {m.Gxt} {cur} -> {oldRating}");
                 }
+                else
+                {
+                    res.Failed++;
+                    failed[m.Gxt] = oldRating;
+                    log?.Invoke($"achievements: couldn't restore own mission rating {m.Gxt}: still {after} (wanted {oldRating})");
+                }
             }
-            log?.Invoke(restored > 0
-                ? $"achievements: restored {restored} own mission rating(s)"
-                : "achievements: own mission ratings unchanged (0 restored)");
             _ownRatings.Clear();
-            return restored;
+            foreach (var kv in failed) _ownRatings[kv.Key] = kv.Value;
+            if (res.Failed == 0)
+            {
+                log?.Invoke(res.Restored > 0
+                    ? $"achievements: restored {res.Restored} own mission rating(s)"
+                    : "achievements: own mission ratings unchanged (0 restored)");
+            }
+            else
+            {
+                log?.Invoke($"achievements: mission rating restore incomplete ({res.Restored} restored, {res.Failed} failed; kept {res.Failed} in snapshot for retry)");
+            }
+            return res;
         }
 
         static bool IsMilestoneGxt(string gxt)

@@ -33,6 +33,7 @@ namespace RDR2Coop.Mod
         bool _layoutOk;
         bool _hostBaselined;
         bool _needsStartupRestore;
+        bool _restoreAttempted;
         long _nextPollMs;
 
         public Achievements()
@@ -49,6 +50,7 @@ namespace RDR2Coop.Mod
                 if (_ratings.LoadLines(File.ReadAllLines(RatingsPath, Encoding.UTF8)))
                 {
                     _needsStartupRestore = true;
+                    _restoreAttempted = false;
                     CoopScript.Log($"achievements: found leftover own mission ratings snapshot ({_ratings.FormatSummary()}): will restore");
                 }
                 else
@@ -66,7 +68,7 @@ namespace RDR2Coop.Mod
         {
             _tracker.Reset();
             ResetHostMirror();
-            RestoreOwnRatings("session cleared");
+            if (_ratings.HasSnapshot && !_restoreAttempted) RestoreOwnRatings("session cleared");
         }
 
         public void OnAbort()
@@ -92,7 +94,7 @@ namespace RDR2Coop.Mod
 
             if (!On || link == null || link.State != LinkState.Connected)
             {
-                if (_tracker.HasBaseline || _tracker.PendingCount > 0 || _hostBaselined || _ratings.HasSnapshot) Clear();
+                if (_tracker.HasBaseline || _tracker.PendingCount > 0 || _hostBaselined || (_ratings.HasSnapshot && !_restoreAttempted)) Clear();
                 return;
             }
             if (now < _nextPollMs) return;
@@ -441,20 +443,26 @@ namespace RDR2Coop.Mod
         {
             if (_ratings.HasSnapshot || !MissionProbe.GlobalsOk) return;
             if (!_ratings.Capture(ReadMissionRating)) return;
+            _restoreAttempted = false;
             try
             {
-                string dir = Path.GetDirectoryName(RatingsPath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string tmp = RatingsPath + ".tmp";
-                File.WriteAllLines(tmp, _ratings.FormatAllLines(), Encoding.UTF8);
-                File.Copy(tmp, RatingsPath, true);
-                File.Delete(tmp);
+                SaveRatingsFile();
                 CoopScript.Log($"achievements: saved own mission ratings snapshot ({_ratings.FormatSummary()})");
             }
             catch (Exception e)
             {
                 CoopScript.Log("achievements: couldn't save own mission ratings snapshot: " + e.Message);
             }
+        }
+
+        void SaveRatingsFile()
+        {
+            string dir = Path.GetDirectoryName(RatingsPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = RatingsPath + ".tmp";
+            File.WriteAllLines(tmp, _ratings.FormatAllLines(), Encoding.UTF8);
+            File.Copy(tmp, RatingsPath, true);
+            File.Delete(tmp);
         }
 
         public void RestoreOwnRatings(string reason = null)
@@ -468,11 +476,21 @@ namespace RDR2Coop.Mod
             _needsStartupRestore = false;
             try
             {
-                _ratings.Restore(ReadMissionRating, WriteMissionRating, CoopScript.Log);
-                if (File.Exists(RatingsPath)) File.Delete(RatingsPath);
+                var res = _ratings.Restore(ReadMissionRating, WriteMissionRating, CoopScript.Log);
+                if (res.AllClean)
+                {
+                    _restoreAttempted = false;
+                    if (File.Exists(RatingsPath)) File.Delete(RatingsPath);
+                }
+                else
+                {
+                    _restoreAttempted = true;
+                    SaveRatingsFile();
+                }
             }
             catch (Exception e)
             {
+                _restoreAttempted = true;
                 CoopScript.Log($"achievements: couldn't restore own mission ratings ({reason ?? ""}): {e.Message}");
             }
         }
