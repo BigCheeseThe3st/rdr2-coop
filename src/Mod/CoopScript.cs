@@ -289,6 +289,8 @@ namespace RDR2Coop.Mod
 
             _owned = new OwnedWorld(worldHz);
             _hostWorld = new HostWorld(id => _remotes.TryGetValue(id, out var hr) && hr.HasLast ? hr.Last : (PlayerState?)null);
+            _achievements.AtStart();
+            _hostWorld.BeforeOwnRestore = () => _achievements.RestoreOwnRatings("before own-world restore");
             _hostWorld.AtStart(_clock.ElapsedMilliseconds);
             _mirror = new MirrorWorld(_smoothingMs);
             _name = name;
@@ -1314,7 +1316,7 @@ namespace RDR2Coop.Mod
         void OnAborted(object sender, EventArgs e)
         {
             _hostWorld?.OnAbort();   // never leave the player frozen behind a restore's black screen
-            _achievements.Clear();
+            _achievements.OnAbort();
             SelfLook.Stop();
             SlowMo.Stop();
             AppDomain.CurrentDomain.FirstChanceException -= OnFirstChance;   // Insert loads a new copy of the mod: one trace each
@@ -1332,7 +1334,6 @@ namespace RDR2Coop.Mod
             _party?.Leave();   // never leave us faded, frozen or without control
             _contests.Clear(_link);   // the contest we host is called off; its blips and markers go
             _spectate.Stop();   // the game's own camera back
-            _achievements.Clear();
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
             _emotes.Clear();
             _modTables.Clear(_link);   // we get up; the table we host closes
