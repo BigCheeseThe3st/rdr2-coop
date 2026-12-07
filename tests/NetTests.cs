@@ -17,6 +17,7 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3974,5 +3975,93 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void HostWorldQueueAndEpochs()
+    {
+        // 1. Transition queue replacement rules & named blockers
+        var q = new HostWorldQueue();
+        q.Request(WorldMoveKind.Join, "session joined", 1000);
+        q.Request(WorldMoveKind.Reswap, "camp moved", 1500);
+        Check(q.Kind == WorldMoveKind.Join, "Reswap during queued Join keeps Join");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000, out bool changed, out bool stuck, out _) && changed && !stuck, "blocked by cutscene");
+        Check(q.SubtitleText("Arthur") == "Co-op: joining Arthur's story after the cutscene", "cutscene subtitle");
+        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (waiting for cutscene)", "F10 status");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs, out changed, out stuck, out _) && !changed && stuck, "3-min stuck logs once");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs + 1000, out _, out stuck, out _) && !stuck, "stuck logs only once per blocker");
+        q.Request(WorldMoveKind.Leave, "host changed", 200000);
+        Check(q.Kind == WorldMoveKind.Leave && q.LastBlocker == WorldBlocker.None, "Leave cancels queued Join");
+        Check(q.Evaluate(WorldBlocker.None, 200100, out _, out _, out _), "ready when unblocked");
+
+        // 2. SettleGate + HostRestarted + CatchUpLive + SafeHostPosition
+        var gate = new SettleGate();
+        Check(gate.IsOpen && gate.Tick(true, 1000) && !gate.IsOpen, "SettleGate closes on busy host");
+        Check(!gate.Tick(false, 2000) && !gate.IsOpen && gate.Tick(false, 2000 + SettleGate.SettleMs) && gate.IsOpen, "SettleGate opens after 3 s calm");
+        Check(StoryPull.HostRestarted(20000, 1000) && !StoryPull.HostRestarted(20000, 18000), "HostRestarted clock detection");
+        Vec3? lastSafe = null;
+        var p1 = StoryPull.SafeHostPosition(new Vec3(10, 20, 30), PoseFlags.None, false, 0, false, ref lastSafe);
+        var p2 = StoryPull.SafeHostPosition(new Vec3(10, 20, 99), PoseFlags.Falling, false, 0, false, ref lastSafe);
+        Check(p1.X == 10 && p2.Z == 30, "SafeHostPosition falls back to last on-foot coord");
+
+        // 3. Epoch wire format + backward compatibility with epoch-less messages (treated as 0)
+        var host = TestWorld(5);
+        host[WorldLayout.Chapter - WorldLayout.First] = 2;
+        host[WorldLayout.Camp - WorldLayout.First] = 1;
+        host[WorldLayout.Model - WorldLayout.First] = 0x0D7114C9;
+        var packed = WorldShare.Pack(host);
+        var piecesWithEpoch = WorldShare.Pieces(9, packed, 0x0D7114C9, 4);
+        var asm = new WorldStateAssembler();
+        ulong[] got = null;
+        foreach (var l in piecesWithEpoch) got = asm.Add(l) ?? got;
+        Check(got != null && asm.Epoch == 4, "assembler parses epoch 4");
+
+        var piecesOld = WorldShare.Pieces(10, packed, 0x0D7114C9);
+        var asmOld = new WorldStateAssembler();
+        ulong[] gotOld = null;
+        foreach (var l in piecesOld) gotOld = asmOld.Add(l) ?? gotOld;
+        Check(gotOld != null && asmOld.Epoch == 0, "epoch-less full defaults to 0");
+
+        var prev = (ulong[])host.Clone();
+        host[12106 - WorldLayout.First + 5] = 77;
+        var diffs = WorldShare.Diff(1, prev, host, 4);
+        var guest = (ulong[])prev.Clone();
+        uint parsedEp = 0;
+        foreach (var d in diffs) Check(WorldShare.Apply(d, guest, out parsedEp) != null && parsedEp == 4, "diff parses epoch 4");
+        var oldGuest = (ulong[])prev.Clone();
+        foreach (var d in WorldShare.Diff(1, prev, host)) Check(WorldShare.Apply(d, oldGuest, out parsedEp) != null && parsedEp == 0, "epoch-less diff defaults to 0");
+
+        var sums = WorldShare.Sums(2, host, 4);
+        Check(WorldShare.Mismatches(sums[0], guest, out parsedEp).Count == 0 && parsedEp == 4, "sums parses epoch 4");
+        Check(WorldShare.Mismatches(WorldShare.Sums(2, host)[0], guest, out parsedEp).Count == 0 && parsedEp == 0, "epoch-less sums defaults to 0");
+
+        Check(WorldShare.TryParseReswap(WorldShare.FormatReswap(5, "chapter changed"), out uint rEp, out string rWhy) && rEp == 5 && rWhy == "chapter changed", "reswap round-trip");
+        Check(WorldShare.TryParseReswap("reswap", out rEp, out _) && rEp == 0, "legacy bare reswap parses as epoch 0");
+
+        Check(StoryPull.CatchUpLive(true, guest, host, 4, 4), "CatchUpLive allows matching camp/chapter/model/epoch");
+        Check(!StoryPull.CatchUpLive(true, guest, host, 4, 5), "CatchUpLive refuses mismatched epoch");
+
+        // 4. SpawnOf + CampAnchor + World bounds clamping (PR #106 safe placement)
+        var ch1Zero = new ulong[WorldLayout.Total];
+        ch1Zero[WorldLayout.Chapter - WorldLayout.First] = 0;
+        ch1Zero[WorldLayout.Camp - WorldLayout.First] = 43;
+        var colter = WorldLayout.SpawnOf(ch1Zero);
+        Check(colter.X < -1300f && colter.Y > 2400f, "SpawnOf(0,0,0) in Ch.1 falls back to Colter");
+        var testW = TestWorld(6);
+        WorldLayout.SetSpawn(testW, -1641.1f, -1359.98f, 83.49f);
+        var epSpawn = WorldLayout.SpawnOf(testW);
+        Check(Math.Abs(epSpawn.X - (-1641.1f)) < 0.01f && Math.Abs(epSpawn.Y - (-1359.98f)) < 0.01f, "SpawnOf returns non-zero dump spawn");
+
+        var gp = new Vec3(-1677f, -1453f, 86f);
+        var clampedCh1 = StoryPull.ClampToWorldBounds(gp, 0, 43, colter, out bool wasClamped);
+        Check(wasClamped && Math.Abs(clampedCh1.X - colter.X) < 0.1f && Math.Abs(clampedCh1.Y - colter.Y) < 0.1f, "Great Plains clamped to Colter in Ch.1");
+        var colterOk = StoryPull.ClampToWorldBounds(new Vec3(-1332f, 2449f, 309f), 0, 43, colter, out bool keptCh1);
+        Check(!keptCh1 && colterOk.Y > 2400f, "Colter coords kept in Ch.1");
+        var guarma = WorldLayout.CampAnchor(4, 22);
+        var clampedMain = StoryPull.ClampToWorldBounds(guarma, 1, 79, WorldLayout.CampAnchor(1, 79), out bool clampGuarmaOut);
+        Check(clampGuarmaOut && clampedMain.Y > -500f, "Guarma coords clamped out of Ch.2 mainland");
+        var clampedGuarma = StoryPull.ClampToWorldBounds(gp, 4, 22, guarma, out bool clampMainOut);
+        Check(clampMainOut && clampedGuarma.Y < -5600f, "mainland coords clamped in Ch.5 Guarma");
+        StoryPull.ClampToWorldBounds(new Vec3(0f, 0f, 0f), 2, 58, WorldLayout.CampAnchor(2, 58), out bool clampZero);
+        Check(clampZero, "origin (0,0,0) clamped to camp anchor");
     }
 }
