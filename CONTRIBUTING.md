@@ -14,6 +14,38 @@ with credit in the CHANGELOG.
 - Keep the player-facing text in the style of the existing messages ("Co-op:
   ...") and add a `CHANGELOG.md` line under the unreleased version.
 
+## How pull requests get in
+Every night a check goes through the open pull requests on this repo:
+1. **Drafts are skipped.** Keep a PR as a draft while you're still working on it.
+2. **A two-player test is required.** A ready PR needs a `## Two-player test`
+   section: two real players on two PCs (not a fake host or a second copy on
+   one PC), the mod version, who hosted, what you did, what happened, and the
+   matching lines from **both** players' `scripts\RDR2Coop.log`. Without it, the
+   PR gets a comment asking for it and waits. Solo or fake-host tests are
+   welcome as extra evidence, but they don't replace the two-player test.
+3. **It must apply to the newest `main`.** `main` is the newest release's source.
+   Rebase on it if it has moved (`git fetch upstream && git rebase upstream/main`).
+4. **It's built and tested in isolation**, with all the tests. A failing build or
+   test gets a comment with the failing lines.
+5. **Changes to the build or release itself go to the maintainer by hand:**
+   `build.sh`, `host/build.sh`, scripts in `tools/`, the Windows installers in
+   `tools/Win*/`, project files, and any binary file.
+6. **The diff is reviewed:** one issue per PR, no unrelated changes, new settings
+   off by default if they're experimental, each with a row in F10 > Settings
+   (a test checks this), and enough logging that testers' logs show the fix
+   working.
+7. **A PR that passes gets the `staged` label** and a comment saying so, and
+   waits for the maintainer's approval. Once approved, it ships in the next beta
+   with your name in the CHANGELOG and release notes. The PR is then closed with
+   a link to that release. It isn't merged on GitHub, because this repo is
+   updated from release snapshots.
+
+Bigger work is easier to accept as a stack of small PRs, each one tested and
+useful on its own, than as one large PR.
+
+Reusing other contributors' code from closed PRs or forks is fine under the
+GPL: credit them in the PR description.
+
 ## Building
 `./build.sh` builds the mod (net48 via mono `csc`, net9 via `dotnet`), the
 server and the tests. Run `tests/NetTests`, `api/CoreTests` and the relay
@@ -69,6 +101,10 @@ Work
 
 PR
 - Push to my fork, open the PR against upstream main with: what was wrong, what the fix does,
-  how I tested it in game (version, host or guest, what the log showed), and "Fixes #<n>".
+  and "Fixes #<n>". Open it as a DRAFT first.
+- Before marking it ready: test it with two real players on two PCs, both on my build, and add a
+  "## Two-player test" section to the PR: version, who hosted, what we did, what happened, and the
+  relevant lines from BOTH players' scripts\RDR2Coop.log. A PR without that is not picked up.
+- If upstream main has moved, rebase on it before marking ready.
 - Keep the PR to that one issue. If review asks for changes, amend on the same branch.
 ```
