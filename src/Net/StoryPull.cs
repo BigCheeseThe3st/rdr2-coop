@@ -336,5 +336,20 @@ namespace RDR2Coop.Net
         /// inside the host's world. Outside host story, release bit 20 on death or own-mission restart.</summary>
         public static bool ShouldSuppressFlow(bool blockingGuestMissions, bool inHostStory, bool restartingOwnMission, bool playerDead) =>
             blockingGuestMissions && !restartingOwnMission && (inHostStory || !playerDead);
+
+        /// <summary>Whether MissionBlock should move story mission start points out of reach for a guest.
+        /// Never block while auto-restarting our own Ch.1 mission right after leaving a host world.</summary>
+        public static bool ShouldBlockOwnMissions(bool ownMissionsAsGuest, bool connectedAsGuest, bool inHostStory, bool restartingOwnMission) =>
+            !ownMissionsAsGuest && !restartingOwnMission && (connectedAsGuest || inHostStory);
+
+        /// <summary>Whether joining should wait on WS_COLTER_STAGE_WINTER1_INTRO / winter1 pre-control.
+        /// Bypassed when post-leave Ch.1 auto-restart is in progress (StartAsking cancels it cleanly) or timed out.</summary>
+        public static bool ShouldBlockOnPrologueIntro(bool isPrologueIntro, bool restartingOwnMission, bool ownRestartTimedOut) =>
+            isPrologueIntro && !restartingOwnMission && !ownRestartTimedOut;
+
+        /// <summary>Post-leave Ch.1 auto-restart holds CAM.DO_SCREEN_FADE_OUT(0) itself; don't treat that self-fade
+        /// as a WorldBlocker.Fade that prevents StartAsking from cancelling the restart and joining the host.</summary>
+        public static bool IgnoreSelfFadeForJoin(bool restartingOwnMission, bool inMissionScene) =>
+            restartingOwnMission && !inMissionScene;
     }
 }

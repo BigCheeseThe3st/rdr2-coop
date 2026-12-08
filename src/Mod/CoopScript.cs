@@ -658,9 +658,11 @@ namespace RDR2Coop.Mod
             _missionRec?.Tick(now, h => _remotes.Values.Any(r => r.Puppet != null && r.Puppet.Handle == h) ? "partner" : null);
             var meTick = Game.Player?.Character;
             bool playerDead = meTick != null && meTick.Exists() && ENTITY.IS_ENTITY_DEAD(meTick.Handle);
-            bool blockOwn = !Sync.OwnMissionsAsGuest
-                && ((_link != null && _link.State == LinkState.Connected && !_link.IAmHost)
-                    || (_hostWorld != null && _hostWorld.InHostStory));
+            bool blockOwn = StoryPull.ShouldBlockOwnMissions(
+                Sync.OwnMissionsAsGuest,
+                _link != null && _link.State == LinkState.Connected && !_link.IAmHost,
+                _hostWorld != null && _hostWorld.InHostStory,
+                _hostWorld != null && _hostWorld.RestartingOwnMission);
             bool allowFlowSuppress = StoryPull.ShouldSuppressFlow(
                 blockOwn,
                 _hostWorld != null && _hostWorld.InHostStory,

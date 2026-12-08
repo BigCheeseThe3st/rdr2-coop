@@ -4119,6 +4119,20 @@ static class NetTests
         Check(!StoryPull.ShouldSuppressFlow(true, true, true, false), "releases flow hold when restarting own Ch.1 mission");
         Check(!StoryPull.ShouldSuppressFlow(true, false, false, true), "releases bit 1<<20 on death outside host story");
         Check(!StoryPull.ShouldSuppressFlow(false, false, false, false), "does not suppress flow when not blocking guest missions");
+
+        Check(!StoryPull.ShouldBlockOwnMissions(false, true, false, true), "does not block own missions while restarting Ch.1 mission behind fade");
+        Check(StoryPull.ShouldBlockOwnMissions(false, true, false, false), "blocks own missions for connected guest outside own restart");
+        Check(StoryPull.ShouldBlockOwnMissions(false, false, true, false), "blocks own missions while in host story");
+        Check(!StoryPull.ShouldBlockOwnMissions(true, true, true, false), "OwnMissionsAsGuest bypasses MissionBlock");
+
+        Check(StoryPull.ShouldBlockOnPrologueIntro(true, false, false), "normal fresh Ch.1 prologue intro blocks join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, true, false), "post-leave Ch.1 restart allows StartAsking to cancel & join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, false, true), "timed-out Ch.1 restart does not stay permanently blocked on Intro");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(false, false, false), "non-intro allows join");
+
+        Check(StoryPull.IgnoreSelfFadeForJoin(true, false), "ignores self-held restart fade so Join can cancel restart");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(true, true), "real mission scene cutscene still blocks Join even if restarting flag was set");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(false, false), "normal screen fade outside restart still blocks Join");
     }
 
     static void MissionIplSync()

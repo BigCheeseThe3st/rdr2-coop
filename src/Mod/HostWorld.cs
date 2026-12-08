@@ -52,7 +52,7 @@ namespace RDR2Coop.Mod
         const int CheckpointMs = 120000, AutosaveAfterMs = 3000;
         const uint AutosaveType = 0xF4AE69EC;   // SAVEGAMETYPE_SP_AUTOSAVE, as the game's own autosaves (flow_controller, long_update)
         long _lastCheckpointMs, _autosaveAt = -1, _askRecoverMs = -1, _lastRecoverSay;
-        bool _ownFromFile;   // the leave restores own-world.bin's own player as it is (the checkpoint), not the live one
+        bool _ownFromFile, _ownRestartTimedOut;   // the leave restores own-world.bin's own player as it is (the checkpoint), not the live one; timed-out Ch.1 restart cleared intro hold
         long _outSinceMs = -1;
         static readonly string Root = Path.Combine("RDR2Coop", "backup");
         static readonly string OwnFile = Path.Combine(Root, "own-world.bin");
@@ -116,6 +116,8 @@ namespace RDR2Coop.Mod
             bool ownCut = !inHostStory && MissionProbe.InMissionScene;
             bool joinPending = connected && !link.IAmHost && On && (_g == G.Asking || _queue.Kind == WorldMoveKind.Join || _queue.Kind == WorldMoveKind.CharacterSwitch);
             bool ch1NotJoined = connected && !link.IAmHost && On && _g != G.Joined && MissionProbe.GlobalsOk && MissionProbe.GInt(Chapter) == 0;
+            if (inHostStory || (_g == G.Off && _restartingOwnMissionMs < 0 && !inIntro && Game.Player != null && PLAYER.IS_PLAYER_CONTROL_ON(Game.Player.Handle)))
+                _ownRestartTimedOut = false;
             HoldsParty = StoryPull.HoldParty(Swapping, false, joinPending, inIntro, ownCut, RestartingOwnMission, ch1NotJoined)
                          || (!inHostStory && _queue.Kind == WorldMoveKind.Leave);
             GuardTick(now);
@@ -481,10 +483,13 @@ namespace RDR2Coop.Mod
                 return WorldBlocker.Loading;
             if (MissionProbe.GlobalsOk && (MissionProbe.GInt(35) != Game.Player.Character.Handle || MissionProbe.GInt(SpMode) != -1))
                 return WorldBlocker.Loading;
-            if (move == WorldMoveKind.Join && !InHostStory && IsPrologueIntroNow(out _, out _))
+            if (move == WorldMoveKind.Join && !InHostStory
+                && StoryPull.ShouldBlockOnPrologueIntro(IsPrologueIntroNow(out _, out _), RestartingOwnMission, _ownRestartTimedOut))
                 return WorldBlocker.Intro;
             if (MissionProbe.InMissionScene) return WorldBlocker.Cutscene;
-            if (CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT()) return WorldBlocker.Fade;
+            if ((CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT())
+                && !(move == WorldMoveKind.Join && StoryPull.IgnoreSelfFadeForJoin(RestartingOwnMission, MissionProbe.InMissionScene)))
+                return WorldBlocker.Fade;
             if (ENTITY.IS_ENTITY_DEAD(Game.Player.Character.Handle)) return WorldBlocker.Dead;
             if (MISC._GET_STATUS_OF_SAVEGAME_OPERATION(0) == 1 || MISC._GET_STATUS_OF_SAVEGAME_OPERATION(1) == 1)
                 return WorldBlocker.Saving;
@@ -517,14 +522,22 @@ namespace RDR2Coop.Mod
                    $"ownMission={ownMission} (stageRecord={stageRecord}, spMode={spMode}, intro={(winIntro ? 1 : 0)}, ctrl={(hasCtrl ? 1 : 0)}), activity={(activity ? 1 : 0)}, loading={(loading ? 1 : 0)}, swap={(Swapping ? 1 : 0)}, ready={(ready ? 1 : 0)}";
         }
 
-        void StartAsking(byte host)
+        unsafe void StartAsking(byte host)
         {
             RestartingOwnMission = false;
             if (_restartingOwnMissionMs >= 0)
             {
                 _restartingOwnMissionMs = -1;
+                _ownRestartTimedOut = true;
+                STREAMING.SET_MAPDATACULLBOX_ENABLED("Main_World", true);
+                STREAMING.SET_MAPDATACULLBOX_ENABLED("Win_Intro", false);
+                if (Game.Player != null) PLAYER.SET_PLAYER_CONTROL(Game.Player.Handle, true, 0, false);
                 var me = Game.Player?.Character;
                 if (me != null && me.Exists()) ENTITY.FREEZE_ENTITY_POSITION(me.Handle, false);
+                if (MissionProbe.GlobalsOk && Ptr(ColterWorldStateGlobal) != null)
+                    *(int*)Ptr(ColterWorldStateGlobal) &= ~ColterWinter1IntroBit;
+                CAM.DO_SCREEN_FADE_IN(400);
+                CoopScript.Log("host world: cancelled own-mission restart behind fade to join host");
             }
             _host = host; _asm.Reset(); _pending = null; _lastAskMs = 0; _lastDiffSeq = 0; _lastSumsSeq = uint.MaxValue;
             _askingSinceMs = _nowMs; _lastWaitHostSayMs = -1; _loggedHostSilent = false;
@@ -563,8 +576,12 @@ namespace RDR2Coop.Mod
                 {
                     STREAMING.SET_MAPDATACULLBOX_ENABLED("Main_World", true);
                     STREAMING.SET_MAPDATACULLBOX_ENABLED("Win_Intro", false);
+                    if (Game.Player != null) PLAYER.SET_PLAYER_CONTROL(Game.Player.Handle, true, 0, false);
+                    if (MissionProbe.GlobalsOk && Ptr(ColterWorldStateGlobal) != null)
+                        *(int*)Ptr(ColterWorldStateGlobal) &= ~ColterWinter1IntroBit;
+                    _ownRestartTimedOut = true;
                     CAM.DO_SCREEN_FADE_IN(800);
-                    CoopScript.Log($"host world: own mission restart timed out after {StoryPull.PostLeaveRestartTimeoutMs / 1000} s waiting for cutscene: restored Main_World collision");
+                    CoopScript.Log($"host world: own-mission restart timed out after {StoryPull.PostLeaveRestartTimeoutMs / 1000} s; restored player control, cleared winter1 intro bit, and dropped fade");
                 }
                 else
                 {
@@ -854,6 +871,7 @@ namespace RDR2Coop.Mod
         void BeginLeave(string why, long now)
         {
             if (why != null) CoopScript.Log($"host world: {why}: taking our own story back");
+            _ownRestartTimedOut = false;
             _ch1Boundary.Restore();
             ClearGuestIpls();
             _world = null; _reasking = false; _reaskReason = ""; _asm.Reset();
