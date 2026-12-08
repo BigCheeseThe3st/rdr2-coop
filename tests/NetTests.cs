@@ -4133,6 +4133,11 @@ static class NetTests
         Check(StoryPull.IgnoreSelfFadeForJoin(true, false), "ignores self-held restart fade so Join can cancel restart");
         Check(!StoryPull.IgnoreSelfFadeForJoin(true, true), "real mission scene cutscene still blocks Join even if restarting flag was set");
         Check(!StoryPull.IgnoreSelfFadeForJoin(false, false), "normal screen fade outside restart still blocks Join");
+
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", true) == "winter1", "cancelled Ch.1 restart preserves _postLeaveMission for SaveGuard when winter1 thread hasn't started yet");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", false) == null, "completed or timed-out restart never leaks stale _postLeaveMission into later free-roam join");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard("winter2", "winter1", true) == "winter2", "running own mission wins over _postLeaveMission");
+        Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0), "preserved winter1 in Ch.1 auto-restarts with intro after leaving host");
     }
 
     static void MissionIplSync()

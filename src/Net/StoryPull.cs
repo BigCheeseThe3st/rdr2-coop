@@ -351,5 +351,13 @@ namespace RDR2Coop.Net
         /// as a WorldBlocker.Fade that prevents StartAsking from cancelling the restart and joining the host.</summary>
         public static bool IgnoreSelfFadeForJoin(bool restartingOwnMission, bool inMissionScene) =>
             restartingOwnMission && !inMissionScene;
+
+        /// <summary>Effective own mission name for SaveGuard when joining a host.
+        /// If a post-leave/startup-recovery Ch.1 mission restart was cancelled for the join before the mission
+        /// thread launched, preserve postLeaveMission so own-mission.txt still restarts it after leaving.</summary>
+        public static string EffectiveOwnMissionForSaveGuard(string runningOwnMission, string postLeaveMission, bool cancelledOwnRestartForJoin) =>
+            !string.IsNullOrEmpty(runningOwnMission)
+                ? runningOwnMission
+                : (cancelledOwnRestartForJoin && !string.IsNullOrEmpty(postLeaveMission) ? postLeaveMission : null);
     }
 }

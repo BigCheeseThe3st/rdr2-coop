@@ -84,7 +84,7 @@ namespace RDR2Coop.Mod
         HashSet<uint> _hostIpls = new HashSet<uint>();
         readonly HashSet<uint> _appliedIpls = new HashSet<uint>();
         ulong[] _world, _pending;      // our view of the host's world; a world waiting to be swapped in
-        bool _pendingOwn, _reasking, _endOwnStarted, _endOwnCh1, _endOwnForLeave, _heldFlowSuppress, _loggedHostSilent;   // leaving; asking again while joined; aborting story mission
+        bool _pendingOwn, _reasking, _endOwnStarted, _endOwnCh1, _endOwnForLeave, _heldFlowSuppress, _loggedHostSilent, _cancelledOwnRestartForJoin;   // leaving; asking again while joined; aborting story mission
         string _reaskReason = "", _lastHostName = "", _postLeaveMission = "";
         SaveGuard _guard;              // set = we're (or may be) in someone else's story: saves guarded
         long _connectedMs = -1, _lastAskMs, _lastMissMs, _lastGuardMs, _lastChunkAskMs, _leaveFailedMs = -RetryLeaveMs, _holdFadeSinceMs = -1, _endingMissionMs = -1, _lastAbortMs = -1, _lastWaitDiagMs = -WaitDiagEveryMs, _nowMs, _restartingOwnMissionMs = -1, _lastIplApplyMs, _askingSinceMs = -1, _lastWaitHostSayMs = -1, _lastJoinedMissionWarnMs = -10000;
@@ -335,7 +335,7 @@ namespace RDR2Coop.Mod
                 _connectedMs = -1;
                 _askingSinceMs = -1;
                 _ch1Boundary.Restore();
-                if (_g == G.Asking) { _g = G.Off; _pending = null; _asm.Reset(); }
+                if (_g == G.Asking) { _g = G.Off; _pending = null; _asm.Reset(); _cancelledOwnRestartForJoin = false; }
                 if (_queue.Kind != WorldMoveKind.Leave) _queue.Clear();
                 if (_queue.Kind == WorldMoveKind.Leave) ProcessQueue(link, now);
                 return;
@@ -484,7 +484,7 @@ namespace RDR2Coop.Mod
             if (MissionProbe.GlobalsOk && (MissionProbe.GInt(35) != Game.Player.Character.Handle || MissionProbe.GInt(SpMode) != -1))
                 return WorldBlocker.Loading;
             if (move == WorldMoveKind.Join && !InHostStory
-                && StoryPull.ShouldBlockOnPrologueIntro(IsPrologueIntroNow(out _, out _), RestartingOwnMission, _ownRestartTimedOut))
+                && StoryPull.ShouldBlockOnPrologueIntro(IsPrologueIntroNow(out _, out _), RestartingOwnMission, _ownRestartTimedOut || _cancelledOwnRestartForJoin))
                 return WorldBlocker.Intro;
             if (MissionProbe.InMissionScene) return WorldBlocker.Cutscene;
             if ((CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT())
@@ -528,16 +528,14 @@ namespace RDR2Coop.Mod
             if (_restartingOwnMissionMs >= 0)
             {
                 _restartingOwnMissionMs = -1;
-                _ownRestartTimedOut = true;
+                _cancelledOwnRestartForJoin = true;
                 STREAMING.SET_MAPDATACULLBOX_ENABLED("Main_World", true);
                 STREAMING.SET_MAPDATACULLBOX_ENABLED("Win_Intro", false);
                 if (Game.Player != null) PLAYER.SET_PLAYER_CONTROL(Game.Player.Handle, true, 0, false);
                 var me = Game.Player?.Character;
                 if (me != null && me.Exists()) ENTITY.FREEZE_ENTITY_POSITION(me.Handle, false);
-                if (MissionProbe.GlobalsOk && Ptr(ColterWorldStateGlobal) != null)
-                    *(int*)Ptr(ColterWorldStateGlobal) &= ~ColterWinter1IntroBit;
                 CAM.DO_SCREEN_FADE_IN(400);
-                CoopScript.Log("host world: cancelled own-mission restart behind fade to join host");
+                CoopScript.Log($"host world: cancelled own-mission restart behind fade to join host (keeping own-mission '{_postLeaveMission}' and intro bit)");
             }
             _host = host; _asm.Reset(); _pending = null; _lastAskMs = 0; _lastDiffSeq = 0; _lastSumsSeq = uint.MaxValue;
             _askingSinceMs = _nowMs; _lastWaitHostSayMs = -1; _loggedHostSilent = false;
@@ -554,6 +552,7 @@ namespace RDR2Coop.Mod
             {
                 _restartingOwnMissionMs = -1;
                 RestartingOwnMission = false;
+                _postLeaveMission = "";
                 if (MissionProbe.GlobalsOk && Ptr(FlowControlFlags) != null)
                     *(int*)Ptr(FlowControlFlags) &= ~SuppressFlowMissionNow;
                 ENTITY.FREEZE_ENTITY_POSITION(me.Handle, false);
@@ -571,6 +570,7 @@ namespace RDR2Coop.Mod
                 bool timedOut = elapsed > StoryPull.PostLeaveRestartTimeoutMs && !MissionProbe.InMissionScene;
                 _restartingOwnMissionMs = -1;
                 RestartingOwnMission = false;
+                _postLeaveMission = "";
                 if (pedOk) ENTITY.FREEZE_ENTITY_POSITION(me.Handle, false);
                 if (timedOut)
                 {
@@ -872,6 +872,7 @@ namespace RDR2Coop.Mod
         {
             if (why != null) CoopScript.Log($"host world: {why}: taking our own story back");
             _ownRestartTimedOut = false;
+            _cancelledOwnRestartForJoin = false;
             _ch1Boundary.Restore();
             ClearGuestIpls();
             _world = null; _reasking = false; _reaskReason = ""; _asm.Reset();
@@ -898,6 +899,7 @@ namespace RDR2Coop.Mod
         public unsafe void OnAbort()
         {
             RestartingOwnMission = false;
+            _cancelledOwnRestartForJoin = false;
             _ch1Boundary.Restore();
             ClearGuestIpls();
             if (_restartingOwnMissionMs >= 0)
@@ -948,7 +950,8 @@ namespace RDR2Coop.Mod
         void BeginMissionEndAndSwap(string missionName, long now, bool forLeave = false)
         {
             _endOwnForLeave = forLeave;
-            if (!forLeave && !InHostStory && !StartSaveGuard(missionName)) return;
+            string guardMission = StoryPull.EffectiveOwnMissionForSaveGuard(missionName, _postLeaveMission, _cancelledOwnRestartForJoin);
+            if (!forLeave && !InHostStory && !StartSaveGuard(guardMission)) return;
             CAM.DO_SCREEN_FADE_OUT(500);
             _endOwnCh1 = MissionProbe.GlobalsOk && MissionProbe.GInt(Chapter) == 0;
             _endOwnStarted = false;
@@ -1089,7 +1092,7 @@ namespace RDR2Coop.Mod
 
         unsafe void BeginSwap(ServerLink link, long now)
         {
-            if (!_pendingOwn && !InHostStory && !StartSaveGuard(null)) return;
+            if (!_pendingOwn && !InHostStory && !StartSaveGuard(StoryPull.EffectiveOwnMissionForSaveGuard(null, _postLeaveMission, _cancelledOwnRestartForJoin))) return;
             CoopScript.Say(_pendingOwn ? "Co-op: back to your own story..." : $"Co-op: joining {link?.NameOf(_host)}'s story...");
             _queue.Clear();
             CAM.DO_SCREEN_FADE_OUT(500);
@@ -1224,6 +1227,8 @@ namespace RDR2Coop.Mod
                     {
                         _guestEpoch = _asm.Epoch;
                         _askingSinceMs = -1;
+                        _cancelledOwnRestartForJoin = false;
+                        _postLeaveMission = "";
                         CoopScript.Say(_reasking ? "Co-op: caught up with the host's story" : $"Co-op: you're in {link?.NameOf(_host)}'s story");
                         _reasking = false; _reaskReason = "";
                         _g = G.Joined;
