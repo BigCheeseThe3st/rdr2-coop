@@ -4819,6 +4819,22 @@ static class NetTests
         var rcm1 = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", "Follow Charles");
         var rcmHint = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", null, null, "", hintActive: true);
         Check(rcm1.Objective == "Follow Charles" && rcmHint.Objective == "Follow Charles", "CardSource holds previous objective during hintActive: true");
+
+        // WaitReason diagnostics + due title preserved if RCM mission ends during intro cutscene
+        Check(MissionCard.WaitReason(true, false, true, false, false, false, false) == "cutscene", "wait reason: cutscene");
+        Check(MissionCard.WaitReason(true, false, false, true, false, false, false) == "fade", "wait reason: fade");
+        Check(MissionCard.WaitReason(true, false, false, false, false, true, false) == "host InCutscene", "wait reason: host InCutscene");
+        Check(MissionCard.WaitReason(false, false, false, false, false, false, false) == "not a party member", "wait reason: not a party member");
+        Check(MissionCard.WaitReason(false, true, false, false, false, false, false) == null, "ended due title clears once screen clears even after party ends");
+
+        var rcmWatch = new CardWatch();
+        rcmWatch.MarkWithHost();
+        rcmWatch.Heard(new MissionCard { Mission = "rcm_collect_dinosaur_bones11", Label = "RCDIN1", Title = "A Test of Faith" }, 1000);
+        Check(rcmWatch.TitleDue && !rcmWatch.Ended, "stranger card due while cutscene plays");
+        rcmWatch.Heard(MissionCard.Over, 105000); // mission ended right after intro before screen cleared
+        Check(rcmWatch.TitleDue && rcmWatch.Ended && rcmWatch.Card?.Title == "A Test of Faith", "due title kept across Over until screen clears");
+        rcmWatch.TitleShown();
+        Check(!rcmWatch.TitleDue && rcmWatch.Card == null && !rcmWatch.Ended, "showing delayed title after Over resets CardWatch");
     }
 
     static void ObjectiveLabelDataTests()

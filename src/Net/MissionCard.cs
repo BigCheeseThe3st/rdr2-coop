@@ -164,6 +164,17 @@ namespace RDR2Coop.Net
             }
             return string.Join(" ", sb.ToString().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
         }
+        /// <summary>Guest: first reason a due card waits to display on screen (null when clear to show).</summary>
+        public static string WaitReason(bool withHost, bool ended, bool cutscene, bool faded, bool pauseMenu, bool hostInCutscene, bool hostFaded)
+        {
+            if (cutscene) return "cutscene";
+            if (faded) return "fade";
+            if (pauseMenu) return "pause menu";
+            if (hostInCutscene) return "host InCutscene";
+            if (hostFaded) return "host ScreenFaded";
+            if (!withHost && !ended) return "not a party member";
+            return null;
+        }
     }
 
     /// <summary>Host: the card to send now. The objective log keeps the last mission's final line until the new mission
@@ -248,13 +259,28 @@ namespace RDR2Coop.Net
 
         public bool TitleDue { get; private set; }
         public bool ObjectiveDue { get; private set; }
+        public bool Ended { get; private set; }
+        public bool EverWithHost { get; private set; }
         public MissionCard Card { get; private set; }
+
+        public void MarkWithHost() => EverWithHost = true;
 
         public void Heard(MissionCard c, long now)
         {
             if (c == null) return;
-            if (c.End) { Reset(); return; }
-            bool fresh = c.Mission != _mission || now - _heardMs > MissionCard.StaleMs;
+            if (c.End)
+            {
+                if (TitleDue && Card != null && EverWithHost)
+                {
+                    Ended = true;
+                    ObjectiveDue = false;
+                    return;
+                }
+                Reset();
+                return;
+            }
+            bool fresh = c.Mission != _mission || Ended || now - _heardMs > MissionCard.StaleMs;
+            Ended = false;
             _heardMs = now;
             if (MissionCard.IsHintLabel(c.ObjectiveLabel))
             {
@@ -290,7 +316,11 @@ namespace RDR2Coop.Net
             return c.Objective.Length > 0 ? "T:" + c.Objective : "";
         }
 
-        public void TitleShown() => TitleDue = false;
+        public void TitleShown()
+        {
+            TitleDue = false;
+            if (Ended) Reset();
+        }
         public void ObjectiveShown() => ObjectiveDue = false;
 
         /// <summary>The host's mission is over, the host left, or we're no longer with them: nothing waits.</summary>
@@ -299,7 +329,7 @@ namespace RDR2Coop.Net
             _mission = null;
             _objectiveKey = "";
             Card = null;
-            TitleDue = ObjectiveDue = false;
+            TitleDue = ObjectiveDue = Ended = EverWithHost = false;
         }
     }
 }

@@ -28,7 +28,7 @@ namespace RDR2Coop.Mod
         // Guest
         readonly CardWatch _watch = new CardWatch();
         long _titleAtMs = long.MinValue / 2, _blockWaitSince = -1;
-        string _loadedBlock;
+        string _loadedBlock, _loggedWaitKey;
         bool _blockTimedOut;
 
         /// <summary>Host side, every tick. mission: the story (or story rcm_*) mission running here, null for none.</summary>
@@ -208,22 +208,45 @@ namespace RDR2Coop.Mod
         /// <summary>Guest side, every tick. withHost: in host's mission party; hostState: latest host state.</summary>
         public void GuestTick(bool withHost, PlayerState? hostState, string hostName, long now)
         {
-            if (Show == Style.Off || !withHost)
+            if (withHost) _watch.MarkWithHost();
+            if (Show == Style.Off || (!withHost && !_watch.TitleDue && !_watch.ObjectiveDue && !_watch.Ended))
             {
                 if (_watch.TitleDue || _watch.ObjectiveDue || _watch.Card != null) _watch.Reset();
                 ReleaseBlock();
+                _loggedWaitKey = null;
                 return;
             }
             if (_watch.Card == null && !string.IsNullOrEmpty(_loadedBlock)) ReleaseBlock();
-            if (!_watch.TitleDue && !_watch.ObjectiveDue) return;
+            if (!_watch.TitleDue && !_watch.ObjectiveDue) { _loggedWaitKey = null; return; }
             // Wait until cutscenes, fades, and pause menu are clear so text appears cleanly like native mission updates.
-            if (Cutscenes.Playing || MissionProbe.InMissionScene || CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT() || HUD.IS_PAUSE_MENU_ACTIVE()) return;
-            if (hostState.HasValue && (hostState.Value.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0) return;
+            string wait = MissionCard.WaitReason(
+                withHost,
+                _watch.Ended,
+                Cutscenes.Playing || MissionProbe.InMissionScene,
+                CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT(),
+                HUD.IS_PAUSE_MENU_ACTIVE(),
+                hostState.HasValue && (hostState.Value.Flags & StateFlags.InCutscene) != 0,
+                hostState.HasValue && (hostState.Value.Flags & StateFlags.ScreenFaded) != 0);
+            if (wait != null)
+            {
+                var waitingCard = _watch.Card;
+                if (waitingCard != null)
+                {
+                    string key = waitingCard.Mission + "|" + wait;
+                    if (_loggedWaitKey != key)
+                    {
+                        _loggedWaitKey = key;
+                        CoopScript.Log($"mission card: {waitingCard.Mission} waiting ({wait})");
+                    }
+                }
+                return;
+            }
+            _loggedWaitKey = null;
 
             var card = _watch.Card;
             if (card == null) return;
 
-            if (card.ObjectiveLabel != null && !string.IsNullOrEmpty(card.ObjectiveBlock)
+            if (!_watch.Ended && card.ObjectiveLabel != null && !string.IsNullOrEmpty(card.ObjectiveBlock)
                 && !string.Equals(_loadedBlock, card.ObjectiveBlock, StringComparison.OrdinalIgnoreCase))
             {
                 HUD.TEXT_BLOCK_REQUEST(card.ObjectiveBlock);
@@ -251,20 +274,23 @@ namespace RDR2Coop.Mod
 
             if (_watch.TitleDue)
             {
+                bool ended = _watch.Ended;
                 _watch.TitleShown();
                 string title = card.Label != null ? LabelText(card.Label) : "";
                 if (title.Length == 0) title = card.Title;
                 if (title.Length == 0 && card.Label == null && objText.Length == 0)
                 {
                     CoopScript.Log($"mission card: {card.Mission} has no title to show");
+                    if (ended) ReleaseBlock();
                     return;
                 }
                 string head = title.Length > 0 ? title : card.Mission;
-                string line = $"Co-op: {host}'s mission: {head}" + (objText.Length > 0 ? " - " + objText : "");
+                string line = $"Co-op: {host}'s mission: {head}" + (!ended && objText.Length > 0 ? " - " + objText : "");
                 CoopScript.Say(line);
                 _watch.ObjectiveShown();   // title and initial objective on the same line
                 _titleAtMs = now;
-                CoopScript.Log($"mission card: {host}'s mission {card.Mission} '{title}' shown" + (objText.Length > 0 ? $" (obj: '{objText}')" : ""));
+                CoopScript.Log($"mission card: {host}'s mission {card.Mission} '{title}' shown" + (ended ? " (after mission ended)" : objText.Length > 0 ? $" (obj: '{objText}')" : ""));
+                if (ended) ReleaseBlock();
                 return;
             }
 
@@ -299,7 +325,7 @@ namespace RDR2Coop.Mod
         {
             _watch.Reset();
             ReleaseBlock();
-            _sent = ""; _labelFor = null; _label = null; _title = ""; _lastResolvedLog = null;
+            _sent = ""; _labelFor = null; _label = null; _title = ""; _lastResolvedLog = null; _loggedWaitKey = null;
             _loggedNoLabelsFor = null; _lastHintRawLog = null; _cachedRawMission = null; _cachedRawText = null; _cachedMatchedLabel = null;
             _disabled = false;
         }
