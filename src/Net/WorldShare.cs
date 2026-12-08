@@ -6,14 +6,14 @@
 // in pieces, resends, SHA-256), the changes, and the 1024-slot sums that catch lost changes.
 //
 // The WorldShare notice (one text line):
-//   want                                          guest -> host: send me your world
-//   full <id> <part> <parts> <sha16> <model> <base64>   host -> guest: piece <part> of transfer <id> (deflated blob)
-//   miss <id> <part> <part> ...                   guest -> host: these pieces didn't arrive
-//   diff <seq> <start>+<count>=<base64> ...        host -> guest: these slots now hold these values (absolute global index)
-//   sums <seq> <first chunk> <crc> <crc> ...      host -> guest: CRC32 of 1024-slot chunks (guest-own slots counted as 0)
-//   chunk <k>                                     guest -> host: send chunk k's values again (as diff lines)
-//   reswap                                        host -> guest: camp or chapter changed: take my world again with a restore
-//   left                                          guest -> host: I'm back in my own world
+//   want                                                   guest -> host: send me your world
+//   full <id> <part> <parts> <sha16> <model> <base64> [e=<epoch>]   host -> guest: piece <part> of transfer <id>
+//   miss <id> <part> <part> ...                            guest -> host: these pieces didn't arrive
+//   diff <seq> <start>+<count>=<base64> ... [e=<epoch>]    host -> guest: changed slots (absolute global index)
+//   sums <seq> <first chunk> <crc> <crc> ... [e=<epoch>]   host -> guest: CRC32 of 1024-slot chunks (guest-own slots = 0)
+//   chunk <k>                                              guest -> host: send chunk k's values again (as diff lines)
+//   reswap [epoch] [reason]                                host -> guest: camp, chapter, model or save changed: restore again
+//   left                                                   guest -> host: I'm back in my own world
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -33,7 +33,56 @@ namespace RDR2Coop.Net
             { 23118, 2667600, 1769 }, { 24887, 2671139, 1909 }, { 26796, 2674958, 777 }, { 27573, 2676513, 4501 }, { 32074, 2685516, 4234 },
         };
         public const int First = 40, Total = 36268, ChunkSlots = 1024;
+        public const int Spawn = 56, SpawnHeading = 62, Model = 79, Chapter = 4323, Camp = 4324;
         public static int Chunks => (Total + ChunkSlots - 1) / ChunkSlots;
+        public static uint ModelOf(ulong[] world) => world == null ? 0u : (uint)world[Model - First];
+        public static int ChapterOf(ulong[] world) => world == null ? 0 : (int)(uint)world[Chapter - First];
+        public static int CampOf(ulong[] world) => world == null ? 0 : (int)(uint)world[Camp - First];
+
+        public static float FloatAt(ulong[] world, int global) =>
+            BitConverter.ToSingle(BitConverter.GetBytes((uint)world[global - First]), 0);
+
+        static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        /// <summary>Representative safe camp/settlement coordinates per chapter/camp (verified in 1491.50 camp_beaverhollow.c func_336).</summary>
+        public static Vec3 CampAnchor(int chapter, int camp)
+        {
+            if (chapter == 0 || camp == 43) return new Vec3(-1343.699f, 2429.397f, 307.0626f);   // Colter
+            if (chapter == 1 || camp == 79) return new Vec3(-123.1805f, -28.8611f, 94.8478f);    // Horseshoe Overlook
+            if (chapter == 2 || camp == 58) return new Vec3(667.9077f, -1252.78f, 42.9221f);     // Clemens Point
+            if (chapter == 3 || camp == 71) return new Vec3(1880.807f, -1873.231f, 41.8094f);    // Shady Belle
+            if (chapter == 4 || camp == 22) return new Vec3(1422.625f, -7332.473f, 80.5977f);    // Guarma
+            if (chapter == 5 || camp == 98) return new Vec3(2254.96f, -758.12f, 41.75f);         // Lakay
+            if (chapter == 6 || camp == 4 || camp == 9) return new Vec3(2351.282f, 1362.077f, 104.9752f); // Beaver Hollow
+            if (chapter == 7) return new Vec3(-2593.21f, 453.9533f, 145.9973f);                  // Pronghorn Ranch
+            if (chapter == 8 || camp == 37) return new Vec3(-1641.1f, -1359.98f, 83.49f);        // Beecher's Hope
+            return new Vec3(-123.1805f, -28.8611f, 94.8478f);
+        }
+
+        /// <summary>Returns a world's non-zero finite spawn position, or CampAnchor(chapter, camp) if unset.</summary>
+        public static Vec3 SpawnOf(ulong[] world)
+        {
+            if (world == null) return CampAnchor(1, 79);
+            float x = FloatAt(world, Spawn), y = FloatAt(world, Spawn + 1), z = FloatAt(world, Spawn + 2);
+            if (Finite(x) && Finite(y) && Finite(z) && (x * x + y * y) > 1f)
+                return new Vec3(x, y, z);
+            return CampAnchor(ChapterOf(world), CampOf(world));
+        }
+
+        public static void SetSpawn(ulong[] world, float x, float y, float z)
+        {
+            if (world == null) return;
+            SetFloatLow(world, Spawn, x);
+            SetFloatLow(world, Spawn + 1, y);
+            SetFloatLow(world, Spawn + 2, z);
+        }
+
+        static void SetFloatLow(ulong[] world, int global, float value)
+        {
+            int idx = global - First;
+            uint bits = BitConverter.ToUInt32(BitConverter.GetBytes(value), 0);
+            world[idx] = (world[idx] & 0xFFFFFFFF00000000UL) | bits;
+        }
 
         // The guest's own (absolute global, length): spawn/clock/bounty fields, horse, outfits, honor and cores, items,
         // cheats and the save checksum, and the whole outfit block Global_26796. Proven 28 Oct: the 100% save's world in
@@ -59,6 +108,20 @@ namespace RDR2Coop.Net
             var m = (ulong[])host.Clone();
             for (int i = 0; i < Total; i++) if (IsOwn(First + i)) m[i] = mine[i];
             return m;
+        }
+
+        /// <summary>Live catch-up into an already-joined world: copies non-Own slots and returns the changed absolute globals.</summary>
+        public static List<int> CatchUp(ulong[] world, ulong[] host)
+        {
+            var changed = new List<int>();
+            if (world == null || host == null) return changed;
+            for (int i = 0; i < Total; i++)
+            {
+                if (IsOwn(First + i) || world[i] == host[i]) continue;
+                world[i] = host[i];
+                changed.Add(First + i);
+            }
+            return changed;
         }
 
         public static uint ChunkSum(ulong[] world, int chunk)
@@ -126,22 +189,27 @@ namespace RDR2Coop.Net
         }
 
         /// <summary>The full-transfer lines for a packed world.</summary>
-        public static List<string> Pieces(uint id, byte[] packed, uint model)
+        public static List<string> Pieces(uint id, byte[] packed, uint model) => Pieces(id, packed, model, 0);
+
+        public static List<string> Pieces(uint id, byte[] packed, uint model, uint epoch)
         {
             int parts = (packed.Length + PieceBytes - 1) / PieceBytes;
             string sha = Sha16(packed);
+            string tail = epoch > 0 ? $" e={epoch}" : "";
             var lines = new List<string>(parts);
             for (int p = 0; p < parts; p++)
             {
                 int n = Math.Min(PieceBytes, packed.Length - p * PieceBytes);
-                lines.Add($"full {id} {p} {parts} {sha} {model:x8} " + Convert.ToBase64String(packed, p * PieceBytes, n));
+                lines.Add($"full {id} {p} {parts} {sha} {model:x8} " + Convert.ToBase64String(packed, p * PieceBytes, n) + tail);
             }
             return lines;
         }
 
         /// <summary>The changes from old to now as diff lines (each under the notice size), guest-own slots left out.
         /// Runs of changed slots; a gap of 2 unchanged slots or fewer is sent inside a run.</summary>
-        public static List<string> Diff(uint seq, ulong[] old, ulong[] now)
+        public static List<string> Diff(uint seq, ulong[] old, ulong[] now) => Diff(seq, old, now, 0);
+
+        public static List<string> Diff(uint seq, ulong[] old, ulong[] now, uint epoch)
         {
             var runs = new List<(int start, int count)>();
             int i = 0;
@@ -154,11 +222,13 @@ namespace RDR2Coop.Net
                 runs.Add((s, last - s + 1));
                 i = last + 1;
             }
-            return Lines(seq, now, runs);
+            return Lines(seq, now, runs, epoch);
         }
 
         /// <summary>One chunk's values as diff lines (a resend after a sum mismatch).</summary>
-        public static List<string> Chunk(uint seq, ulong[] now, int chunk)
+        public static List<string> Chunk(uint seq, ulong[] now, int chunk) => Chunk(seq, now, chunk, 0);
+
+        public static List<string> Chunk(uint seq, ulong[] now, int chunk, uint epoch)
         {
             var runs = new List<(int, int)>();
             int from = chunk * WorldLayout.ChunkSlots, to = Math.Min(WorldLayout.Total, from + WorldLayout.ChunkSlots);
@@ -169,14 +239,14 @@ namespace RDR2Coop.Net
                 if (send && s < 0) s = i;
                 if (!send && s >= 0) { runs.Add((s, i - s)); s = -1; }
             }
-            return Lines(seq, now, runs);
+            return Lines(seq, now, runs, epoch);
         }
 
-        static List<string> Lines(uint seq, ulong[] now, List<(int start, int count)> runs)
+        static List<string> Lines(uint seq, ulong[] now, List<(int start, int count)> runs, uint epoch)
         {
             var lines = new List<string>();
             var sb = new StringBuilder();
-            string head = $"diff {seq}";
+            string head = $"diff {seq}", tail = epoch > 0 ? $" e={epoch}" : "";
             foreach (var r in runs)
             {
                 // split long runs so one item fits a line
@@ -186,22 +256,27 @@ namespace RDR2Coop.Net
                     var bytes = new byte[n * 8];
                     Buffer.BlockCopy(now, (r.start + off) * 8, bytes, 0, bytes.Length);
                     string item = $" {WorldLayout.First + r.start + off}+{n}=" + Convert.ToBase64String(bytes);
-                    if (sb.Length > 0 && sb.Length + item.Length > DiffLineBytes) { lines.Add(head + sb); sb.Clear(); }
+                    if (sb.Length > 0 && sb.Length + item.Length + tail.Length > DiffLineBytes) { lines.Add(head + sb + tail); sb.Clear(); }
                     sb.Append(item);
                 }
             }
-            if (sb.Length > 0) lines.Add(head + sb);
+            if (sb.Length > 0) lines.Add(head + sb + tail);
             return lines;
         }
 
         /// <summary>Applies a diff line to a world (guest-own slots never written). Returns the changed absolute
         /// globals, or null for a malformed line.</summary>
-        public static List<int> Apply(string line, ulong[] world)
+        public static List<int> Apply(string line, ulong[] world) => Apply(line, world, out _);
+
+        public static List<int> Apply(string line, ulong[] world, out uint epoch)
         {
+            epoch = 0;
             var f = line.Split(' ');
             if (f.Length < 2 || f[0] != "diff" || !uint.TryParse(f[1], out _)) return null;
+            int end = f.Length;
+            if (end > 2 && TryParseEpoch(f[end - 1], out uint ep)) { epoch = ep; end--; }
             var changed = new List<int>();
-            for (int k = 2; k < f.Length; k++)
+            for (int k = 2; k < end; k++)
             {
                 int plus = f[k].IndexOf('+'), eq = f[k].IndexOf('=');
                 if (plus <= 0 || eq <= plus) return null;
@@ -221,20 +296,28 @@ namespace RDR2Coop.Net
             return changed;
         }
 
-        public static List<string> Sums(uint seq, ulong[] world)
+        public static List<string> Sums(uint seq, ulong[] world) => Sums(seq, world, 0);
+
+        public static List<string> Sums(uint seq, ulong[] world, uint epoch)
         {
             var sb = new StringBuilder($"sums {seq} 0");   // all 36 sums in one line (36 x 9 chars)
             for (int k = 0; k < WorldLayout.Chunks; k++) sb.Append(' ').Append(WorldLayout.ChunkSum(world, k).ToString("x8"));
+            if (epoch > 0) sb.Append(" e=").Append(epoch);
             return new List<string> { sb.ToString() };
         }
 
         /// <summary>The chunks whose sums differ from ours (a sums line), or null for a malformed line.</summary>
-        public static List<int> Mismatches(string line, ulong[] world)
+        public static List<int> Mismatches(string line, ulong[] world) => Mismatches(line, world, out _);
+
+        public static List<int> Mismatches(string line, ulong[] world, out uint epoch)
         {
+            epoch = 0;
             var f = line.Split(' ');
             if (f.Length < 4 || f[0] != "sums" || !int.TryParse(f[2], out int first) || first < 0) return null;
+            int end = f.Length;
+            if (end > 3 && TryParseEpoch(f[end - 1], out uint ep)) { epoch = ep; end--; }
             var bad = new List<int>();
-            for (int k = 3; k < f.Length; k++)
+            for (int k = 3; k < end; k++)
             {
                 int chunk = first + k - 3;
                 if (chunk >= WorldLayout.Chunks) return null;
@@ -243,6 +326,32 @@ namespace RDR2Coop.Net
             }
             return bad;
         }
+
+        public static string FormatReswap(uint epoch, string reason)
+        {
+            string clean = (reason ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (clean.Length > 64) clean = clean.Substring(0, 64);
+            return clean.Length > 0 ? $"reswap {epoch} {clean}" : $"reswap {epoch}";
+        }
+
+        public static bool TryParseReswap(string text, out uint epoch, out string reason)
+        {
+            epoch = 0;
+            reason = "host world changed";
+            if (text == "reswap") return true;
+            if (string.IsNullOrEmpty(text) || !text.StartsWith("reswap ", StringComparison.Ordinal)) return false;
+            var parts = text.Split(new[] { ' ' }, 3, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && uint.TryParse(parts[1], out uint ep)) epoch = ep;
+            if (parts.Length >= 3 && parts[2].Length > 0) reason = parts[2];
+            return true;
+        }
+
+        internal static bool TryParseEpoch(string token, out uint epoch)
+        {
+            epoch = 0;
+            return token != null && token.StartsWith("e=", StringComparison.Ordinal)
+                   && uint.TryParse(token.Substring(2), NumberStyles.None, CultureInfo.InvariantCulture, out epoch);
+        }
     }
 
     /// <summary>The guest's side of a full transfer: pieces in any order, the missing list, the SHA check.</summary>
@@ -250,6 +359,7 @@ namespace RDR2Coop.Net
     {
         public uint Id { get; private set; }
         public uint Model { get; private set; }
+        public uint Epoch { get; private set; }
         string _sha;
         byte[][] _parts;
 
@@ -257,10 +367,12 @@ namespace RDR2Coop.Net
         public ulong[] Add(string line)
         {
             var f = line.Split(' ');
-            if (f.Length != 7 || f[0] != "full" || !uint.TryParse(f[1], out uint id) || !int.TryParse(f[2], out int part)
+            uint epoch = 0;
+            if (f.Length == 8 && !WorldShare.TryParseEpoch(f[7], out epoch)) return null;
+            if ((f.Length != 7 && f.Length != 8) || f[0] != "full" || !uint.TryParse(f[1], out uint id) || !int.TryParse(f[2], out int part)
                 || !int.TryParse(f[3], out int parts) || parts < 1 || parts > 2000 || part < 0 || part >= parts || f[4].Length != 16
                 || !uint.TryParse(f[5], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint model)) return null;
-            if (_parts == null || id != Id || parts != _parts.Length || f[4] != _sha) { Id = id; _sha = f[4]; Model = model; _parts = new byte[parts][]; }
+            if (_parts == null || id != Id || parts != _parts.Length || f[4] != _sha) { Id = id; _sha = f[4]; Model = model; Epoch = epoch; _parts = new byte[parts][]; }
             try { _parts[part] = Convert.FromBase64String(f[6]); } catch (FormatException) { return null; }
             if (_parts.Any(p => p == null)) return null;
             var packed = _parts.SelectMany(p => p).ToArray();

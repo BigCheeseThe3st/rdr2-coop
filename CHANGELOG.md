@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Shared-world transitions (#106): queue joins, leaves and reswaps with named blockers, F10 status, SettleGate, world bounds clamping (`ClampToWorldBounds`), and world epochs sending `reswap` on host script restarts, chapter, camp or model changes (`SettleGate`, `HostRestarted` and `CatchUpLive` based on IceMunkz's #90).
+
 ## 0.9.1-beta.19 (beta, 8 Dec 2026) - protocol 14
 - Takes back beta.18's "Appear as Arthur or John sticks on your own screen":
   making the game treat a guest as John crashed the mod in a loop, failed
