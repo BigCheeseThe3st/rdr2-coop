@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Guests' games crashed (coreclr.dll access violation, from the game's own code) when an NPC died in the owner's
+  game while its copy here didn't die at once: the copy's health was set to 0 again on every frame. Now the
+  copy is killed once; if it is still alive 1.5 s later it is removed (and not brought back while the owner's
+  stays dead), with a log line saying why it wouldn't die.
+
 ## 0.9.1-beta.19 (beta, 8 Dec 2026) - protocol 14
 - Takes back beta.18's "Appear as Arthur or John sticks on your own screen":
   making the game treat a guest as John crashed the mod in a loop, failed

@@ -169,6 +169,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("copy death: one kill per death, a wait, then the copy goes", CopyDeathRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1898,6 +1899,19 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    static void CopyDeathRules()
+    {
+        Check(CopyDeath.Next(0, 5000) == CopyDeathStep.Kill, "no kill yet: kill");
+        Check(CopyDeath.Next(5000, 5000) == CopyDeathStep.Wait, "killed this tick: wait, no second kill");
+        Check(CopyDeath.Next(5000, 5000 + CopyDeath.DieWithinMs - 1) == CopyDeathStep.Wait, "still within the wait: wait");
+        Check(CopyDeath.Next(5000, 5000 + CopyDeath.DieWithinMs) == CopyDeathStep.Remove, "wait over: remove");
+        // A tick every ~21 ms for 1.5 s: exactly one kill.
+        long first = 0; int kills = 0;
+        for (long t = 1000; t < 1000 + CopyDeath.DieWithinMs; t += 21)
+            if (CopyDeath.Next(first, t) == CopyDeathStep.Kill) { kills++; first = t; }
+        Check(kills == 1, $"one kill per death, got {kills}");
+    }
 
     // ---- update check ----
     static void UpdateVersions()

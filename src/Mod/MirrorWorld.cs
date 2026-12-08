@@ -40,6 +40,7 @@ namespace RDR2Coop.Mod
             public int LassoHolder;                         // the ped we had lasso it (a puppet), for letting go
             public bool LassoSent;                          // we roped it ourselves and the owner was told
             public bool SeenDead;                           // the owner said it's dead
+            public long OwnerDeadKillMs;                    // ... and we killed the copy then (once per death: CopyDeath)
             public int AliveReadings;                       // ... and "alive" this many readings in a row since
             public long TalkSentMs;                         // our last greeting or taunt to it went out then
         }
@@ -146,6 +147,7 @@ namespace RDR2Coop.Mod
         readonly Dictionary<ushort, (int handle, int maxHealth)> _bound = new Dictionary<ushort, (int, int)>();
         readonly Dictionary<ushort, int> _sim = new Dictionary<ushort, int>();
         readonly HashSet<ushort> _released = new HashSet<ushort>();
+        readonly HashSet<ushort> _deadGone = new HashSet<ushort>();   // copies removed because they wouldn't die (CopyDeath)
         readonly HashSet<int> _horseLogged = new HashSet<int>();   // breeds already logged by the guest clear   // our own script-made people (camp, side quests), hidden while we show the owner's world
         static uint _neutralGroup, _hostileGroup;   // the joaat of fixed names: the same for every instance; made on first use, owner or follower
         byte _myId;
@@ -220,6 +222,7 @@ namespace RDR2Coop.Mod
             }
             foreach (var id in _mirrors.Keys.Where(id => !seen.Contains(id)).ToList()) Remove(id);
             _released.RemoveWhere(id => !seen.Contains(id));   // the handback's stream entries stopped coming
+            _deadGone.RemoveWhere(id => !seen.Contains(id));
             SimTick(now);
             TalkScan(now);
 
@@ -327,6 +330,9 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (_taken.Contains(e.Id) || _released.Contains(e.Id) || _sim.ContainsKey(e.Id)) return;
+            // A copy that wouldn't die when the owner's one did was removed: no new one while the owner's stays dead.
+            if (e.Dead && _deadGone.Contains(e.Id)) return;
+            _deadGone.Remove(e.Id);
             if (ServiceHere(e)) { if (_mirrors.ContainsKey(e.Id)) Remove(e.Id); return; }
             if (!_mirrors.TryGetValue(e.Id, out var m) || m.Model != e.Model || !Peds.Exists(m.Ped))
             {
@@ -397,12 +403,32 @@ namespace RDR2Coop.Mod
             if (e.Dead)
             {
                 m.SeenDead = true; m.AliveReadings = 0;
-                if (!deadHere) ENTITY.SET_ENTITY_HEALTH(m.Ped, 0, 0);
+                if (!deadHere)
+                {
+                    // Once per death: health 0 again on every tick while the copy isn't dead yet crashed
+                    // guests' games inside the native (CopyDeath).
+                    switch (CopyDeath.Next(m.OwnerDeadKillMs, now))
+                    {
+                        case CopyDeathStep.Kill:
+                            m.OwnerDeadKillMs = now;
+                            if (ENTITY.GET_ENTITY_HEALTH(m.Ped) > 0) ENTITY.SET_ENTITY_HEALTH(m.Ped, 0, 0);
+                            break;
+                        case CopyDeathStep.Remove:
+                            CoopScript.Log($"copy {e.Id} ({m.Model:X8}) is dead in the owner's game but still alive here {CopyDeath.DieWithinMs} ms " +
+                                $"after its kill (health {ENTITY.GET_ENTITY_HEALTH(m.Ped)}, dying {PED.IS_PED_DEAD_OR_DYING(m.Ped, true)}, " +
+                                $"ragdoll {PED.IS_PED_RAGDOLL(m.Ped)}, on a mount {PED.IS_PED_ON_MOUNT(m.Ped)}, in a vehicle {PED.IS_PED_IN_ANY_VEHICLE(m.Ped, false)}, " +
+                                $"invincible {(e.Flags & (EntityFlags.PlayerHorse | EntityFlags.Protected)) != 0}): removed");
+                            Remove(e.Id);
+                            _deadGone.Add(e.Id);
+                            break;
+                    }
+                }
                 return;
             }
             if (deadHere && m.SeenDead && ++m.AliveReadings < CorpseAliveReadings) return;   // the owner's dead flag flickered: wait for a second reading
             bool ownerRevived = deadHere && m.SeenDead;   // the owner said dead, now says alive: not a death of ours
             m.SeenDead = false;
+            m.OwnerDeadKillMs = 0;
             if (deadHere)
             {
                 if (m.KillSentMs == 0 && KilledByUs(m.Ped)) { m.KillSentMs = now; m.KillPending = true; return; }   // the hit loop tells the owner; the body stays meanwhile
@@ -1302,6 +1328,7 @@ namespace RDR2Coop.Mod
             foreach (var kv in _sim) _link?.SendAction(_ownerId, ActionKind.Return, kv.Key);   // else the owner streams it never again
             _sim.Clear();   // the peds themselves become plain ambient here; the owner's stream re-adopts them
             _released.Clear();
+            _deadGone.Clear();
             _bound.Clear();   // bound peds are handed back by the Remove loop below (Bound, never deleted)
             foreach (var id in _mirrors.Keys.ToList()) Remove(id);
             foreach (var id in _vehicles.Keys.ToList()) RemoveVehicle(id);
