@@ -4013,6 +4013,23 @@ static class NetTests
         Check(found != null && found.Count == 3 && found[0].Key == "ARTHUR" && found[0].Value == 1001 && found[1].Key == "DUTCH" && found[2].Key == "MICAH_BELL", "speaker table decoded");
         Check(DialogueMsg.FindSpeakerTable(new ulong[120], 120, 1001) == null, "empty buffer returns null");
 
+        // Framework-base direct lookup (e.g. odriscolls1 fwBase=4196 -> slot 9506) with dirty upper 32 bits and cleared slot
+        const int odrFw = 4196;
+        int odrBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var odrBuf = new ulong[12000];
+        odrBuf[odrBase] = (0xDEAD0000UL << 32) | 24UL;
+        odrBuf[odrBase + 1 + 0] = (0xBEEF0000UL << 32) | 2001UL; odrBuf[odrBase + 2] = PackAscii("ARTHUR");
+        odrBuf[odrBase + 1 + 4] = 0UL; odrBuf[odrBase + 6] = 0UL; // cleared/empty slot tolerated
+        odrBuf[odrBase + 1 + 8] = (0x12340000UL << 32) | 2002UL; odrBuf[odrBase + 10] = PackAscii("dutch");
+        odrBuf[odrBase + 1 + 12] = 2003UL; odrBuf[odrBase + 14] = PackAscii("micah_be"); odrBuf[odrBase + 15] = PackAscii("ll");
+        odrBuf[odrBase + 97] = 4;
+        var odrFound = DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001, odrFw);
+        Check(odrFound != null && odrFound.Count == 3 && odrFound[0].Key == "ARTHUR" && odrFound[1].Key == "dutch" && odrFound[2].Key == "micah_bell",
+            "direct fwBase+5310 lookup handles dirty upper bits, cleared slots, and lowercase speaker names");
+        var bogus = new ulong[200];
+        bogus[10] = 24; bogus[10 + 97] = 2; bogus[12] = 0x00FF00FFUL; // invalid non-ASCII bytes -> rejected
+        Check(DialogueMsg.FindSpeakerTable(bogus, bogus.Length, 1001) == null, "corrupt table still rejected");
+
         // Dynamic f_1406[i /*41*/].f_22 roots + standalone FrameworkBase table
         Check(MissionDialogueData.FrameworkBase("winter1") == 1553 && MissionDialogueData.FrameworkBase("unknown_script") == -1, "framework base slots");
         const int fwBase = 1553;

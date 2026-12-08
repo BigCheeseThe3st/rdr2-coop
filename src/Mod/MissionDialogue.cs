@@ -17,10 +17,11 @@ namespace RDR2Coop.Mod
         const int MaxSlots = 32768, Piece = 16384, SpeakerScanMs = 1000, RootScanMs = 250, DiagEveryMs = 5000, BlockTimeoutMs = 3000;
 
         // Host state
-        string _hostRoot, _hostMission, _speakerMission, _loggedNoTableMission, _resolvedSide;
+        string _hostRoot, _hostMission, _speakerMission, _loggedNoTableMission, _loggedNoSpeakersMission, _resolvedSide;
         long _hostSentMs, _lastSpeakerScanMs, _lastRootScanMs, _lastDiagMs, _lastScriptScanMs;
         ulong[] _buf;
         uint[] _sideHashes, _campHashes;
+        bool _hostLoggedSpeakers;
         List<KeyValuePair<string, int>> _speakers = new List<KeyValuePair<string, int>>();
         List<string> _dynamicRoots = new List<string>();
 
@@ -29,12 +30,14 @@ namespace RDR2Coop.Mod
         long _pendingAt, _blockWaitSince = -1;
         bool _blockTimedOut;
         string _playingRoot, _loadedBlock;
+        readonly HashSet<string> _boundSpeakers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hostingParty, long now)
         {
             if (!Sync.MissionDialogue || !link.IAmHost || !hostingParty || link.Roster.Count < 2 || MissionProbe.InMissionScene)
             {
                 if (!MissionProbe.InMissionScene) _loggedNoTableMission = null;
+                _lastSpeakerScanMs = 0;
                 SendStop(link, MissionProbe.InMissionScene ? "cutscene started" : "left mission/party");
                 return;
             }
@@ -42,6 +45,7 @@ namespace RDR2Coop.Mod
             if (string.IsNullOrEmpty(mission))
             {
                 _loggedNoTableMission = null;
+                _lastSpeakerScanMs = 0;
                 SendStop(link, "left mission/party");
                 return;
             }
@@ -52,8 +56,11 @@ namespace RDR2Coop.Mod
                 SendStop(link, "mission changed");
                 _hostMission = mission;
                 _speakerMission = null;
+                _loggedNoSpeakersMission = null;
+                _hostLoggedSpeakers = false;
                 _speakers.Clear();
                 _dynamicRoots.Clear();
+                _lastSpeakerScanMs = 0;
                 _lastRootScanMs = 0;
                 _lastDiagMs = 0;
             }
@@ -103,6 +110,11 @@ namespace RDR2Coop.Mod
 
             bool isNew = !string.Equals(active, _hostRoot, StringComparison.Ordinal);
             if (!isNew && now - _hostSentMs < DialogueMsg.ResendEveryMs) return;
+            if ((isNew || !_hostLoggedSpeakers) && _speakers.Count == 0)
+            {
+                _lastSpeakerScanMs = now;
+                RefreshSpeakers(mission);
+            }
 
             int line = Math.Max(0, AUDIO.GET_CURRENT_SCRIPTED_CONVERSATION_LINE(active));
             int me = PLAYER.PLAYER_PED_ID();
@@ -138,8 +150,14 @@ namespace RDR2Coop.Mod
             if (isNew)
             {
                 _hostRoot = active;
+                _hostLoggedSpeakers = msg.Speakers.Count > 0;
                 string spList = msg.Speakers.Count == 0 ? "none" : string.Join(", ", msg.Speakers.Select(s => s.Key));
                 CoopScript.Log($"mission dialogue: host playing {active} ({textBlock}, line {line}, speakers: {spList})");
+            }
+            else if (!_hostLoggedSpeakers && msg.Speakers.Count > 0)
+            {
+                _hostLoggedSpeakers = true;
+                CoopScript.Log($"mission dialogue: host updated speakers for {active}: {string.Join(", ", msg.Speakers.Select(s => s.Key))}");
             }
         }
 
@@ -185,7 +203,8 @@ namespace RDR2Coop.Mod
             for (int at = 0; at < count; at += Piece)
                 if (ScriptMemory.Read(hash, at, _buf, at, Math.Min(Piece, count - at)) <= 0) return;
             int me = PLAYER.PLAYER_PED_ID();
-            var found = DialogueMsg.FindSpeakerTable(_buf, count, me);
+            int fwBase = MissionDialogueData.FrameworkBase(mission);
+            var found = DialogueMsg.FindSpeakerTable(_buf, count, me, fwBase);
             if (found != null && found.Count > 0)
             {
                 bool logNew = !string.Equals(_speakerMission, mission, StringComparison.OrdinalIgnoreCase) || found.Count != _speakers.Count;
@@ -193,7 +212,14 @@ namespace RDR2Coop.Mod
                 _speakerMission = mission;
                 if (logNew) CoopScript.Log($"mission dialogue: {mission} speaker table: {string.Join(", ", found.Select(s => s.Key))}");
             }
-            int fwBase = MissionDialogueData.FrameworkBase(mission);
+            else if (!string.Equals(_loggedNoSpeakersMission, mission, StringComparison.OrdinalIgnoreCase))
+            {
+                _loggedNoSpeakersMission = mission;
+                string directInfo = fwBase >= 0 && fwBase + DialogueMsg.FrameworkSpeakerOffset + 97 < count
+                    ? $"{_buf[fwBase + DialogueMsg.FrameworkSpeakerOffset]}/{_buf[fwBase + DialogueMsg.FrameworkSpeakerOffset + 97]}"
+                    : "n/a";
+                CoopScript.Log($"mission dialogue: {mission} speaker table not found yet (count={count}, size={size}, sp={sp}, fwBase={fwBase}, fwSlot5310={directInfo})");
+            }
             if (fwBase >= 0)
             {
                 var dyn = DialogueMsg.ReadDynamicRoots(_buf, count, fwBase);
@@ -211,6 +237,7 @@ namespace RDR2Coop.Mod
             link.SendNotice(Protocol.Broadcast, NoticeKind.Dialogue, new DialogueMsg { Stop = true, Root = _hostRoot }.Write());
             CoopScript.Log($"mission dialogue: host stopped {_hostRoot} ({why})");
             _hostRoot = null;
+            _hostLoggedSpeakers = false;
             _hostSentMs = 0;
         }
 
@@ -249,6 +276,7 @@ namespace RDR2Coop.Mod
             {
                 CoopScript.Log($"mission dialogue: {_playingRoot} finished locally");
                 _playingRoot = null;
+                _boundSpeakers.Clear();
             }
             if (_pending == null) return;
             if (now - _pendingAt > DialogueMsg.StaleMs)
@@ -258,6 +286,18 @@ namespace RDR2Coop.Mod
             }
             if (string.Equals(_playingRoot, _pending.Root, StringComparison.Ordinal) && AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(_playingRoot))
             {
+                var added = new List<string>();
+                foreach (var sp in _pending.Speakers)
+                {
+                    if (_boundSpeakers.Contains(sp.Key)) continue;
+                    int h = sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value);
+                    if (h == 0 || !Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
+                    AUDIO.ADD_PED_TO_CONVERSATION(_playingRoot, h, sp.Key);
+                    _boundSpeakers.Add(sp.Key);
+                    added.Add(sp.Key);
+                }
+                if (added.Count > 0)
+                    CoopScript.Log($"mission dialogue: bound additional speaker(s) for {_playingRoot}: {string.Join(", ", added)}");
                 _pending = null;
                 return;
             }
@@ -287,6 +327,7 @@ namespace RDR2Coop.Mod
                 AUDIO.STOP_SCRIPTED_CONVERSATION(_playingRoot, true, true);
                 _playingRoot = null;
             }
+            _boundSpeakers.Clear();
 
             bool created = AUDIO.CREATE_NEW_SCRIPTED_CONVERSATION(_pending.Root);
             var bound = new List<string>();
@@ -295,6 +336,7 @@ namespace RDR2Coop.Mod
                 int h = sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value);
                 if (h == 0 || !Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
                 AUDIO.ADD_PED_TO_CONVERSATION(_pending.Root, h, sp.Key);
+                _boundSpeakers.Add(sp.Key);
                 bound.Add(sp.Key);
             }
             AUDIO.START_SCRIPT_CONVERSATION(_pending.Root, true, true, false);
@@ -317,6 +359,7 @@ namespace RDR2Coop.Mod
             if (_playingRoot == null) return;
             string root = _playingRoot;
             _playingRoot = null;
+            _boundSpeakers.Clear();
             AUDIO.STOP_SCRIPTED_CONVERSATION(root, true, true);
             CoopScript.Log($"mission dialogue: stopped {root} ({why})");
         }

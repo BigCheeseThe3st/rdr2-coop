@@ -84,36 +84,60 @@ namespace RDR2Coop.Net
             return sb.ToString();
         }
 
+        public const int FrameworkSpeakerOffset = 5310;
+
+        /// <summary>Reads a [24 /*4*/] + .f_97 speaker table at baseSlot, tolerating individual cleared/unused slots
+        /// while rejecting corrupted headers.</summary>
+        public static List<KeyValuePair<string, int>> ReadSpeakerTableAt(ulong[] buf, int count, int baseSlot, int playerHandle, bool strictHeader, out bool hasPlayer)
+        {
+            hasPlayer = false;
+            if (buf == null || baseSlot < 0) return null;
+            int limit = Math.Min(count, buf.Length);
+            if (baseSlot + 97 >= limit) return null;
+            if (strictHeader ? buf[baseSlot] != 24UL : (uint)buf[baseSlot] != 24u) return null;
+            ulong cntRaw = buf[baseSlot + 97];
+            uint cnt = strictHeader ? (cntRaw <= 24UL ? (uint)cntRaw : 0u) : (uint)cntRaw;
+            if (cnt == 0 || cnt > 24u) return null;
+            int n = (int)cnt;
+            var list = new List<KeyValuePair<string, int>>(n);
+            int bad = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int e = baseSlot + 1 + 4 * i;
+                int ped = (int)(uint)buf[e];
+                string name = ExtractAscii(buf, e + 1, 3);
+                if (name == null) { bad++; continue; }
+                if (name.Length == 0) { if (ped != 0) bad++; continue; }
+                if (!SpeakerToken(name, 23) || !char.IsLetter(name[0])) { bad++; continue; }
+                if (ped > 0)
+                {
+                    if (playerHandle != 0 && ped == playerHandle) hasPlayer = true;
+                    list.Add(new KeyValuePair<string, int>(name, ped));
+                }
+            }
+            if (bad > 2 || list.Count == 0) return null;
+            return list;
+        }
+
         /// <summary>Finds Rockstar's [24 /*4*/] + .f_97 scripted conversation speaker table inside a mission thread buffer.
         /// Each entry at base+1+4*i stores ped handle at +0 and up to 24-byte speaker name at +1..+3.</summary>
-        public static List<KeyValuePair<string, int>> FindSpeakerTable(ulong[] buf, int count, int playerHandle)
+        public static List<KeyValuePair<string, int>> FindSpeakerTable(ulong[] buf, int count, int playerHandle) =>
+            FindSpeakerTable(buf, count, playerHandle, -1);
+
+        public static List<KeyValuePair<string, int>> FindSpeakerTable(ulong[] buf, int count, int playerHandle, int frameworkBase)
         {
             if (buf == null || count < 98) return null;
             int limit = Math.Min(count, buf.Length);
+            if (frameworkBase >= 0)
+            {
+                var direct = ReadSpeakerTableAt(buf, limit, frameworkBase + FrameworkSpeakerOffset, playerHandle, strictHeader: false, out bool directPlayer);
+                if (direct != null && (directPlayer || direct.Count >= 1)) return direct;
+            }
             List<KeyValuePair<string, int>> fallback = null;
             for (int b = 0; b + 97 < limit; b++)
             {
-                if (buf[b] != 24UL) continue;
-                ulong cntRaw = buf[b + 97];
-                if (cntRaw == 0 || cntRaw > 24) continue;
-                int n = (int)cntRaw;
-                var list = new List<KeyValuePair<string, int>>(n);
-                bool ok = true, hasPlayer = false;
-                for (int i = 0; i < n; i++)
-                {
-                    int e = b + 1 + 4 * i;
-                    ulong hRaw = buf[e];
-                    if ((hRaw >> 32) != 0) { ok = false; break; }
-                    int ped = (int)(uint)hRaw;
-                    string name = ExtractAscii(buf, e + 1, 3);
-                    if (string.IsNullOrEmpty(name) || !SpeakerToken(name, 23) || !char.IsLetter(name[0])) { ok = false; break; }
-                    if (ped != 0)
-                    {
-                        if (playerHandle != 0 && ped == playerHandle) hasPlayer = true;
-                        list.Add(new KeyValuePair<string, int>(name, ped));
-                    }
-                }
-                if (!ok || list.Count == 0) continue;
+                var list = ReadSpeakerTableAt(buf, limit, b, playerHandle, strictHeader: true, out bool hasPlayer);
+                if (list == null) continue;
                 if (hasPlayer) return list;
                 if (list.Count >= 2 && fallback == null) fallback = list;
             }
