@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.19 (beta, 8 Dec 2026) - protocol 14
+- Takes back beta.18's "Appear as Arthur or John sticks on your own screen":
+  making the game treat a guest as John crashed the mod in a loop, failed
+  Arthur's missions for that guest over and over, and reset clothes to
+  Arthur's. Appear as works as in beta.17 again (partners see your pick).
+
 ## 0.9.1-beta.18 (beta, 8 Dec 2026) - protocol 14
 - Appear as Arthur or John now sticks on your own screen too: the game treats
   you as that character (it used to switch you back after a second), so you

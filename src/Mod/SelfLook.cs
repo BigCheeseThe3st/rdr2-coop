@@ -106,7 +106,9 @@ namespace RDR2Coop.Mod
             _ownLook = Looks.Capture(me);
             uint gunBefore = Peds.CurrentWeapon(me);
             uint storyBefore = (uint)MissionProbe.GInt(StoryCharacter);
-            bool story = (model == ArthurModel || model == JohnModel) && model != _own;
+            // Off since beta.19: setting the story character (beta.18) crashed guests in a loop and failed Arthur's missions
+            // for a John guest (8 Dec logs: mission state -1 after every switch). shortcut: model-only swap until a safe way is found.
+            bool story = false && (model == ArthurModel || model == JohnModel) && model != _own;
             if (story) SetStory(model);
             PLAYER.SET_PLAYER_MODEL(PLAYER.PLAYER_ID(), model, false);   // the model stays loaded while worn (released in Back): a test, 7 Dec
             int ped = PLAYER.PLAYER_PED_ID();
