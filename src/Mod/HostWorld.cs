@@ -131,7 +131,7 @@ namespace RDR2Coop.Mod
                     if (!Ready()) { CoopScript.Log($"host world: {link.NameOf(from)} asked, but this game's globals don't match the 1491.50 layout"); return; }
                     var live = new ulong[WorldLayout.Total];
                     ReadLive(live);
-                    var pieces = WorldShare.Pieces(++_transfer, WorldShare.Pack(live), (uint)MissionProbe.GInt(Model));
+                    var pieces = WorldShare.Pieces(++_transfer, WorldShare.Pack(live), SelfLook.RealStoryModel);
                     _transfers[from] = (_transfer, pieces);
                     _outgoing[from] = new Queue<string>(pieces);
                     _guests.Add(from);
@@ -232,9 +232,9 @@ namespace RDR2Coop.Mod
                 if (_g != G.Asking || _pending != null) return;   // late resent pieces after the world is complete
                 var w = _asm.Add(text);
                 if (w == null) return;
-                if (_asm.Model != (uint)MissionProbe.GInt(Model))
+                if (_asm.Model != SelfLook.RealStoryModel)
                 {
-                    CoopScript.Log($"host world: the host plays another character ({_asm.Model:X8}, we're {(uint)MissionProbe.GInt(Model):X8}): staying in our own world");
+                    CoopScript.Log($"host world: the host plays another character ({_asm.Model:X8}, we're {SelfLook.RealStoryModel:X8}): staying in our own world");
                     CoopScript.Say($"Co-op: {link.NameOf(from)} plays a different character, so you stay in your own story for now");
                     On = false;
                     if (InHostStory) BeginLeave("the host plays another character"); else { _g = G.Off; _pending = null; }
@@ -574,6 +574,7 @@ namespace RDR2Coop.Mod
             fixed (ulong* d = into) Buffer.MemoryCopy(p, d, 8L * into.Length, 8L * into.Length);
             long* flow = Ptr(FlowLive);
             if (flow != null) for (int i = 0; i < FlowSlots; i++) into[FlowSave - WorldLayout.First + i] = (ulong)flow[i];
+            if (SelfLook.StoryOverride) into[Model - WorldLayout.First] = (ulong)SelfLook.Real79;   // who we really are, not Appear as's pick
         }
 
         static unsafe void CopyFlowToLive()   // after a restore the game copies it itself; harmless to be sure
@@ -588,6 +589,7 @@ namespace RDR2Coop.Mod
             foreach (int g in globals)
             {
                 long v = (long)_world[g - WorldLayout.First];
+                if (g == Model && SelfLook.StoryOverride) { SelfLook.HostWrote79(v); continue; }   // kept as the real one; Appear as's pick stays live
                 p[g - WorldLayout.First] = v;
                 if (flow != null && g >= FlowSave && g < FlowSave + FlowSlots) flow[g - FlowSave] = v;   // the running scripts read the flow here
             }

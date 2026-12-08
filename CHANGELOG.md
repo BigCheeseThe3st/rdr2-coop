@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.18 (beta, 8 Dec 2026) - protocol 14
+- Appear as Arthur or John now sticks on your own screen too: the game treats
+  you as that character (it used to switch you back after a second), so you
+  can play as the real playable John, and use the barber and the tailor as
+  him. Your partners and the host's world still know who you really are. A
+  save made while you're the other character keeps that character in your own
+  save. Not tested in game.
+
 ## 0.9.1-beta.17 (beta, 8 Dec 2026) - protocol 14
 - Shopkeepers, barbers and the townsfolk you meet (the war veteran, Thomas
   Downes...) were invisible to guests, though you could hear them, so guests

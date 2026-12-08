@@ -12,7 +12,43 @@ namespace RDR2Coop.Mod
     {
         static uint _want, _own, _on, _failed;   // _on: the model we're wearing now (0 = our own)
         static Appearance _ownLook;
-        const int StoryCharacter = 79;   // HostWorld's Model global: which story character the game thinks we are (logged only)
+        const int StoryCharacter = 79;   // Global_40.f_39: which story character the game thinks we are
+        const int StoryCharacter2 = 1935632;   // Global_1935630.f_2: set with it by the game's own switch (startup_sp func_90)
+
+        // Arthur or John on ourselves for real (the author, 8 Dec 2026: "that's fine make it happen", knowing a save made
+        // meanwhile keeps the picked character): the game's two "which character" values are set as its own switch does,
+        // else it rebuilds us as our own character a second later (beta.12-15 logs: the value stayed ours). The shared
+        // world never carries the picked one: HostWorld reads and sends RealStoryModel and keeps the host's writes to it
+        // here, so partners' games and the host-world checks see who we really are. Back puts the real values back.
+        const uint ArthurModel = 0x0D7114C9, JohnModel = 0x00B69710;
+        static bool _story;
+        static long _real79;
+        static int _real2;
+        static int _storyResets;
+        public static bool StoryOverride => _story;
+        public static long Real79 => _real79;
+        public static uint RealStoryModel => _story ? (uint)_real79 : (uint)MissionProbe.GInt(StoryCharacter);
+        public static void HostWrote79(long v) => _real79 = v;   // the host's world changed the real one while we wear another
+
+        static unsafe long* G(int global) => (long*)Game.GetGlobalPtr(global).MemoryAddress;
+
+        static unsafe void SetStory(uint model)
+        {
+            long* a = G(StoryCharacter), b = G(StoryCharacter2);
+            if (a == null || b == null) return;
+            if (!_story) { _real79 = *a; _real2 = *(int*)b; _story = true; }
+            *(int*)a = unchecked((int)model);
+            *(int*)b = unchecked((int)model);
+        }
+
+        static unsafe void UnsetStory()
+        {
+            if (!_story) return;
+            _story = false;
+            long* a = G(StoryCharacter), b = G(StoryCharacter2);
+            if (a != null) *a = _real79;
+            if (b != null) *(int*)b = _real2;
+        }
         static long _nextMs, _woreMs;
         static int _quickResets;   // the game put our own model back soon after we wore another
 
@@ -28,6 +64,11 @@ namespace RDR2Coop.Mod
 
         public static void Tick(long now)
         {
+            if (_story && _on != 0 && (uint)MissionProbe.GInt(StoryCharacter) != _on)   // a host-world update or a script set it back
+            {
+                if (_storyResets++ < 5) CoopScript.Log($"appear as: the story character value went back to {(uint)MissionProbe.GInt(StoryCharacter):X8}: {_on:X8} again");
+                SetStory(_on);
+            }
             if (now < _nextMs) return;
             _nextMs = now + 1000;
             int me = PLAYER.PLAYER_PED_ID();
@@ -65,6 +106,8 @@ namespace RDR2Coop.Mod
             _ownLook = Looks.Capture(me);
             uint gunBefore = Peds.CurrentWeapon(me);
             uint storyBefore = (uint)MissionProbe.GInt(StoryCharacter);
+            bool story = (model == ArthurModel || model == JohnModel) && model != _own;
+            if (story) SetStory(model);
             PLAYER.SET_PLAYER_MODEL(PLAYER.PLAYER_ID(), model, false);   // the model stays loaded while worn (released in Back): a test, 7 Dec
             int ped = PLAYER.PLAYER_PED_ID();
             uint took = ENTITY.GET_ENTITY_MODEL(ped);   // logged only: the swap may land a frame later
@@ -76,6 +119,7 @@ namespace RDR2Coop.Mod
             }
             PED._SET_RANDOM_OUTFIT_VARIATION(ped, true);   // a story model has no clothes until given an outfit
             _on = model; _woreMs = now;
+            if (story) CoopScript.Log($"appear as: the game now has us as story character {model:X8} too (was {storyBefore:X8}; put back when we go back)");
             CoopScript.Log($"appear as: we're {model:X8} now (own model {_own:X8}, ped {me} -> {ped} is {took:X8}, {_ownLook.Tags.Count} outfit pieces kept; story character global {storyBefore:X8}; weapon in hand {gunBefore:X8} -> {Peds.CurrentWeapon(ped):X8})");
         }
 
@@ -83,6 +127,7 @@ namespace RDR2Coop.Mod
         {
             uint was = _on;
             _on = 0;
+            UnsetStory();
             if (was != 0) STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(was);
             if (_own == 0 || !Peds.Load(_own)) { CoopScript.Log($"appear as: couldn't load our own model {_own:X8} back ({why})"); return; }
             PLAYER.SET_PLAYER_MODEL(PLAYER.PLAYER_ID(), _own, false);
