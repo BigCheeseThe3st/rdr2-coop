@@ -70,12 +70,32 @@ namespace RDR2Coop.Mod
             Log(off ? "Dead Eye switched off (no one's slow motion)" : "Dead Eye back");
         }
 
+        // Dead Eye started although it's switched off: empty the meter so the game ends it. Not in story missions
+        // (some make the player use Dead Eye and would wait for ever). Logged every 20th time with the meter values.
+        static int _deadEyeEnded, _deadEyeLeft;
+
+        static void EndDeadEye(int me)
+        {
+            if (MissionProbe.StoryMission)
+            {
+                if (_deadEyeLeft++ % 20 == 0) Log($"Dead Eye running in a story mission: left alone ({_deadEyeLeft}x)");
+                return;
+            }
+            float before = PLAYER._GET_PLAYER_DEAD_EYE(me);
+            PLAYER._SPECIAL_ABILITY_DRAIN_BY_AMOUNT(me, before + 100f, 0);
+            if (_deadEyeEnded++ % 20 == 0)
+                Log($"Dead Eye started anyway (no one's slow motion): meter {before:0} -> {PLAYER._GET_PLAYER_DEAD_EYE(me):0} to end it ({_deadEyeEnded}x)");
+        }
+
         public static void Stop() { if (_deadEyeOff) { _deadEyeOff = false; PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), false); } }
 
         static void NoOne(bool quiet)
         {
             DeadEye(true);
+            int me = PLAYER.PLAYER_ID();
+            PLAYER._SPECIAL_ABILITY_SET_DISABLED(me, true);   // every frame: beta.15 logs show Dead Eye running minutes after a single switch-off
             if (quiet) return;
+            if (Game.Player.IsInDeadEye) EndDeadEye(me);
             HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
             MISC.SET_TIME_SCALE(1f);
             float real = MISC.GET_SYSTEM_TIME_STEP(), game = MISC.GET_FRAME_TIME();

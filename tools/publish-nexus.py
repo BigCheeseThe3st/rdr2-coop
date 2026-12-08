@@ -8,6 +8,7 @@
     tools/publish-nexus.py beta --go           a beta of the mod (optional file; the page keeps the stable version)
     tools/publish-nexus.py enrage-patch --go   the enRage patch (optional file)
     NEXUS_VERSION=0.9.0-beta.8 tools/publish-nexus.py beta --go   an earlier built version than VERSION says
+    NEXUS_NOTES=notes.txt tools/publish-nexus.py beta --go       your own notes instead of the version's CHANGELOG entry
 
 For each product: uploads release/upload/<zip> (with its MD5), adds it as the
 next version of the existing Nexus file, and posts that version's entry from
@@ -119,7 +120,7 @@ def publish(product, go):
     zip_path = ROOT / "release/upload" / p["zip"].format(v=version)
     if not zip_path.is_file():
         sys.exit(f"{zip_path} isn't built: run tools/make-release.sh first")
-    notes = changelog_entry(p["changelog"], version)
+    notes = Path(os.environ["NEXUS_NOTES"]).read_text().strip() if os.environ.get("NEXUS_NOTES") else changelog_entry(p["changelog"], version)   # NEXUS_NOTES=<file>: a summary spanning several versions
     name = p["name"]
     enrage = enrage_for(zip_path)   # the enRage version each download works with, in its Files-tab name and changelog
     if enrage:

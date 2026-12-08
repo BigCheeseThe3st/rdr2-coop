@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.16 (beta, 8 Dec 2026) - protocol 14
+- Slow motion "no one's": Dead Eye could still start in some games although
+  it was switched off for the session (players' logs showed it minutes later).
+  The switch-off is now kept on all the time, and if Dead Eye starts anyway
+  outside story missions it ends at once (its meter is emptied). Story missions
+  that need Dead Eye are left alone. Not tested in game.
+
 ## 0.9.1-beta.15 (beta, 7 Dec 2026) - protocol 14
 - Slow motion is everyone's or no one's: F10 > Settings > "Slow motion:
   everyone's". On (as before): when any player's game slows (Dead Eye, the
