@@ -4094,6 +4094,11 @@ static class NetTests
         Check(MissionDialogueData.TextBlock("rcm_sadie11") == "SAD11AU", "rcm_sadie11 -> SAD11AU");
         Check(MissionDialogueData.TextBlock("rcm_mob01") == "MOB01AU", "rcm_mob01 -> MOB01AU");
         Check(MissionDialogueData.TextBlock("rcm_treasure_hunter") == "RETHAUD", "rcm_treasure_hunter -> RETHAUD");
+        Check(MissionDialogueData.TextBlock("rcm_herbalist_camp") == "REHCAUD", "rcm_herbalist_camp -> REHCAUD");
+        var herbRoots = MissionDialogueData.Roots("rcm_herbalist_camp");
+        Check(System.Array.IndexOf(herbRoots, "REHC_RC1_LI") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIB") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIJ") >= 0, "rcm_herbalist_camp roots populated");
         Check(MissionDialogueData.TextBlock("loanshark_catfish") == "LSCATAU", "loanshark_catfish -> LSCATAU");
         Check(MissionDialogueData.TextBlock("coachrobberies_gang1") == "CHRC1A", "coachrobberies_gang1 -> CHRC1A");
         Check(MissionDialogueData.TextBlock("act_caunc_rustling") == "CURUAUD", "act_caunc_rustling -> CURUAUD");
