@@ -26,10 +26,11 @@ namespace RDR2Coop.Mod
         readonly IList<(string label, Action act)> _rows;
         readonly Action _cancel;
         readonly int _readyAt;   // Environment.TickCount from which keys answer it (a notice that must be read first)
+        readonly bool _confirm;
         int _selected;
 
-        PickList(string title, IList<(string, Action)> rows, Action cancel, string hint, int waitMs)
-        { _title = title; _rows = rows; _cancel = cancel; _hint = hint; _readyAt = Environment.TickCount + waitMs; }
+        PickList(string title, IList<(string, Action)> rows, Action cancel, string hint, int waitMs, bool confirm = false)
+        { _title = title; _rows = rows; _cancel = cancel; _hint = hint; _readyAt = Environment.TickCount + waitMs; _confirm = confirm; }
 
         int SecondsLeft => Math.Max(0, (_readyAt - Environment.TickCount + 999) / 1000);
 
@@ -39,6 +40,17 @@ namespace RDR2Coop.Mod
         {
             if (rows == null || rows.Count == 0) return;
             Current = new PickList(title, rows, onCancel, hint, waitMs);
+        }
+
+        /// <summary>Opens a Y/N confirmation prompt backed by PickList (safe from other in-game Y/N handlers).</summary>
+        public static void Confirm(string title, string detail, Action onYes, Action onNo = null, int waitMs = 800)
+        {
+            var rows = new List<(string, Action)>
+            {
+                ("Yes (Y) - confirm", onYes),
+                ("No (N) - cancel", onNo),
+            };
+            Current = new PickList(title, rows, onNo, detail, waitMs, confirm: true);
         }
 
         public static void Close() { Current = null; if (_ask != null) { MISC.CANCEL_ONSCREEN_KEYBOARD(); _ask = null; } }
@@ -58,6 +70,16 @@ namespace RDR2Coop.Mod
                 case Keys.Enter:
                     Current = null;
                     try { p._rows[p._selected].act?.Invoke(); } catch (Exception e) { CoopScript.Log("pick-list: " + e.Message); }
+                    return true;
+                case Keys.Y:
+                    if (!p._confirm) return true;
+                    Current = null;
+                    try { p._rows[0].act?.Invoke(); } catch (Exception e) { CoopScript.Log("pick-list confirm: " + e.Message); }
+                    return true;
+                case Keys.N:
+                    if (!p._confirm) return true;
+                    Current = null;
+                    try { p._rows[1].act?.Invoke(); } catch (Exception e) { CoopScript.Log("pick-list cancel: " + e.Message); }
                     return true;
             }
             return true;   // every other key waits while a list is open

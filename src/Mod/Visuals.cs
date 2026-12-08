@@ -53,6 +53,8 @@ namespace RDR2Coop.Mod
             Cutscenes.On = On(ini, "Cutscenes");
             HostWorld.On = On(ini, "HostWorld");
             HostWorld.SaveFolderSetting = ini.Get("Gameplay", "SaveFolder", "").Trim().Trim('"');
+            Achievements.On = ini.Get("Gameplay", "GuestAchievements", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);
+            Achievements.DryRun = On(ini, "AchievementsDryRun");
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for

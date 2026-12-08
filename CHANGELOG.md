@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Guest story achievements (#104): optional observer + host mirror for story and Strangers achievements while in the host's world (`[Gameplay] GuestAchievements=No`, `AchievementsDryRun=Yes`, pending DryRun awards reviewable in F10 > Session with confirmation, and own-save mission ratings snapshotted and restored on leave/abort/restart).
+
 ## 0.9.1-beta.19 (beta, 8 Dec 2026) - protocol 14
 - Takes back beta.18's "Appear as Arthur or John sticks on your own screen":
   making the game treat a guest as John crashed the mod in a loop, failed

@@ -70,6 +70,8 @@ namespace RDR2Coop.Mod
         public HostWorld(Func<byte, PlayerState?> stateOf) { _stateOf = stateOf; }
 
         public bool InHostStory => _guard != null;
+        public bool Joined => _g == G.Joined;
+        public Action BeforeOwnRestore;
 
         /// <summary>Every frame, connected or not, host or guest.</summary>
         public void Tick(ServerLink link, long now)
@@ -420,6 +422,7 @@ namespace RDR2Coop.Mod
         void BeginLeave(string why)
         {
             if (why != null) CoopScript.Log($"host world: {why}: taking our own story back");
+            if (MissionProbe.GlobalsOk) BeforeOwnRestore?.Invoke();
             _world = null; _reasking = false; _asm.Reset();
             try
             {
@@ -469,6 +472,7 @@ namespace RDR2Coop.Mod
                 }
                 catch (Exception e) { CoopScript.Log("host world: backup failed (" + e.Message + "): not joining"); _pending = null; _g = G.Off; On = false; return; }
             }
+            if (_pendingOwn) BeforeOwnRestore?.Invoke();
             CoopScript.Say(_pendingOwn ? "Co-op: back to your own story..." : $"Co-op: joining {link?.NameOf(_host)}'s story...");
             CAM.DO_SCREEN_FADE_OUT(500);
             MISC._QUEUE_SAVEGAME_OPERATION(1);
@@ -527,6 +531,7 @@ namespace RDR2Coop.Mod
                     {
                         _leftRepeats = 3;   // tell the host a few times (UDP)
                         try { File.Delete(LeaveFile); } catch (Exception) { }
+                        BeforeOwnRestore?.Invoke();
                         if (_guard != null) EndGuard(null);
                         _autosaveAt = now + AutosaveAfterMs;   // the game saves our own story, with what we had in the host's
                         CoopScript.Say("Co-op: back in your own story");

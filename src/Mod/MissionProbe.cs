@@ -152,7 +152,7 @@ namespace RDR2Coop.Mod
         }
 
         // Text stored inline in globals (8-byte slots), as the scripts keep labels.
-        static unsafe string GlobalText(int global, int maxBytes)
+        internal static unsafe string GlobalText(int global, int maxBytes)
         {
             byte* p = (byte*)Game.GetGlobalPtr(global).MemoryAddress;
             if (p == null) return null;
