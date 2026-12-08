@@ -86,17 +86,18 @@ namespace RDR2Coop.Net
 
         public const int FrameworkSpeakerOffset = 5310;
 
-        /// <summary>Reads a [24 /*4*/] + .f_97 speaker table at baseSlot, tolerating individual cleared/unused slots
-        /// while rejecting corrupted headers.</summary>
-        public static List<KeyValuePair<string, int>> ReadSpeakerTableAt(ulong[] buf, int count, int baseSlot, int playerHandle, bool strictHeader, out bool hasPlayer)
+        /// <summary>Reads a [24 /*4*/] + .f_97 speaker table at baseSlot.
+        /// Strict mode (brute-force scan) requires exact 24UL header, clean 32-bit ped handles, and zero bad slots;
+        /// non-strict mode (verified frameworkBase + 5310) tolerates cleared/dirty runtime entries.</summary>
+        public static List<KeyValuePair<string, int>> ReadSpeakerTableAt(ulong[] buf, int count, int baseSlot, int playerHandle, bool strict, out bool hasPlayer)
         {
             hasPlayer = false;
             if (buf == null || baseSlot < 0) return null;
             int limit = Math.Min(count, buf.Length);
             if (baseSlot + 97 >= limit) return null;
-            if (strictHeader ? buf[baseSlot] != 24UL : (uint)buf[baseSlot] != 24u) return null;
+            if (strict ? buf[baseSlot] != 24UL : (uint)buf[baseSlot] != 24u) return null;
             ulong cntRaw = buf[baseSlot + 97];
-            uint cnt = strictHeader ? (cntRaw <= 24UL ? (uint)cntRaw : 0u) : (uint)cntRaw;
+            uint cnt = strict ? (cntRaw <= 24UL ? (uint)cntRaw : 0u) : (uint)cntRaw;
             if (cnt == 0 || cnt > 24u) return null;
             int n = (int)cnt;
             var list = new List<KeyValuePair<string, int>>(n);
@@ -104,18 +105,27 @@ namespace RDR2Coop.Net
             for (int i = 0; i < n; i++)
             {
                 int e = baseSlot + 1 + 4 * i;
-                int ped = (int)(uint)buf[e];
+                ulong hRaw = buf[e];
+                if (strict && (hRaw >> 32) != 0) return null;
+                int ped = (int)(uint)hRaw;
                 string name = ExtractAscii(buf, e + 1, 3);
-                if (name == null) { bad++; continue; }
-                if (name.Length == 0) { if (ped != 0) bad++; continue; }
-                if (!SpeakerToken(name, 23) || !char.IsLetter(name[0])) { bad++; continue; }
+                if (strict)
+                {
+                    if (string.IsNullOrEmpty(name) || !SpeakerToken(name, 23) || !char.IsLetter(name[0])) return null;
+                }
+                else
+                {
+                    if (name == null) { bad++; continue; }
+                    if (name.Length == 0) { if (ped != 0) bad++; continue; }
+                    if (!SpeakerToken(name, 23) || !char.IsLetter(name[0])) { bad++; continue; }
+                }
                 if (ped > 0)
                 {
                     if (playerHandle != 0 && ped == playerHandle) hasPlayer = true;
                     list.Add(new KeyValuePair<string, int>(name, ped));
                 }
             }
-            if (bad > 2 || list.Count == 0) return null;
+            if ((!strict && bad > 2) || list.Count == 0) return null;
             return list;
         }
 
@@ -130,13 +140,13 @@ namespace RDR2Coop.Net
             int limit = Math.Min(count, buf.Length);
             if (frameworkBase >= 0)
             {
-                var direct = ReadSpeakerTableAt(buf, limit, frameworkBase + FrameworkSpeakerOffset, playerHandle, strictHeader: false, out bool directPlayer);
-                if (direct != null && (directPlayer || direct.Count >= 1)) return direct;
+                var direct = ReadSpeakerTableAt(buf, limit, frameworkBase + FrameworkSpeakerOffset, playerHandle, strict: false, out _);
+                if (direct != null) return direct;
             }
             List<KeyValuePair<string, int>> fallback = null;
             for (int b = 0; b + 97 < limit; b++)
             {
-                var list = ReadSpeakerTableAt(buf, limit, b, playerHandle, strictHeader: true, out bool hasPlayer);
+                var list = ReadSpeakerTableAt(buf, limit, b, playerHandle, strict: true, out bool hasPlayer);
                 if (list == null) continue;
                 if (hasPlayer) return list;
                 if (list.Count >= 2 && fallback == null) fallback = list;

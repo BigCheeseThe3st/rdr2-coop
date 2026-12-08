@@ -4026,6 +4026,32 @@ static class NetTests
         var odrFound = DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001, odrFw);
         Check(odrFound != null && odrFound.Count == 3 && odrFound[0].Key == "ARTHUR" && odrFound[1].Key == "dutch" && odrFound[2].Key == "micah_bell",
             "direct fwBase+5310 lookup handles dirty upper bits, cleared slots, and lowercase speaker names");
+        Check(DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001) == null,
+            "brute-force scan rejects table with dirty upper bits and cleared slot");
+
+        // Clean header brute-force scan: still rejects dirty handle upper 32 bits or empty/cleared slot unless read via fwBase+5310
+        int dirtyBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var dirtyHandleBuf = new ulong[12000];
+        dirtyHandleBuf[dirtyBase] = 24UL;
+        dirtyHandleBuf[dirtyBase + 1 + 0] = (1UL << 32) | 2001UL; dirtyHandleBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        dirtyHandleBuf[dirtyBase + 1 + 4] = 2002UL; dirtyHandleBuf[dirtyBase + 6] = PackAscii("DUTCH");
+        dirtyHandleBuf[dirtyBase + 97] = 2;
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects dirty upper 32-bit handle even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001, odrFw) != null,
+            "direct fwBase+5310 still finds table with dirty upper 32-bit handle");
+
+        var clearedSlotBuf = new ulong[12000];
+        clearedSlotBuf[dirtyBase] = 24UL;
+        clearedSlotBuf[dirtyBase + 1 + 0] = 2001UL; clearedSlotBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        clearedSlotBuf[dirtyBase + 1 + 4] = 0UL; clearedSlotBuf[dirtyBase + 6] = 0UL;
+        clearedSlotBuf[dirtyBase + 1 + 8] = 2002UL; clearedSlotBuf[dirtyBase + 10] = PackAscii("DUTCH");
+        clearedSlotBuf[dirtyBase + 97] = 3;
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects cleared/empty slot even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001, odrFw)?.Count == 2,
+            "direct fwBase+5310 still tolerates cleared/empty slot");
+
         var bogus = new ulong[200];
         bogus[10] = 24; bogus[10 + 97] = 2; bogus[12] = 0x00FF00FFUL; // invalid non-ASCII bytes -> rejected
         Check(DialogueMsg.FindSpeakerTable(bogus, bogus.Length, 1001) == null, "corrupt table still rejected");
