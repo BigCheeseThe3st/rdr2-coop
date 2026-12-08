@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.17 (beta, 8 Dec 2026) - protocol 14
+- Shopkeepers, barbers and the townsfolk you meet (the war veteran, Thomas
+  Downes...) were invisible to guests, though you could hear them, so guests
+  couldn't buy, get a haircut or talk to them. Guests now keep their own,
+  visible and usable, and the host's copy of that person isn't shown on top.
+  From a suggestion in #suggestions. Not tested in game.
+- Photo mode pauses everyone, like the pause menu: "<name> is taking a photo".
+- Crash logs: when the game crashed inside the mod, the log was meant to say
+  what the mod was doing ("crash trace:"), but a bug stopped it from ever
+  writing that line. Fixed.
+
 ## 0.9.1-beta.16 (beta, 8 Dec 2026) - protocol 14
 - Slow motion "no one's": Dead Eye could still start in some games although
   it was switched off for the session (players' logs showed it minutes later).

@@ -92,6 +92,53 @@ namespace RDR2Coop.Mod
         readonly Dictionary<uint, long> _loadingSince = new Dictionary<uint, long>();
         long _lastClearMs;
         readonly HashSet<int> _hidden = new HashSet<int>();
+
+        // People we deal with ourselves (a suggestion in #suggestions, 7 Dec 2026, and 4 more players: shopkeepers, barbers and
+        // the townsfolk you meet were invisible to guests but could be heard): their scripts' people stay ours, visible
+        // and usable, and the owner's copy of the same person (same model, close by) isn't spawned on top of them. Logs
+        // 6-7 Dec: av_barber_shaving's u_m_m_valbarber_01, shop_pearson's cs_mrpearson, spd_thomasdowne1's cs_thomasdown...
+        static readonly string[] ServiceScripts =
+        {
+            "shop_bait", "shop_barber", "shop_butcher", "shop_doctor", "shop_dynamic", "shop_fence",
+            "shop_general", "shop_gunsmith", "shop_horse_shop", "shop_horse_shop_sp", "shop_hotel", "shop_market",
+            "shop_newspaper_boy", "shop_pearson", "shop_photo_studio", "shop_post_office", "shop_tailor", "shop_train_station",
+            "shop_trapper", "spd_agnesdowd1", "spd_andershelgerson", "spd_armadillotowncrier", "spd_blandpreacher", "spd_blindmancassidy1",
+            "spd_blindmancassidy_horse_buck", "spd_bummicky1", "spd_bummicky2", "spd_bummicky3", "spd_bummicky4", "spd_bummicky5",
+            "spd_bummicky6", "spd_bummicky7", "spd_chelonianmaster1", "spd_civilwarcommando", "spd_crackpotrobot", "spd_dorotheawicklow1",
+            "spd_dorotheawicklow2", "spd_endlessstrainer1", "spd_eugenicsproponent", "spd_gavin1", "spd_gavin2", "spd_giant",
+            "spd_giant_birds", "spd_grizzledjon1", "spd_joebutler1", "spd_joebutler2", "spd_joebutler3", "spd_joebutler4",
+            "spd_johnmadman", "spd_lillianpowell1", "spd_lillianpowell2", "spd_lillianpowell3", "spd_lillianpowell4", "spd_madscientist",
+            "spd_mayorofstrawberry1", "spd_philosopher1", "spd_poorjoe1", "spd_sheriffoftumbleweed", "spd_soothsayer1", "spd_sunworshipper1",
+            "spd_swampweirdo1", "spd_thomasdowne1", "spd_timothydonahue1", "spd_timothydonahue2", "spd_tinyhermit1", "spd_vampire",
+            "town_secrets_er_daughter", "town_secrets_sd_trelawny", "town_secrets_strawberry", "town_secrets_val_moira", "av_barber_shaving", "av_shopkeeper_restock",
+            "saloon_dining", "saloon_conversations", "bathing", "scarletthorseshop", "vanhorntradingpost", "bigvalleytrapper",
+            "dakotarivertrapper", "roanoketrapper", "talltreestrapper", "generic_shop_ui_events",
+        };
+        static HashSet<uint> _serviceHashes;
+        readonly Dictionary<int, uint> _service = new Dictionary<int, uint>();   // our kept ped -> its model
+        readonly HashSet<uint> _serviceLogged = new HashSet<uint>();
+        const float ServiceSame = 15f;
+
+        static unsafe bool IsService(int h)
+        {
+            if (_serviceHashes == null) _serviceHashes = new HashSet<uint>(ServiceScripts.Select(n => MISC.GET_HASH_KEY(n)));
+            ulong* arg = stackalloc ulong[4];
+            return _serviceHashes.Contains(ENTITY._GET_ENTITY_SCRIPT(h, arg));
+        }
+
+        // The owner's copy would stand on our own shopkeeper / stranger: not spawned (true), and removed if it was.
+        bool ServiceHere(EntityState e)
+        {
+            if (_service.Count == 0) return false;
+            var at = CoopScript.ToGame(e.Position);
+            foreach (var kv in _service)
+                if (kv.Value == e.Model && Peds.Exists(kv.Key) && Peds.Position(kv.Key).DistanceTo(at) < ServiceSame)
+                {
+                    if (_serviceLogged.Add(e.Model)) CoopScript.Log($"service people: the owner's {e.Model:X8} is ours here too (ped {kv.Key}): no copy, ours stays to deal with");
+                    return true;
+                }
+            return false;
+        }
         readonly HashSet<ushort> _taken = new HashSet<ushort>();   // copy horses we got on: ours now, never copied again
         // Migration (bubbles, [Gameplay] EntityMigration): _bound = our own real peds a follower simulates
         // (driven after the follower's stream id); _sim = their peds granted to us (our game simulates them);
@@ -280,6 +327,7 @@ namespace RDR2Coop.Mod
                 return;
             }
             if (_taken.Contains(e.Id) || _released.Contains(e.Id) || _sim.ContainsKey(e.Id)) return;
+            if (ServiceHere(e)) { if (_mirrors.ContainsKey(e.Id)) Remove(e.Id); return; }
             if (!_mirrors.TryGetValue(e.Id, out var m) || m.Model != e.Model || !Peds.Exists(m.Ped))
             {
                 if (m != null) Remove(e.Id);
@@ -947,6 +995,7 @@ namespace RDR2Coop.Mod
             keep.Add(PLAYER._GET_ACTIVE_HORSE_FOR_PLAYER(PLAYER.PLAYER_ID()));
             keep.Add(PED._GET_LAST_MOUNT(me.Handle));
 
+            foreach (int gone in _service.Keys.Where(k => !Peds.Exists(k)).ToList()) _service.Remove(gone);
             var mePos = me.Position;
             int orphans = 0, hid = 0, removedHostile = 0;
             foreach (int h in EntityScan.Peds(new[] { mePos }, ClearRadius))
@@ -975,6 +1024,17 @@ namespace RDR2Coop.Mod
                     if (ENTITY.IS_ENTITY_A_MISSION_ENTITY(h))
                     {
                         if (Sync.OwnMissionsAsGuest || Peds.Ours.Contains(h)) continue;   // never the mod's own peds (wagon drivers, carried bodies, partners' horses)
+                        if (IsService(h))
+                        {
+                            if (!_service.ContainsKey(h))
+                            {
+                                _service[h] = model;
+                                LogOwner(h);
+                                if (_hidden.Remove(h)) { ENTITY.SET_ENTITY_VISIBLE(h, true); ENTITY.SET_ENTITY_COLLISION(h, true, true); ENTITY.FREEZE_ENTITY_POSITION(h, false); }
+                                CoopScript.Log($"service people: kept ours {model:X8} (ped {h}) visible for us to deal with ({_service.Count} kept)");
+                            }
+                            continue;
+                        }
                         // Removed, not hidden: one of ours that fights us or dislikes/hates us (hidden people still shoot and
                         // grab: a hideout's Del Lobos pinned a guest, robbers and ambushers (dislike, 4) the author, invisible,
                         // 31 Oct). The rest stay hidden: removing a horse race's 12 riders made its script put them straight back
@@ -1235,6 +1295,7 @@ namespace RDR2Coop.Mod
 
         public void Clear()
         {
+            _service.Clear();
             ShowHidden();
             _taken.Clear();
             _looks.Clear();

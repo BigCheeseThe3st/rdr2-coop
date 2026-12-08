@@ -1397,13 +1397,14 @@ namespace RDR2Coop.Mod
         // Always on (beta): the tick's last steps, written when a native call crashes. The loader's "Caught fatal
         // unhandled exception: SEHException ... NativeCall ... DoTick" names no step of ours (64 players, 3 Dec).
         internal static readonly StepTrail Steps = new StepTrail(48);
-        static int _crashTraceAt = int.MinValue;
+        static int _crashTraceAt;
+        static bool _crashTraced;   // int.MinValue as "never" overflowed in TickCount - it, so no trace was ever written (8 Dec)
         static void OnFirstChance(object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
         {
             var ex = e.Exception;
             if (!(ex is System.Runtime.InteropServices.SEHException || ex is AccessViolationException)) return;
-            if (Environment.TickCount - _crashTraceAt < 60000) return;   // once a minute
-            _crashTraceAt = Environment.TickCount;
+            if (_crashTraced && Environment.TickCount - _crashTraceAt < 60000) return;   // once a minute
+            _crashTraced = true; _crashTraceAt = Environment.TickCount;
             Log($"crash trace: {ex.GetType().Name} ({ex.Message}); the tick's last steps: {Steps.Last(24)}");
         }
 

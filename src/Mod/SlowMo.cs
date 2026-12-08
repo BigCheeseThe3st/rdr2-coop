@@ -103,11 +103,23 @@ namespace RDR2Coop.Mod
             { _stillSlowLogged++; Log($"no one's slow motion, but ours still runs at x{game / real:0.00}{(Game.Player.IsInDeadEye ? " (Dead Eye)" : "")}"); }
         }
 
-        // A player's "1" while their pause menu is open (every second), "0" when it closes.
+        // A player's "1" while their pause menu is open (every second), "0" when it closes; "1 photo" in photo mode
+        // (a suggestion in #suggestions, 7 Dec 2026: "One pauses, the game should stop for everyone, good for photomode").
+        static readonly System.Collections.Generic.HashSet<byte> _photo = new System.Collections.Generic.HashSet<byte>();
+
         public static void OnPause(byte from, string text, ServerLink link, long now)
         {
             if (!HostPause || from == link.MyId) return;
-            if ((text ?? "").StartsWith("1")) _pausedAt[from] = now; else _pausedAt.Remove(from);
+            if ((text ?? "").StartsWith("1")) { _pausedAt[from] = now; if (text.EndsWith("photo")) _photo.Add(from); else _photo.Remove(from); }
+            else { _pausedAt.Remove(from); _photo.Remove(from); }
+        }
+
+        // Photo mode runs as its own script, the way the pause menu's script checks for it.
+        static uint _photoScript;
+        static bool InPhotoMode()
+        {
+            if (_photoScript == 0) _photoScript = MISC.GET_HASH_KEY("camera_photomode");   // on the game's thread, at first use
+            return SCRIPTS.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(_photoScript) > 0;
         }
 
         public static void Tick(ServerLink link, long now)
@@ -179,11 +191,11 @@ namespace RDR2Coop.Mod
             bool connected = link.State == LinkState.Connected && link.Roster.Count > 1;
             if (connected)
             {
-                bool paused = HUD.IS_PAUSE_MENU_ACTIVE();
+                bool photo = InPhotoMode(), paused = HUD.IS_PAUSE_MENU_ACTIVE() || photo;
                 if (paused && (!_pauseSent || now - _pauseSentAt >= PauseEveryMs))
                 {
-                    if (!_pauseSent) Log("we paused: every player's game pauses");
-                    link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "1");
+                    if (!_pauseSent) Log(photo ? "we're in photo mode: every player's game pauses" : "we paused: every player's game pauses");
+                    link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, photo ? "1 photo" : "1");
                     _pauseSent = true; _pauseSentAt = now;
                 }
                 else if (!paused && _pauseSent) { Log("we're back: every game runs again"); link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0"); _pauseSent = false; }
@@ -195,13 +207,13 @@ namespace RDR2Coop.Mod
                 _pausedAt.Remove(gone.Key);   // no word for 3 s (left, crashed): stops pausing us
                 Log("no word from a pausing player for 3 s");
             }
-            bool pause = connected && _pausedAt.Count > 0 && !HUD.IS_PAUSE_MENU_ACTIVE();
+            bool pause = connected && _pausedAt.Count > 0 && !HUD.IS_PAUSE_MENU_ACTIVE() && !InPhotoMode();
             if (pause)
             {
                 if (!_pausedByHost)
                 {
                     byte who = System.Linq.Enumerable.First(_pausedAt.Keys);
-                    _pauseLine = (who == link.HostId ? "The host" : link.NameOf(who)) + " paused the game";
+                    _pauseLine = (who == link.HostId ? "The host" : link.NameOf(who)) + (_photo.Contains(who) ? " is taking a photo" : " paused the game");
                     Log("a player paused the game: ours pauses too");
                 }
                 _pausedByHost = true;
