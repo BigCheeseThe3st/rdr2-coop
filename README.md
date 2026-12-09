@@ -51,6 +51,10 @@ past Chapter 1 (finish it, or load a save from the start of Chapter 2). A host i
 fine: the mission party (F10 twice) brings friends to them.
 
 ## Server
+**No port forwarding and no dedicated server needed.** Since 0.9.0 friends connect to the host by
+themselves: straight through home routers, or through a relay when a router won't let them
+(`src/Net/ServerLink.cs`). Just host in game (F10 twice, Session tab) and friends join from the Games tab.
+
 The host's game runs it: `RunServer=Yes` in their RDR2Coop.ini (`src/Net/Relay.cs`,
 with UPnP from `src/Net/Upnp.cs`); friends point `Server=` at the host, or find it with
 the in-game server browser (F10 twice): servers on their network answer a broadcast, and
@@ -63,8 +67,9 @@ dependencies; Windows, macOS or Linux): `python3 relay.py --password YOUR-PASSWO
 port 27460 for friends over the internet. See `server/README-SERVER.md` (Windows
 steps, `setup-server.sh` service install, security).
 
-Players who can't host can start a dedicated room from the Discord's #find-a-partner
-(name and password of their choice; it stops after 30 minutes empty). `rooms-server/` is
+Dedicated rooms are a last resort that almost nobody needs since 0.9.0: if joining still fails,
+a player can start one from the Discord's #find-a-partner (name and password of their choice;
+it stops after 15 minutes empty). `rooms-server/` is
 the Discord side (a Cloudflare Worker), `server/rooms/` the helper that runs the rooms.
 
 The first player in hosts (PreferHost=Yes takes over when the host leaves, and gets
