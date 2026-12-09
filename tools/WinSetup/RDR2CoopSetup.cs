@@ -344,17 +344,32 @@ static class Setup
     // ------------------------------------------------------------ finding the game
     static string PickGame()
     {
+        // Always asks: a stale copy or launcher entry on C: used to win silently when it was the only one found.
         var games = FindGames().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (games.Count == 1) return games[0];
-        if (games.Count > 1)
+        if (games.Count > 0)
         {
+            Console.WriteLine("RDR2 found:");
             for (int i = 0; i < games.Count; i++) Console.WriteLine("  " + (i + 1) + ". " + games[i]);
-            if (int.TryParse(Ask("Which one", "1"), out int n) && n >= 1 && n <= games.Count) return games[n - 1];
-            return games[0];
         }
-        string path = Ask("RDR2 not found. Path to the folder with RDR2.exe", "").Trim('"');
-        if (!File.Exists(Path.Combine(path, "RDR2.exe"))) throw new Exception("RDR2.exe isn't in that folder.");
-        return path;
+        else Console.WriteLine("RDR2 not found automatically.");
+        while (true)
+        {
+            string a = Ask(games.Count > 0 ? "Which one? Enter keeps 1, or type (or drag in) another folder with RDR2.exe"
+                                           : "Type (or drag in) the folder with RDR2.exe", games.Count > 0 ? "1" : "");
+            if (int.TryParse(a, out int n) && n >= 1 && n <= games.Count) return games[n - 1];
+            string path = GameFolderFrom(a);
+            if (path != null) return path;
+            Console.WriteLine("  RDR2.exe isn't in \"" + a + "\". Try again (it's the folder you'd open to see RDR2.exe).");
+        }
+    }
+
+    // A typed or dragged-in answer: quotes trimmed; RDR2.exe itself is fine too.
+    static string GameFolderFrom(string a)
+    {
+        a = (a ?? "").Trim().Trim('"').Trim();
+        if (a.Length == 0) return null;
+        if (a.EndsWith("RDR2.exe", StringComparison.OrdinalIgnoreCase)) a = Path.GetDirectoryName(a);
+        try { return File.Exists(Path.Combine(a, "RDR2.exe")) ? Path.GetFullPath(a) : null; } catch (Exception) { return null; }
     }
 
     static IEnumerable<string> FindGames()

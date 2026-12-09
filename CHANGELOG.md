@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.21 (beta, 9 Dec 2026) - protocol 14
+- Installer: always asks which game folder to install to. It used to pick the
+  only copy it found without asking, so a leftover copy (or an old launcher
+  entry) on C: won even when the game is on another drive. Type or drag in
+  any folder with RDR2.exe (or RDR2.exe itself); a wrong folder asks again
+  instead of closing the installer.
+
 ## 0.9.1-beta.20 (beta, 9 Dec 2026) - protocol 14
 - Guests' games could crash in a firefight when an enemy died in the host's
   game: the guest's copy of that enemy was told to die and, in the same
