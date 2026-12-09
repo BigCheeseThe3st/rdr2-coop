@@ -177,6 +177,13 @@ namespace RDR2Coop.Net
 
         static string PostJson(string url, string body, out int status)
         {
+            url = ListAddress.Map(url);
+            try { return PostOnce(url, body, out status); }
+            catch (Exception e) when (!(e is WebException w && w.Response != null) && ListAddress.GiveUp(url, e)) { return PostOnce(ListAddress.Map(url), body, out status); }
+        }
+
+        static string PostOnce(string url, string body, out int status)
+        {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "POST";
             req.ContentType = "application/json";

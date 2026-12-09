@@ -96,9 +96,11 @@ namespace RDR2Coop.Net
         {
             using (var ws = new ClientWebSocket())
             {
-                var url = _listServer.Replace("https://", "wss://").Replace("http://", "ws://") + $"/v1/host?port={_port}&mapped={_mapped}" + (LanIp() is string lan ? "&lan=" + lan : "");
-                ws.ConnectAsync(new Uri(url), CancellationToken.None).Wait(15_000);
-                if (ws.State != WebSocketState.Open) throw new Exception("the room list didn't take our line");
+                var http = ListAddress.Map(_listServer.TrimEnd('/') + $"/v1/host?port={_port}&mapped={_mapped}" + (LanIp() is string lan ? "&lan=" + lan : ""));
+                var url = http.Replace("https://", "wss://").Replace("http://", "ws://");
+                try { ws.ConnectAsync(new Uri(url), CancellationToken.None).Wait(15_000); }
+                catch (Exception e) { ListAddress.GiveUp(http, e); throw; }   // blocked here: the next try uses workers.dev
+                if (ws.State != WebSocketState.Open) { var e = new Exception("the room list didn't take our line"); ListAddress.GiveUp(http, e); throw e; }
                 Waiting = true;
                 _log("rendezvous: waiting for players (no port forwarding needed)");
                 var told = _mapped;

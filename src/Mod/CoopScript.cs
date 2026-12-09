@@ -51,7 +51,7 @@ namespace RDR2Coop.Mod
         const float PuppetRange = 400f;   // further than this: no puppet (the area isn't loaded)
         const ushort MountLookId = 0;     // EntityLook id meaning "the sender's own horse" (NPC ids start at 1)
         // The online room list (list-server/). ListServer= in the ini overrides; "off" turns it off.
-        const string DefaultListServer = "https://rdr2coop-rooms.beese.workers.dev";
+        const string DefaultListServer = ListAddress.Primary;   // workers.dev as the fallback (ListAddress)
 
         readonly Stopwatch _clock = Stopwatch.StartNew();
         readonly Dictionary<byte, Remote> _remotes = new Dictionary<byte, Remote>();
@@ -157,6 +157,7 @@ namespace RDR2Coop.Mod
             string password = ini.Get("Coop", "Password", "");
             bool preferHost = ini.Get("Coop", "PreferHost", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
             string appearAs = ini.Get("Coop", "AppearAs", "");
+            ListAddress.Log = Log;
             string listServer = RoomList.ListServerFrom(ini.Get("Coop", "ListServer", ""), DefaultListServer, out string listNote);
             if (listNote != null) Log(listNote);
             _listServer = listServer;

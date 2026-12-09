@@ -236,6 +236,15 @@ static class NetTests
         Check(RoomList.ParseAddress("example.org:30814", 27460) == ("example.org", 30814), "direct join: address and port");
         Check(RoomList.ParseAddress("1.2.3.4:99999", 27460) == null && RoomList.ParseAddress("", 27460) == null
               && RoomList.ParseAddress("1.2.3.4:abc", 27460) == null, "direct join: typos refused");
+        ListAddress.Reset();
+        string roomsUrl = ListAddress.Primary + "/v1/rooms";
+        Check(ListAddress.Map(roomsUrl) == roomsUrl, "online services: the domain first");
+        Check(!ListAddress.GiveUp("https://example.org/x", new System.Net.WebException("t")), "other addresses never switch");
+        Check(ListAddress.GiveUp(roomsUrl, new System.Net.WebException("timed out")), "no answer from the domain: switch");
+        Check(ListAddress.Map(roomsUrl) == ListAddress.Fallback + "/v1/rooms" && ListAddress.Map(ListAddress.LogsPrimary + "/v1/upload") == ListAddress.LogsPrimary + "/v1/upload",
+              "then workers.dev for the list, logs still on the domain");
+        Check(!ListAddress.GiveUp(ListAddress.Map(roomsUrl), new System.Net.WebException("t")), "the fallback itself never switches again");
+        ListAddress.Reset();
     }
 
     static void EmoteNotices()

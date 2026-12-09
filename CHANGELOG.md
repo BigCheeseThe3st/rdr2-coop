@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.24 (beta, 9 Dec 2026) - protocol 14
+- The mod's online services (game list, joining without port forwarding,
+  the relay, beta logs) now use the mod's own address, list.rdr2coop.com.
+  Some internet providers block the old workers.dev address: their players
+  saw "Online list unavailable: The operation has timed out" and got stuck
+  on "Calling" when joining. If the new address can't be reached either,
+  the mod switches back to the old one for that session by itself.
+- Players on older versions still use the old address and meet the same
+  game list, so everyone can keep playing together while updating.
+- Untested in game.
+
 ## 0.9.1-beta.23 (beta, 9 Dec 2026) - protocol 14
 - The co-op menu's Session tab is a proper start page: Server browser (the
   Games tab), Direct join (type the host's address, then the password),

@@ -166,11 +166,18 @@ namespace RDR2Coop.Net
 
         static List<Room> FetchOnce(string listServer)
         {
-            var req = (HttpWebRequest)WebRequest.Create(listServer.TrimEnd('/') + "/v1/rooms");
-            req.Timeout = req.ReadWriteTimeout = 5000;
-            using (var resp = req.GetResponse())
-            using (var s = resp.GetResponseStream())
-                return ReadRooms(s);
+            string url = ListAddress.Map(listServer.TrimEnd('/') + "/v1/rooms");
+            try { return Get(url); }
+            catch (Exception e) when (!(e is WebException w && w.Response != null) && ListAddress.GiveUp(url, e)) { return Get(ListAddress.Map(url)); }
+
+            List<Room> Get(string u)
+            {
+                var req = (HttpWebRequest)WebRequest.Create(u);
+                req.Timeout = req.ReadWriteTimeout = 5000;
+                using (var resp = req.GetResponse())
+                using (var s = resp.GetResponseStream())
+                    return ReadRooms(s);
+            }
         }
 
         // List (or refresh) a room; null when done (listedAs: the address the
@@ -200,22 +207,27 @@ namespace RDR2Coop.Net
         static string Post(string listServer, string path, Announcement body, out string reply, int timeoutMs = 5000)
         {
             reply = null;
-            var req = (HttpWebRequest)WebRequest.Create(listServer.TrimEnd('/') + path);
-            req.Method = "POST";
-            req.ContentType = "application/json";
-            req.Timeout = req.ReadWriteTimeout = timeoutMs;
-            try
+            string url = ListAddress.Map(listServer.TrimEnd('/') + path);
+            for (int attempt = 0; ; attempt++)
             {
-                using (var s = req.GetRequestStream()) new DataContractJsonSerializer(typeof(Announcement)).WriteObject(s, body);
-                using (var resp = req.GetResponse())
-                using (var r = new StreamReader(resp.GetResponseStream())) reply = r.ReadToEnd();
-                return null;
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = req.ReadWriteTimeout = timeoutMs;
+                try
+                {
+                    using (var s = req.GetRequestStream()) new DataContractJsonSerializer(typeof(Announcement)).WriteObject(s, body);
+                    using (var resp = req.GetResponse())
+                    using (var r = new StreamReader(resp.GetResponseStream())) reply = r.ReadToEnd();
+                    return null;
+                }
+                catch (WebException e) when (e.Response != null)
+                {
+                    using (var r = new StreamReader(e.Response.GetResponseStream())) return ErrorText(r.ReadToEnd());
+                }
+                catch (Exception e) when (attempt == 0 && ListAddress.GiveUp(url, e)) { url = ListAddress.Map(url); }   // the domain is blocked here
+                catch (Exception e) { return Why(e); }
             }
-            catch (WebException e) when (e.Response != null)
-            {
-                using (var r = new StreamReader(e.Response.GetResponseStream())) return ErrorText(r.ReadToEnd());
-            }
-            catch (Exception e) { return Why(e); }
         }
     }
 }

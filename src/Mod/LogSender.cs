@@ -18,7 +18,7 @@ namespace RDR2Coop.Mod
 {
     sealed class LogSender
     {
-        const string Store = "https://rdr2coop-logs.beese.workers.dev/v1/upload";
+        const string Store = ListAddress.LogsPrimary + "/v1/upload";
         readonly string _iniPath, _scripts, _name, _version;
         LogShare.Consent _consent;
         string _install;
@@ -117,6 +117,7 @@ namespace RDR2Coop.Mod
             if (Interlocked.CompareExchange(ref _sending, 1, 0) != 0) return;   // one at a time
             var work = new ThreadStart(() =>
             {
+                string url = null;
                 try
                 {
                     foreach (var (file, kind) in new[] { ("RDR2Coop.log", "mod"), ("RDR2Coop.Host.log", "host"), ("RDR2Coop.Core.log", "core"), (MissionRecorder.FileName, "mission") })
@@ -127,7 +128,8 @@ namespace RDR2Coop.Mod
                         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                         using (var r = new StreamReader(f, Encoding.UTF8)) text = r.ReadToEnd();
                         byte[] body = Encoding.UTF8.GetBytes(LogShare.Scrub(LogShare.Tail(text)));
-                        var req = (HttpWebRequest)WebRequest.Create(Store);
+                        url = ListAddress.Map(Store);
+                        var req = (HttpWebRequest)WebRequest.Create(url);
                         req.Method = "POST"; req.Timeout = req.ReadWriteTimeout = 20000;
                         req.UserAgent = "RDR2Coop/" + _version; req.ContentType = "text/plain; charset=utf-8";
                         req.Headers["x-coop-name"] = Ascii(_name); req.Headers["x-coop-version"] = _version; req.Headers["x-coop-install"] = _install;
@@ -138,7 +140,7 @@ namespace RDR2Coop.Mod
                         _lastResultMs = _clockMs(); _lastResult = "";
                     }
                 }
-                catch (Exception e) { CoopScript.Log("beta logs: upload failed: " + RoomList.Why(e)); _lastResultMs = _clockMs(); _lastResult = RoomList.Why(e); }
+                catch (Exception e) { ListAddress.GiveUp(url, e); CoopScript.Log("beta logs: upload failed: " + RoomList.Why(e)); _lastResultMs = _clockMs(); _lastResult = RoomList.Why(e); }
                 finally { _sending = 0; }
             });
             if (wait) work();
