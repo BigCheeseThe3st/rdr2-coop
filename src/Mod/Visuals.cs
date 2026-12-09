@@ -45,14 +45,19 @@ namespace RDR2Coop.Mod
         public static bool Brawling = true;      // an NPC brawling with a player brawls with them in every game (0.9.0-beta.8.7)
         public static bool Lasso = true;         // lassoed NPCs show on the rope, and a guest's lasso catches the real NPC (0.9.0-beta.8.7)
         public static bool Talk = true;          // greet / antagonize / defuse reach the owner's real NPC (0.9.0-beta.8.7)
+        public static bool MissionDialogue = true;   // outside cutscenes: host mission dialogue + subtitles synced to guests
 
         public static void Load(Ini ini)
         {
             Markers = On(ini, "Markers"); MissionSteps = On(ini, "MissionSteps"); OwnMissionsAsGuest = ini.Get("Gameplay", "OwnMissionsAsGuest", "No").Trim().Equals("Yes", System.StringComparison.OrdinalIgnoreCase); Explosions = On(ini, "Explosions");
             Law = On(ini, "Law"); Doors = On(ini, "Doors"); Trains = On(ini, "Trains"); MiniGames = On(ini, "MiniGames");
             Cutscenes.On = On(ini, "Cutscenes");
+            MissionDialogue = On(ini, "MissionDialogue");
             HostWorld.On = On(ini, "HostWorld");
+            HostWorld.Pull = On(ini, "StoryPull");
             HostWorld.SaveFolderSetting = ini.Get("Gameplay", "SaveFolder", "").Trim().Trim('"');
+            Achievements.On = ini.Get("Gameplay", "GuestAchievements", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);
+            Achievements.DryRun = On(ini, "AchievementsDryRun");
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for

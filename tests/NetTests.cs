@@ -17,6 +17,14 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
+        Run("story pull: Chapter 1 join permission, SetSpawn preserving upper bits, HoldParty and NeedsPlacing", StoryPullRules);
+        Run("mission IPL sync: known Ch.1 table, wire format/parse, diff calculation", MissionIplSync);
+        Run("ch1->ch2 story pull: chapter detection, Horseshoe bounds and post-leave auto-restart rules", Chapter1ToChapter2Tests);
+        Run("guest achievements: baseline after join, ch1->2 across reswap, dry run, retry queue, cheat drop, mirror", GuestAchievements);
+        Run("pending achievements: round trip, restart dedupe, journal skip, no double award, failed gate kept", PendingAchievementsTests);
+        Run("mission rating snapshot: capture, reswap hold, tsv reload, restore changed only, journal rejoin dedupe", MissionRatingSnapshotTests);
+        Run("mission dialogue: notice round trip, speaker table scanner, story text blocks, roots and dynamic f_1406", MissionDialogueTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3992,5 +4000,600 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void HostWorldQueueAndEpochs()
+    {
+        // 1. Transition queue replacement rules & named blockers
+        var q = new HostWorldQueue();
+        q.Request(WorldMoveKind.Join, "session joined", 1000);
+        q.Request(WorldMoveKind.Reswap, "camp moved", 1500);
+        Check(q.Kind == WorldMoveKind.Join, "Reswap during queued Join keeps Join");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000, out bool changed, out bool stuck, out _) && changed && !stuck, "blocked by cutscene");
+        Check(q.SubtitleText("Arthur") == "Co-op: joining Arthur's story after the cutscene", "cutscene subtitle");
+        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (waiting for cutscene)", "F10 status");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs, out changed, out stuck, out _) && !changed && stuck, "3-min stuck logs once");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs + 1000, out _, out stuck, out _) && !stuck, "stuck logs only once per blocker");
+        q.Request(WorldMoveKind.Leave, "host changed", 200000);
+        Check(q.Kind == WorldMoveKind.Leave && q.LastBlocker == WorldBlocker.None, "Leave cancels queued Join");
+        Check(q.Evaluate(WorldBlocker.None, 200100, out _, out _, out _), "ready when unblocked");
+
+        // 2. SettleGate + HostRestarted + CatchUpLive + SafeHostPosition
+        var gate = new SettleGate();
+        Check(gate.IsOpen && gate.Tick(true, 1000) && !gate.IsOpen, "SettleGate closes on busy host");
+        Check(!gate.Tick(false, 2000) && !gate.IsOpen && gate.Tick(false, 2000 + SettleGate.SettleMs) && gate.IsOpen, "SettleGate opens after 3 s calm");
+        Check(StoryPull.HostRestarted(20000, 1000) && !StoryPull.HostRestarted(20000, 18000), "HostRestarted clock detection");
+        Vec3? lastSafe = null;
+        var p1 = StoryPull.SafeHostPosition(new Vec3(10, 20, 30), PoseFlags.None, false, 0, false, ref lastSafe);
+        var p2 = StoryPull.SafeHostPosition(new Vec3(10, 20, 99), PoseFlags.Falling, false, 0, false, ref lastSafe);
+        Check(p1.X == 10 && p2.Z == 30, "SafeHostPosition falls back to last on-foot coord");
+
+        // 3. Epoch wire format + backward compatibility with epoch-less messages (treated as 0)
+        var host = TestWorld(5);
+        host[WorldLayout.Chapter - WorldLayout.First] = 2;
+        host[WorldLayout.Camp - WorldLayout.First] = 1;
+        host[WorldLayout.Model - WorldLayout.First] = 0x0D7114C9;
+        var packed = WorldShare.Pack(host);
+        var piecesWithEpoch = WorldShare.Pieces(9, packed, 0x0D7114C9, 4);
+        var asm = new WorldStateAssembler();
+        ulong[] got = null;
+        foreach (var l in piecesWithEpoch) got = asm.Add(l) ?? got;
+        Check(got != null && asm.Epoch == 4, "assembler parses epoch 4");
+
+        var piecesOld = WorldShare.Pieces(10, packed, 0x0D7114C9);
+        var asmOld = new WorldStateAssembler();
+        ulong[] gotOld = null;
+        foreach (var l in piecesOld) gotOld = asmOld.Add(l) ?? gotOld;
+        Check(gotOld != null && asmOld.Epoch == 0, "epoch-less full defaults to 0");
+
+        var prev = (ulong[])host.Clone();
+        host[12106 - WorldLayout.First + 5] = 77;
+        var diffs = WorldShare.Diff(1, prev, host, 4);
+        var guest = (ulong[])prev.Clone();
+        uint parsedEp = 0;
+        foreach (var d in diffs) Check(WorldShare.Apply(d, guest, out parsedEp) != null && parsedEp == 4, "diff parses epoch 4");
+        var oldGuest = (ulong[])prev.Clone();
+        foreach (var d in WorldShare.Diff(1, prev, host)) Check(WorldShare.Apply(d, oldGuest, out parsedEp) != null && parsedEp == 0, "epoch-less diff defaults to 0");
+
+        var sums = WorldShare.Sums(2, host, 4);
+        Check(WorldShare.Mismatches(sums[0], guest, out parsedEp).Count == 0 && parsedEp == 4, "sums parses epoch 4");
+        Check(WorldShare.Mismatches(WorldShare.Sums(2, host)[0], guest, out parsedEp).Count == 0 && parsedEp == 0, "epoch-less sums defaults to 0");
+
+        Check(WorldShare.TryParseReswap(WorldShare.FormatReswap(5, "chapter changed"), out uint rEp, out string rWhy) && rEp == 5 && rWhy == "chapter changed", "reswap round-trip");
+        Check(WorldShare.TryParseReswap("reswap", out rEp, out _) && rEp == 0, "legacy bare reswap parses as epoch 0");
+
+        Check(StoryPull.CatchUpLive(true, guest, host, 4, 4), "CatchUpLive allows matching camp/chapter/model/epoch");
+        Check(!StoryPull.CatchUpLive(true, guest, host, 4, 5), "CatchUpLive refuses mismatched epoch");
+
+        // 4. SpawnOf + CampAnchor + World bounds clamping (PR #106 safe placement)
+        var ch1Zero = new ulong[WorldLayout.Total];
+        ch1Zero[WorldLayout.Chapter - WorldLayout.First] = 0;
+        ch1Zero[WorldLayout.Camp - WorldLayout.First] = 43;
+        var colter = WorldLayout.SpawnOf(ch1Zero);
+        Check(colter.X < -1300f && colter.Y > 2400f, "SpawnOf(0,0,0) in Ch.1 falls back to Colter");
+        var testW = TestWorld(6);
+        WorldLayout.SetSpawn(testW, -1641.1f, -1359.98f, 83.49f);
+        var epSpawn = WorldLayout.SpawnOf(testW);
+        Check(Math.Abs(epSpawn.X - (-1641.1f)) < 0.01f && Math.Abs(epSpawn.Y - (-1359.98f)) < 0.01f, "SpawnOf returns non-zero dump spawn");
+
+        var gp = new Vec3(-1677f, -1453f, 86f);
+        var clampedCh1 = StoryPull.ClampToWorldBounds(gp, 0, 43, colter, out bool wasClamped);
+        Check(wasClamped && Math.Abs(clampedCh1.X - colter.X) < 0.1f && Math.Abs(clampedCh1.Y - colter.Y) < 0.1f, "Great Plains clamped to Colter in Ch.1");
+        var colterOk = StoryPull.ClampToWorldBounds(new Vec3(-1332f, 2449f, 309f), 0, 43, colter, out bool keptCh1);
+        Check(!keptCh1 && colterOk.Y > 2400f, "Colter coords kept in Ch.1");
+        var guarma = WorldLayout.CampAnchor(4, 22);
+        var clampedMain = StoryPull.ClampToWorldBounds(guarma, 1, 79, WorldLayout.CampAnchor(1, 79), out bool clampGuarmaOut);
+        Check(clampGuarmaOut && clampedMain.Y > -500f, "Guarma coords clamped out of Ch.2 mainland");
+        var clampedGuarma = StoryPull.ClampToWorldBounds(gp, 4, 22, guarma, out bool clampMainOut);
+        Check(clampMainOut && clampedGuarma.Y < -5600f, "mainland coords clamped in Ch.5 Guarma");
+        StoryPull.ClampToWorldBounds(new Vec3(0f, 0f, 0f), 2, 58, WorldLayout.CampAnchor(2, 58), out bool clampZero);
+        Check(clampZero, "origin (0,0,0) clamped to camp anchor");
+    }
+
+    static void StoryPullRules()
+    {
+        Check(StoryPull.CanJoin(true, true, false, null), "clean SP allows join");
+        Check(StoryPull.CanJoin(true, false, false, () => "winter1"), "own story mission allowed when EndsOwnMissions enabled");
+        Check(!StoryPull.CanJoin(true, false, false, () => null), "no story mission name refuses");
+        Check(!StoryPull.CanJoin(true, false, true, () => "winter1"), "keepOwnMissions blocks join");
+        Check(!StoryPull.CanJoin(false, false, false, () => "winter1"), "not calm blocks join");
+
+        var w = TestWorld(6);
+        ulong upper = w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL;
+        WorldLayout.SetSpawn(w, -1916.6f, 1337.1f, 201.1f);
+        Check(WorldLayout.FloatAt(w, WorldLayout.Spawn) == -1916.6f
+              && WorldLayout.FloatAt(w, WorldLayout.Spawn + 1) == 1337.1f
+              && WorldLayout.FloatAt(w, WorldLayout.Spawn + 2) == 201.1f, "x, y, z stored in spawn slots");
+        Check((w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL) == upper, "upper 32 bits preserved");
+        Check(WorldLayout.IsOwn(WorldLayout.Spawn) && WorldLayout.IsOwn(WorldLayout.Spawn + 2) && !WorldLayout.IsOwn(WorldLayout.Camp), "spawn is Own, camp is host's");
+
+        Check(StoryPull.HoldParty(true, false, false, false, false, false, false), "swapping holds party");
+        Check(StoryPull.HoldParty(false, true, false, false, false, false, false), "ending own mission holds party");
+        Check(StoryPull.HoldParty(false, false, true, false, false, false, false), "queued join holds party");
+        Check(StoryPull.HoldParty(false, false, false, true, false, false, false), "prologue intro holds party unconditionally (no timeout)");
+        Check(StoryPull.HoldParty(false, false, false, false, true, false, false), "unjoined own cutscene holds party");
+        Check(StoryPull.HoldParty(false, false, false, false, false, true, false), "post-leave restart holds party");
+        Check(StoryPull.HoldParty(false, false, false, false, false, false, true), "unjoined Ch.1 guest holds party");
+        Check(!StoryPull.HoldParty(false, false, false, false, false, false, false), "Joined guest outside intro allows party");
+        Check(StoryPull.NeedsPlacing(StoryPull.NextToM + 1f) && !StoryPull.NeedsPlacing(5f), "NeedsPlacing threshold");
+
+        Check(StoryPull.InWorldBounds(new Vec3(-565f, 2690f, 319f), 0, 43), "Adler Ranch inside Ch.1 bounds");
+        Check(StoryPull.InWorldBounds(new Vec3(-964f, 670f, 105f), 0, 43), "winter4 train robbery inside Ch.1 bounds");
+
+        Check(StoryPull.IsPrologueIntro(0, "winter1", true, false), "wagon intro blocks join");
+        Check(StoryPull.IsPrologueIntro(0, "winter1", true, true), "WS_COLTER_STAGE_WINTER1_INTRO world state blocks join");
+        Check(StoryPull.IsPrologueIntro(0, "winter1", false, false), "cabin/cutscene before control blocks join");
+        Check(StoryPull.IsPrologueIntro(0, null, true, false), "initial Ch.1 intro state blocks join");
+        Check(!StoryPull.IsPrologueIntro(0, "winter1", false, true), "player control in Colter allows join");
+        Check(!StoryPull.IsPrologueIntro(0, null, false, true), "Colter free roam allows join");
+        Check(!StoryPull.IsPrologueIntro(1, "mudtown1", false, false), "Ch.2 is not prologue intro");
+
+        Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0) && StoryPull.ShouldAutoRestartPostLeave("winter2", 0), "auto-restarts unfinished Ch.1 mission on leave");
+        Check(!StoryPull.ShouldAutoRestartPostLeave(null, 0) && !StoryPull.ShouldAutoRestartPostLeave("", 0) && !StoryPull.ShouldAutoRestartPostLeave("mudtown2", 1), "does not auto-restart outside Ch.1 or clean saves");
+
+        Check(!StoryPull.ShouldFinishPostLeaveRestart(false, true, false, false, true, 3000), "does not unfreeze early while still in prologue intro before cutscene");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(true, true, false, true, true, 3000), "finishes when intro cutscene starts");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, false, true, false, true, 3000), "finishes once Colter player control returns");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, StoryPull.PostLeaveRestartTimeoutMs + 1), "45 s fallback timeout honored");
+
+        Check(StoryPull.ShouldSuppressFlow(true, true, false, false), "suppresses flow normally while guest");
+        Check(StoryPull.ShouldSuppressFlow(true, true, false, true), "Bug B: keeps flow bit 1<<20 held on death while InHostStory");
+        Check(!StoryPull.ShouldSuppressFlow(true, true, true, false), "releases flow hold when restarting own Ch.1 mission");
+        Check(!StoryPull.ShouldSuppressFlow(true, false, false, true), "releases bit 1<<20 on death outside host story");
+        Check(!StoryPull.ShouldSuppressFlow(false, false, false, false), "does not suppress flow when not blocking guest missions");
+
+        Check(!StoryPull.ShouldBlockOwnMissions(false, true, false, true), "does not block own missions while restarting Ch.1 mission behind fade");
+        Check(StoryPull.ShouldBlockOwnMissions(false, true, false, false), "blocks own missions for connected guest outside own restart");
+        Check(StoryPull.ShouldBlockOwnMissions(false, false, true, false), "blocks own missions while in host story");
+        Check(!StoryPull.ShouldBlockOwnMissions(true, true, true, false), "OwnMissionsAsGuest bypasses MissionBlock");
+
+        Check(StoryPull.ShouldBlockOnPrologueIntro(true, false, false), "normal fresh Ch.1 prologue intro blocks join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, true, false), "post-leave Ch.1 restart allows StartAsking to cancel & join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, false, true), "timed-out Ch.1 restart does not stay permanently blocked on Intro");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(false, false, false), "non-intro allows join");
+
+        Check(StoryPull.IgnoreSelfFadeForJoin(true, false), "ignores self-held restart fade so Join can cancel restart");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(true, true), "real mission scene cutscene still blocks Join even if restarting flag was set");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(false, false), "normal screen fade outside restart still blocks Join");
+
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", true) == "winter1", "cancelled Ch.1 restart preserves _postLeaveMission for SaveGuard when winter1 thread hasn't started yet");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", false) == null, "completed or timed-out restart never leaks stale _postLeaveMission into later free-roam join");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard("winter2", "winter1", true) == "winter2", "running own mission wins over _postLeaveMission");
+        Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0), "preserved winter1 in Ch.1 auto-restarts with intro after leaving host");
+    }
+
+    static void MissionIplSync()
+    {
+        Check(MissionIpls.IsKnown(0x13E8A477u), "winter1 Adler Ranch IPL 334010167 in known table");
+        Check(!MissionIpls.IsKnown(MissionIpls.Joaat("WIN1_INTRO_CUTSCENE")), "WIN1_INTRO_CUTSCENE excluded");
+        Check(!MissionIpls.IsKnown(unchecked((uint)-717025835)), "-717025835 intro IPL excluded");
+        Check(!MissionIpls.IsKnown(MissionIpls.Joaat("WEATHERVOL_CHPT1_SNOWSTORM")), "snowstorm volume excluded");
+
+        Check(MissionIpls.FormatNotice(null) == "ipls" && MissionIpls.FormatNotice(new uint[0]) == "ipls", "empty IPLs formats as 'ipls'");
+        Check(MissionIpls.TryParseNotice("ipls", out var empty) && empty.Count == 0, "empty 'ipls' parses cleanly");
+
+        uint deadHorse = MissionIpls.Joaat("DIS_GRZ_00_DEAD_HORSE");
+        string msg = MissionIpls.FormatNotice(new[] { deadHorse, 0x13E8A477u, 0xDEADBEEFu });
+        Check(msg.StartsWith("ipls ") && !msg.Contains("deadbeef"), "unknown IPL filtered out on format");
+        Check(MissionIpls.TryParseNotice(msg, out var parsed) && parsed.Count == 2 && parsed.Contains(0x13E8A477u) && parsed.Contains(deadHorse), "known IPLs round-trip");
+        Check(!MissionIpls.TryParseNotice("ipls nothex", out _) && !MissionIpls.TryParseNotice("other 13e8a477", out _), "malformed IPL notice rejected");
+        Check(MissionIpls.TryParseNotice("ipls 13e8a477 deadbeef", out var filtered) && filtered.Count == 1 && filtered.Contains(0x13E8A477u), "unknown IPL ignored on parse");
+
+        var toReq = new System.Collections.Generic.List<uint>();
+        var toRem = new System.Collections.Generic.List<uint>();
+        MissionIpls.ComputeDiff(new System.Collections.Generic.HashSet<uint> { 0x13E8A477u }, new System.Collections.Generic.HashSet<uint> { deadHorse }, toReq, toRem);
+        Check(toReq.SequenceEqual(new[] { 0x13E8A477u }) && toRem.SequenceEqual(new[] { deadHorse }), "ComputeDiff computes requests and removals");
+    }
+
+    static void Chapter1ToChapter2Tests()
+    {
+        var ch1World = new ulong[WorldLayout.Total];
+        var ch2World = new ulong[WorldLayout.Total];
+        ch1World[WorldLayout.Chapter - WorldLayout.First] = 0UL;
+        ch2World[WorldLayout.Chapter - WorldLayout.First] = 1UL;
+        ch2World[WorldLayout.Camp - WorldLayout.First] = 0UL;
+        Check(WorldLayout.ChapterOf(ch1World) == 0 && WorldLayout.ChapterOf(ch2World) == 1, "ChapterOf distinguishes Ch.1 and Ch.2");
+        var horseshoe = new Vec3(-120f, -35f, 95f);
+        var clamped = StoryPull.ClampToWorldBounds(horseshoe, 1, 0, new Vec3(-100f, -30f, 95f), out bool wasClamped);
+        Check(!wasClamped && Math.Abs(clamped.X - horseshoe.X) < 0.1f, "Horseshoe Overlook position stays unclamped in Ch.2");
+        Check(!StoryPull.ShouldAutoRestartPostLeave("winter1", 1) && StoryPull.ShouldAutoRestartPostLeave("winter1", 0), "post-leave auto-restart triggers only in Ch.1");
+    }
+
+    static void GuestAchievements()
+    {
+        var journal = new AchievementJournal();
+        var tracker = new AchievementTracker(journal);
+        var logs = new System.Collections.Generic.List<string>();
+        var snap = new AchievementSnapshot { Chapter = 1, Camp = 0 };
+        snap.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);   // already completed before joining
+
+        // 1. Not Joined yet (even if swapping or before settle): never baselines or awards.
+        tracker.Step(true, false, 1, false, false, 1000, () => snap, logs.Add);
+        tracker.Step(true, false, 1, false, true, 7000, () => snap, logs.Add);
+        Check(!tracker.HasBaseline && tracker.PendingCount == 0, "no baseline before HostWorld.Joined");
+
+        // 2. Joined + settle waits SettleMs, then captures baseline without awarding old progress.
+        tracker.Step(true, false, 1, true, false, 10000, () => snap, logs.Add);
+        Check(!tracker.HasBaseline, "arms settle timer");
+        tracker.Step(true, false, 1, true, false, 10000 + AchievementTracker.SettleMs - 1, () => snap, logs.Add);
+        Check(!tracker.HasBaseline, "waits full settle time");
+        tracker.Step(true, false, 1, true, false, 10000 + AchievementTracker.SettleMs, () => snap, logs.Add);
+        Check(tracker.HasBaseline && tracker.PendingCount == 0, "baseline taken with zero old awards");
+
+        // 3. Chapter 1 -> 2 across a reswap: baseline preserved while swapping, new chapter detected after settle.
+        tracker.Step(true, false, 1, false, true, 20000, () => snap, logs.Add);
+        Check(tracker.HasBaseline, "baseline preserved during reswap");
+        var snap2 = new AchievementSnapshot { Chapter = 2, Camp = 1 };
+        snap2.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        tracker.Step(true, false, 1, true, false, 21000, () => snap2, logs.Add);
+        Check(tracker.PendingCount == 0, "waits settle after reswap");
+        tracker.Step(true, false, 1, true, false, 21000 + AchievementTracker.SettleMs, () => snap2, logs.Add);
+        Check(tracker.PendingCount == 1, "Ch1->2 across reswap enqueues ACH_CHP2");
+
+        // 4. DryRun isolation: marks DryRun only, keeps real journal clean, real run still awards once.
+        var applied = new System.Collections.Generic.List<string>();
+        tracker.Flush(true, false, true, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 0 && journal.DryRunCount == 1 && journal.AwardedCount == 0, "DryRun does not touch real journal");
+
+        // 5. Pending retry queue: held when missionBlocked=true, awarded once mission ends, never dropped!
+        var snap3 = new AchievementSnapshot { Chapter = 2, Camp = 1, Mary3Done = true };
+        snap3.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        snap3.CompletedRcFinalsIndices.Add(12);
+        tracker.Step(true, false, 1, true, false, 30000, () => snap3, logs.Add);
+        Check(tracker.PendingCount == 2, "Mary3 + RC strand queued");
+        tracker.Flush(true, true, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 0 && tracker.PendingCount == 2, "missionBlocked holds pending intents instead of dropping");
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "held intents flush once mission ends");
+
+        // 6. No double award across duplicate snapshots or repeated Flush calls.
+        tracker.Step(true, false, 1, true, false, 32000, () => snap3, logs.Add);
+        tracker.Flush(true, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2, "no double award");
+
+        // 7. Cheat lock drops queued intents.
+        var snap4 = new AchievementSnapshot { Chapter = 2, Camp = 1, Mary3Done = true, Crackpot3Done = true };
+        snap4.CompletedStoryIndices.Add(AchievementGlobals.StoryIdxWinter2);
+        snap4.CompletedRcFinalsIndices.Add(12);
+        tracker.Step(true, false, 1, true, false, 35000, () => snap4, logs.Add);
+        Check(tracker.PendingCount == 1, "Crackpot3 queued");
+        tracker.Flush(false, false, false, it => { applied.Add(it.EventKey); return AchievementApplyResult.Ok(); }, (it, dry) => { }, logs.Add);
+        Check(applied.Count == 2 && tracker.PendingCount == 0 && journal.AwardedCount == 2, "SP_ACHIEVEMENTS locked drops intent");
+
+        // 8. Mirror message formatting, parsing, and validation + NoticeKind round-trip.
+        string gm = AchievementMirror.FormatGoal("ACH_GOLDRUSH", 1, 7);
+        var gi = AchievementMirror.TryParse(gm);
+        Check(gi != null && gi.Kind == AchievementAwardKind.GoalInt && gi.TargetId == "ACH_GOLDRUSH" && gi.EventKey == "mirror:ACH_GOLDRUSH:7" && gi.Value == 1, "mirror goal parses");
+        string mm = AchievementMirror.FormatMission("WNT2", 5);
+        var mi = AchievementMirror.TryParse(mm);
+        Check(mi != null && mi.Kind == AchievementAwardKind.MissionRating && mi.TargetId == "WNT2" && mi.Value == 5, "mirror mission parses");
+        Check(AchievementMirror.TryParse("ach:v1:goal:BAD_GOAL:1:1") == null, "unknown goal rejected");
+        Check(AchievementMirror.TryParse("ach:v1:goal:ACH_GOLDRUSH:0:1") == null, "non-positive delta rejected");
+        Check(AchievementMirror.TryParse("ach:v1:mission:WNT2:2") == null && AchievementMirror.TryParse("ach:v1:mission:WNT2:6") == null, "rating outside 3..5 rejected");
+        Check(AchievementMirror.TryParse("ach:v1:mission:BAD:4") == null, "unknown mission rejected");
+        var pkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Achievement, Text = gm }, 2);
+        var dec = Protocol.Read(pkt, pkt.Length);
+        Check(dec != null && dec.Notice.Kind == NoticeKind.Achievement && dec.Notice.Text == gm, "Achievement notice round-trips");
+    }
+
+    static void PendingAchievementsTests()
+    {
+        // 1. Round trip (with host context and pipe/tab escaping) + invalid line rejection
+        var journal = new AchievementJournal();
+        var store = new PendingAchievementStore();
+        var utc = new DateTime(2026, 12, 7, 1, 2, 3, DateTimeKind.Utc);
+        var wnt2 = new AchievementIntent { EventKey = "mission:WNT2", Kind = AchievementAwardKind.MissionRating, TargetId = "WNT2", Value = 3, DisplayName = "Just a|Scratch" };
+        var added = store.Add(wnt2, utc, journal, "Host|One", 1, "winter2");
+        Check(added != null && store.Count == 1, "adds WNT2 pending intent");
+        string serialized = added.FormatLine();
+        var parsed = PendingAchievement.TryParseLine(serialized);
+        Check(parsed != null && parsed.EventKey == "mission:WNT2" && parsed.Utc == utc
+              && parsed.Kind == AchievementAwardKind.MissionRating && parsed.TargetId == "WNT2" && parsed.Value == 3
+              && parsed.DisplayName == "Just a Scratch" && parsed.HostName == "Host One" && parsed.HostChapter == 1 && parsed.HostMission == "winter2",
+              "pending line round-trips cleanly");
+        Check(PendingAchievement.TryParseLine("bad\tline") == null && PendingAchievement.TryParseLine("# comment") == null
+              && PendingAchievement.TryParseLine("mission:X\t2026-12-07T00:00:00Z\tMissionRating|X|0|Zero") == null, "malformed pending lines refused");
+
+        // 2. Dedupe in-memory + across restarts + real journal skip
+        Check(store.Add(wnt2, utc, journal) == null && store.Count == 1, "in-memory duplicate ignored");
+        var journal2 = new AchievementJournal();
+        journal2.LoadLines(new[] { AchievementJournal.FormatLine("ach:ACH_CHP1", utc, "GoalInt:ACH_CHP1=1") });
+        var ch1Intent = new AchievementIntent { EventKey = "ach:ACH_CHP1", Kind = AchievementAwardKind.GoalInt, TargetId = "ACH_CHP1", Value = 1, DisplayName = "Back in the Mud" };
+        var ch1Line = new PendingAchievement { EventKey = "ach:ACH_CHP1", Utc = utc, Kind = AchievementAwardKind.GoalInt, TargetId = "ACH_CHP1", Value = 1, DisplayName = "Back in the Mud" }.FormatLine();
+        var store2 = new PendingAchievementStore();
+        Check(store2.Add(ch1Intent, utc, journal2) == null && store2.Count == 0, "Add skips event already in real journal");
+        bool pruned = store2.LoadLines(new[] { ch1Line, serialized, serialized }, journal2);
+        Check(pruned && store2.Count == 1 && store2.Items[0].EventKey == "mission:WNT2", "LoadLines dedupes duplicates and skips events already in real journal");
+        Check(journal2.Has("mission:WNT2", true) && !journal2.Has("mission:WNT2", false), "LoadLines marks DryRun seen across restarts without marking real journal");
+
+        // 3. Closed gates keep pending items untouched without calling apply
+        int calls = 0;
+        var logs = new System.Collections.Generic.List<string>();
+        var r1 = store2.AwardAll(false, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r2 = store2.AwardAll(true, false, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r3 = store2.AwardAll(true, true, true, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        var r4 = store2.AwardAll(true, true, false, true, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, null, null, logs.Add);
+        Check(calls == 0 && store2.Count == 1 && !journal2.Has("mission:WNT2", false)
+              && r1.BlockedReason != null && r2.BlockedReason != null && r3.BlockedReason != null && r4.BlockedReason != null,
+              "every closed gate keeps event pending and invokes apply 0 times");
+
+        // Apply throwing keeps item pending and unrecorded in journal
+        var rErr = store2.AwardAll(true, true, false, false, journal2, i => throw new InvalidOperationException("boom"), null, null, logs.Add);
+        Check(rErr.Failed == 1 && store2.Count == 1 && !journal2.Has("mission:WNT2", false), "exception keeps item pending");
+
+        // 4. Successful award moves to real journal and second press / reload cannot award twice
+        int journalWrites = 0, pendingSaves = 0;
+        logs.Clear();
+        var okRes = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok("rating 0->3"); }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        Check(okRes.Awarded == 1 && calls == 1 && journalWrites == 1 && pendingSaves == 1 && store2.Count == 0 && journal2.Has("mission:WNT2", false),
+              "successful award records journal and empties pending");
+        Check(logs.Any(l => l.Contains("achievements: pending award WNT2 (Just a Scratch) awarded")), "exact audit log emitted");
+
+        var secondPress = store2.AwardAll(true, true, false, false, journal2, i => { calls++; return AchievementApplyResult.Ok(); }, _ => journalWrites++, () => pendingSaves++, logs.Add);
+        Check(secondPress.Awarded == 0 && calls == 1 && journalWrites == 1, "second press cannot award twice");
+
+        var reloaded = new PendingAchievementStore();
+        reloaded.LoadLines(new[] { serialized }, journal2);
+        Check(reloaded.Count == 0, "reloading old pending line after award still finds 0 items");
+    }
+
+    static void MissionRatingSnapshotTests()
+    {
+        // 1. Capture reads all 5 MilestoneMissions and holds across reswaps without overwriting
+        var ratings = new System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["WNT2"] = 0, ["DST5"] = 3, ["FIN1"] = 0, ["BE22"] = 0, ["FIN2"] = 4
+        };
+        var snap = new MissionRatingSnapshot();
+        Check(snap.Capture(gxt => ratings[gxt]) && snap.HasSnapshot && snap.Count == AchievementMirror.MilestoneMissions.Length,
+              "captures all milestone ratings");
+        ratings["WNT2"] = 5;
+        Check(!snap.Capture(gxt => ratings[gxt]) && snap.TryGet("WNT2", out int savedWnt2) && savedWnt2 == 0,
+              "second capture (e.g. reswap) does not overwrite active snapshot");
+
+        // 2. TSV round-trip + malformed/unknown/out-of-range filtering (crash recovery)
+        var tsvLines = snap.FormatAllLines();
+        Check(tsvLines.Count == AchievementMirror.MilestoneMissions.Length, "formats one TSV line per mission");
+        var badAndGood = new System.Collections.Generic.List<string>(tsvLines)
+        {
+            "", "# comment", "BADLINE", "UNKNOWN\t4", "WNT2\t9", "DST5\t-1", "FIN1\tabc"
+        };
+        var loaded = new MissionRatingSnapshot();
+        Check(loaded.LoadLines(badAndGood) && loaded.Count == AchievementMirror.MilestoneMissions.Length
+              && loaded.TryGet("WNT2", out int lw) && lw == 0
+              && loaded.TryGet("DST5", out int ld) && ld == 3
+              && loaded.TryGet("FIN2", out int lf) && lf == 4,
+              "loads valid TSV entries and ignores malformed/unknown/out-of-range rows");
+
+        // 3. Restore writes back only changed ratings, reads back to verify, emits exact log format, and clears snapshot
+        ratings["WNT2"] = 5;
+        ratings["DST5"] = 4;
+        var writes = new System.Collections.Generic.List<(string Gxt, int Val)>();
+        var logs = new System.Collections.Generic.List<string>();
+        var restoreRes = loaded.Restore(gxt => ratings[gxt], (gxt, v) => { ratings[gxt] = v; writes.Add((gxt, v)); }, logs.Add);
+        Check(restoreRes.Restored == 2 && restoreRes.Failed == 0 && restoreRes.AllClean && !loaded.HasSnapshot
+              && writes.Count == 2 && ratings["WNT2"] == 0 && ratings["DST5"] == 3,
+              "restores only changed mission ratings and clears snapshot");
+        Check(logs.Contains("achievements: restored own mission rating WNT2 5 -> 0")
+              && logs.Contains("achievements: restored own mission rating DST5 4 -> 3")
+              && logs.Contains("achievements: restored 2 own mission rating(s)"),
+              "emits exact restore and count log lines");
+
+        // 4. Failed restore (engine refuses to lower WNT2): logs failure, keeps only failed entry for startup retry
+        var partial = new MissionRatingSnapshot();
+        ratings["WNT2"] = 0; ratings["DST5"] = 3;
+        partial.Capture(gxt => ratings[gxt]);
+        ratings["WNT2"] = 5;
+        ratings["DST5"] = 4;
+        writes.Clear();
+        logs.Clear();
+        var partialRes = partial.Restore(
+            gxt => ratings[gxt],
+            (gxt, v) => { writes.Add((gxt, v)); if (gxt != "WNT2") ratings[gxt] = v; },
+            logs.Add);
+        Check(partialRes.Restored == 1 && partialRes.Failed == 1 && !partialRes.AllClean
+              && partial.HasSnapshot && partial.Count == 1
+              && partial.TryGet("WNT2", out int failedWnt2) && failedWnt2 == 0,
+              "failed restore keeps only failed entry in snapshot");
+        Check(logs.Contains("achievements: restored own mission rating DST5 4 -> 3")
+              && logs.Contains("achievements: couldn't restore own mission rating WNT2: still 5 (wanted 0)")
+              && logs.Contains("achievements: mission rating restore incomplete (1 restored, 1 failed; kept 1 in snapshot for retry)"),
+              "failed restore logs exact mismatch and retry count");
+        var retainedLines = partial.FormatAllLines();
+        Check(retainedLines.Count == 1 && retainedLines[0] == "WNT2\t0", "retained TSV keeps only WNT2=0 for startup recovery");
+        var retried = new MissionRatingSnapshot();
+        Check(retried.LoadLines(retainedLines) && retried.Count == 1, "reloaded failed snapshot has WNT2=0");
+        var retryRes = retried.Restore(gxt => ratings[gxt], (gxt, v) => ratings[gxt] = v, logs.Add);
+        Check(retryRes.Restored == 1 && retryRes.Failed == 0 && retryRes.AllClean && !retried.HasSnapshot && ratings["WNT2"] == 0,
+              "startup recovery retry clears remaining failed entry when write succeeds");
+
+        // 5. Restore with 0 changes performs 0 writes and logs 0 count
+        var clean = new MissionRatingSnapshot();
+        clean.Capture(gxt => ratings[gxt]);
+        writes.Clear();
+        logs.Clear();
+        var zero = clean.Restore(gxt => ratings[gxt], (gxt, v) => writes.Add((gxt, v)), logs.Add);
+        Check(zero.Restored == 0 && zero.Failed == 0 && zero.AllClean && writes.Count == 0 && !clean.HasSnapshot
+              && logs.Contains("achievements: own mission ratings unchanged (0 restored)"),
+              "unchanged restore writes 0 times and clears snapshot");
+
+        // 6. Exception during write keeps snapshot intact so caller won't delete disk backup
+        var keepOnErr = new MissionRatingSnapshot();
+        keepOnErr.Capture(gxt => ratings[gxt]);
+        ratings["WNT2"] = 5;
+        bool threw = false;
+        try { keepOnErr.Restore(gxt => ratings[gxt], (gxt, v) => throw new InvalidOperationException("io"), logs.Add); }
+        catch (InvalidOperationException) { threw = true; }
+        Check(threw && keepOnErr.HasSnapshot, "exception preserves snapshot for retry");
+
+        // 6. Real mode Flush logs awarded + detail, and journal blocks duplicate on rejoin and after restart
+        var realJournal = new AchievementJournal();
+        var tracker = new AchievementTracker(realJournal);
+        var journalLines = new System.Collections.Generic.List<string>();
+        logs.Clear();
+        var wnt2Intent = AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5));
+        tracker.Enqueue(wnt2Intent);
+        int applyCount = 0;
+        tracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok("rating 0->5"); },
+            (it, dry) => { if (!dry) journalLines.Add(AchievementJournal.FormatLine(it.EventKey, DateTime.UtcNow, $"{it.Kind}:{it.TargetId}={it.Value}")); },
+            logs.Add);
+        Check(applyCount == 1 && journalLines.Count == 1 && realJournal.Has("mission:WNT2", false)
+              && logs.Contains("achievements: awarded WNT2 (Just a Scratch) [rating 0->5]"),
+              "real flush logs awarded with result and appends journal");
+
+        // Rejoin in same session
+        tracker.Reset();
+        tracker.Enqueue(AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5)));
+        logs.Clear();
+        tracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok(); },
+            (it, dry) => journalLines.Add("should-not-append"),
+            logs.Add);
+        Check(applyCount == 1 && logs.Contains("achievements: skipped WNT2 (already in journal)"),
+              "rejoin in same session blocked by journal");
+
+        // Restart from saved journal TSV
+        var restartedJournal = new AchievementJournal();
+        restartedJournal.LoadLines(journalLines);
+        var restartedTracker = new AchievementTracker(restartedJournal);
+        restartedTracker.Enqueue(AchievementMirror.TryParse(AchievementMirror.FormatMission("WNT2", 5)));
+        logs.Clear();
+        restartedTracker.Flush(true, false, false,
+            it => { applyCount++; return AchievementApplyResult.Ok(); },
+            (it, dry) => journalLines.Add("should-not-append"),
+            logs.Add);
+        Check(applyCount == 1 && journalLines.Count == 1 && logs.Contains("achievements: skipped WNT2 (already in journal)"),
+              "restart with loaded journal blocks second award");
+    }
+
+    static void MissionDialogueTests()
+    {
+        var m = new DialogueMsg { Root = "WNT1_APPROACH", TextBlock = "WNT1AUD", Line = 2 };
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", CutsceneMsg.Host));
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("DUTCH", 41));
+        var wire = m.Write();
+        var r = DialogueMsg.Read(wire + "\nspk bad;name 5\nspk X 0\nspk Y abc\njunk");
+        Check(r != null && !r.Stop && r.Root == "WNT1_APPROACH" && r.TextBlock == "WNT1AUD" && r.Line == 2, "play header round-trips");
+        Check(r.Speakers.Count == 2 && r.Speakers[0].Key == "ARTHUR" && r.Speakers[0].Value == CutsceneMsg.Host && r.Speakers[1].Key == "DUTCH" && r.Speakers[1].Value == 41, "speakers parsed, bad lines dropped");
+
+        var stop = DialogueMsg.Read(new DialogueMsg { Stop = true, Root = "WNT1_APPROACH" }.Write());
+        Check(stop != null && stop.Stop && stop.Root == "WNT1_APPROACH", "stop notice round-trips");
+        Check(DialogueMsg.Read("play WNT1 AUD WNT1AUD 1") == null && DialogueMsg.Read("play bad;root WNT1AUD 0") == null && DialogueMsg.Read("play WNT1_A WNT1AUD -1") == null, "malformed dialogue rejected");
+
+        var npkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Dialogue, Text = wire }, 4);
+        var ndec = Protocol.Read(npkt, npkt.Length);
+        Check(ndec != null && ndec.Notice.Kind == NoticeKind.Dialogue && ndec.Notice.Text == wire, "NoticeKind.Dialogue round-trips");
+
+        // Synthetic [24 /*4*/] + .f_97 speaker table in ScriptMemory layout
+        ulong PackAscii(string s)
+        {
+            ulong v = 0;
+            for (int i = 0; i < s.Length && i < 8; i++) v |= ((ulong)(byte)s[i]) << (8 * i);
+            return v;
+        }
+        var mem = new ulong[200];
+        int b = 40;
+        mem[b] = 24;
+        mem[b + 1 + 0] = 1001; mem[b + 2] = PackAscii("ARTHUR");
+        mem[b + 1 + 4] = 1002; mem[b + 6] = PackAscii("DUTCH");
+        mem[b + 1 + 8] = 1003; mem[b + 10] = PackAscii("MICAH_BE"); mem[b + 11] = PackAscii("LL");
+        mem[b + 97] = 3;
+        var found = DialogueMsg.FindSpeakerTable(mem, mem.Length, 1001);
+        Check(found != null && found.Count == 3 && found[0].Key == "ARTHUR" && found[0].Value == 1001 && found[1].Key == "DUTCH" && found[2].Key == "MICAH_BELL", "speaker table decoded");
+        Check(DialogueMsg.FindSpeakerTable(new ulong[120], 120, 1001) == null, "empty buffer returns null");
+
+        // Framework-base direct lookup (e.g. odriscolls1 fwBase=4196 -> slot 9506) with dirty upper 32 bits and cleared slot
+        const int odrFw = 4196;
+        int odrBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var odrBuf = new ulong[12000];
+        odrBuf[odrBase] = (0xDEAD0000UL << 32) | 24UL;
+        odrBuf[odrBase + 1 + 0] = (0xBEEF0000UL << 32) | 2001UL; odrBuf[odrBase + 2] = PackAscii("ARTHUR");
+        odrBuf[odrBase + 1 + 4] = 0UL; odrBuf[odrBase + 6] = 0UL; // cleared/empty slot tolerated
+        odrBuf[odrBase + 1 + 8] = (0x12340000UL << 32) | 2002UL; odrBuf[odrBase + 10] = PackAscii("dutch");
+        odrBuf[odrBase + 1 + 12] = 2003UL; odrBuf[odrBase + 14] = PackAscii("micah_be"); odrBuf[odrBase + 15] = PackAscii("ll");
+        odrBuf[odrBase + 97] = 4;
+        var odrFound = DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001, odrFw);
+        Check(odrFound != null && odrFound.Count == 3 && odrFound[0].Key == "ARTHUR" && odrFound[1].Key == "dutch" && odrFound[2].Key == "micah_bell",
+            "direct fwBase+5310 lookup handles dirty upper bits, cleared slots, and lowercase speaker names");
+        Check(DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001) == null,
+            "brute-force scan rejects table with dirty upper bits and cleared slot");
+
+        // Clean header brute-force scan: still rejects dirty handle upper 32 bits or empty/cleared slot unless read via fwBase+5310
+        int dirtyBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var dirtyHandleBuf = new ulong[12000];
+        dirtyHandleBuf[dirtyBase] = 24UL;
+        dirtyHandleBuf[dirtyBase + 1 + 0] = (1UL << 32) | 2001UL; dirtyHandleBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        dirtyHandleBuf[dirtyBase + 1 + 4] = 2002UL; dirtyHandleBuf[dirtyBase + 6] = PackAscii("DUTCH");
+        dirtyHandleBuf[dirtyBase + 97] = 2;
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects dirty upper 32-bit handle even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001, odrFw) != null,
+            "direct fwBase+5310 still finds table with dirty upper 32-bit handle");
+
+        var clearedSlotBuf = new ulong[12000];
+        clearedSlotBuf[dirtyBase] = 24UL;
+        clearedSlotBuf[dirtyBase + 1 + 0] = 2001UL; clearedSlotBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        clearedSlotBuf[dirtyBase + 1 + 4] = 0UL; clearedSlotBuf[dirtyBase + 6] = 0UL;
+        clearedSlotBuf[dirtyBase + 1 + 8] = 2002UL; clearedSlotBuf[dirtyBase + 10] = PackAscii("DUTCH");
+        clearedSlotBuf[dirtyBase + 97] = 3;
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects cleared/empty slot even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001, odrFw)?.Count == 2,
+            "direct fwBase+5310 still tolerates cleared/empty slot");
+
+        var bogus = new ulong[200];
+        bogus[10] = 24; bogus[10 + 97] = 2; bogus[12] = 0x00FF00FFUL; // invalid non-ASCII bytes -> rejected
+        Check(DialogueMsg.FindSpeakerTable(bogus, bogus.Length, 1001) == null, "corrupt table still rejected");
+
+        // Dynamic f_1406[i /*41*/].f_22 roots + standalone FrameworkBase table
+        Check(MissionDialogueData.FrameworkBase("winter1") == 1553 && MissionDialogueData.FrameworkBase("unknown_script") == -1, "framework base slots");
+        const int fwBase = 1553;
+        var dynBuf = new ulong[4096];
+        int arrSlot = fwBase + 1406;
+        dynBuf[arrSlot] = 3UL;
+        void WriteAt(int slot, string text)
+        {
+            for (int i = 0; i <= text.Length; i++)
+            {
+                byte c = i < text.Length ? (byte)text[i] : (byte)0;
+                dynBuf[slot + i / 8] |= (ulong)c << (8 * (i % 8));
+            }
+        }
+        WriteAt(arrSlot + 1 + 41 * 0 + 22, "WNT1_TALK");
+        WriteAt(arrSlot + 1 + 41 * 1 + 22, "WNT1_BANT");
+        WriteAt(arrSlot + 1 + 41 * 2 + 22, "WNT1_TALK");
+        var dynRoots = DialogueMsg.ReadDynamicRoots(dynBuf, dynBuf.Length, fwBase);
+        Check(dynRoots.Count == 2 && dynRoots[0] == "WNT1_TALK" && dynRoots[1] == "WNT1_BANT", "ReadDynamicRoots reads f_1406[i].f_22 cleanly");
+        Check(DialogueMsg.ReadDynamicRoots(dynBuf, 100, fwBase).Count == 0, "short buffer returns empty safely");
+
+        // Extracted 1491.50 dialogue tables
+        Check(MissionDialogueData.TextBlock("winter1") == "WNT1AUD", "winter1 -> WNT1AUD");
+        Check(MissionDialogueData.TextBlock("mudtown3") == "MUD3AUD", "mudtown3 -> MUD3AUD");
+        Check(MissionDialogueData.TextBlock("unknown_script") == null && MissionDialogueData.Roots("unknown_script").Length == 0, "unknown mission empty");
+        var w1 = MissionDialogueData.Roots("winter1");
+        var m3 = MissionDialogueData.Roots("mudtown3");
+        Check(System.Array.IndexOf(w1, "WNT1_APPROACH") >= 0 && System.Array.IndexOf(w1, "WNT1_AMBUSH") >= 0, "winter1 roots present");
+        Check(m3.Length > 20, "mudtown3 roots populated");
+
+        // Extended RCM, side-mission, companion-activity and camp dialogue coverage
+        Check(MissionDialogueData.TextBlock("rcm_pearson1") == "PRSNAUD", "rcm_pearson1 -> PRSNAUD");
+        var p1 = MissionDialogueData.Roots("rcm_pearson1");
+        Check(System.Array.IndexOf(p1, "RPRSN_SET") >= 0 && System.Array.IndexOf(p1, "RPRSN_RIDEOUT") >= 0, "rcm_pearson1 roots populated");
+        Check(MissionDialogueData.TextBlock("rcm_dutch11") == "DTC1AUD", "rcm_dutch11 -> DTC1AUD");
+        Check(MissionDialogueData.TextBlock("rcm_sadie11") == "SAD11AU", "rcm_sadie11 -> SAD11AU");
+        Check(MissionDialogueData.TextBlock("rcm_mob01") == "MOB01AU", "rcm_mob01 -> MOB01AU");
+        Check(MissionDialogueData.TextBlock("rcm_treasure_hunter") == "RETHAUD", "rcm_treasure_hunter -> RETHAUD");
+        Check(MissionDialogueData.TextBlock("rcm_herbalist_camp") == "REHCAUD", "rcm_herbalist_camp -> REHCAUD");
+        var herbRoots = MissionDialogueData.Roots("rcm_herbalist_camp");
+        Check(System.Array.IndexOf(herbRoots, "REHC_RC1_LI") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIB") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIJ") >= 0, "rcm_herbalist_camp roots populated");
+        Check(MissionDialogueData.TextBlock("loanshark_catfish") == "LSCATAU", "loanshark_catfish -> LSCATAU");
+        Check(MissionDialogueData.TextBlock("coachrobberies_gang1") == "CHRC1A", "coachrobberies_gang1 -> CHRC1A");
+        Check(MissionDialogueData.TextBlock("act_caunc_rustling") == "CURUAUD", "act_caunc_rustling -> CURUAUD");
+        Check(MissionDialogueData.TextBlock("camp_horseshoeoverlook") == "CPGENAU", "camp_horseshoeoverlook -> CPGENAU");
+        Check(System.Array.IndexOf(MissionDialogueData.SideScripts, "act_bankrobbery01") >= 0 && MissionDialogueData.TextBlock("act_bankrobbery01") == null,
+            "datafile-driven companion activity tracked in SideScripts with null table");
     }
 }

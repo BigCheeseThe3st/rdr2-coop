@@ -3,6 +3,25 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.26 (beta, 9 Dec 2026) - protocol 14
+**Untested community pull requests.** This beta brings in four pull requests
+by grosterr (#110 to #113) so more players can try them. None of them has had
+a two-player test in game yet: expect rough edges, and send logs.
+- Mission dialogue for guests (#113): in a mission party, story, stranger,
+  side and camp conversations outside cutscenes (such as riding talk) play
+  in the guest's game too, with subtitles in their own game language.
+  F10 > Settings: "Mission dialogue" (on by default).
+- Join from Chapter 1 or a running mission (#112): a guest whose own save
+  is in Chapter 1 or in a story mission can now join. Their own mission is
+  ended behind the fade and their saves are backed up first.
+  F10 > Settings: "Join from chapter 1 or a mission" (on by default).
+- Smoother joins, leaves and host changes (#111): they wait for a safe
+  moment (not during a cutscene, loading or death), F10 shows what a join is
+  waiting for, and stray positions outside the map are kept in bounds.
+- Guest story achievements (#110): off by default. When switched on it
+  starts in a dry run that only logs which achievements would be awarded.
+- Older versions can still play with this one.
+
 ## 0.9.1-beta.25 (beta, 9 Dec 2026) - protocol 14
 - First step towards guests hearing mission dialogue: during story missions,
   stranger missions and encounters, the game now writes to the log which of
