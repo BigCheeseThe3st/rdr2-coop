@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.27 (beta, 9 Dec 2026) - protocol 14
+- Installer: uninstalling or updating no longer fails with "needs
+  administrator rights" when you already are one. It now clears read-only
+  files before removing them, waits for you to close the game if it's
+  running, and when Windows still refuses, says why (the game or launcher
+  holding the file, Windows "Controlled folder access" or an antivirus)
+  and how to remove the mod by hand.
+- Uninstalling keeps your save backups (RDR2Coop\backup) instead of
+  deleting them.
+- This installer can also uninstall 0.9.0 and older versions.
+- Untested on Windows.
+
 ## 0.9.1-beta.26 (beta, 9 Dec 2026) - protocol 14
 **Untested community pull requests.** This beta brings in four pull requests
 by grosterr (#110 to #113) so more players can try them. None of them has had

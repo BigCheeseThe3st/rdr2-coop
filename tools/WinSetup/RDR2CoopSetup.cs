@@ -43,6 +43,8 @@ static class Setup
             }
             string game = PickGame();
             Console.WriteLine("Game: " + game + "\n");
+            while (System.Diagnostics.Process.GetProcessesByName("RDR2").Length > 0)
+                Ask("Red Dead Redemption 2 is running: its files can't be changed while it is. Close the game, then press Enter", "");
             if (args.Contains("--uninstall") || (!args.Contains("--install")
                                                  && (File.Exists(Path.Combine(game, "RDR2Coop.asi")) || File.Exists(Path.Combine(game, "scripts", "RDR2Coop.dll")))
                                                  && Ask("Already installed. Type U to uninstall, or Enter to install/update", "") .Trim().ToUpperInvariant() == "U"))
@@ -56,8 +58,17 @@ static class Setup
         catch (Exception e)
         {
             Console.WriteLine("\nSomething went wrong: " + e.Message);
-            if (e is UnauthorizedAccessException)
+            if (e is UnauthorizedAccessException && !IsAdmin())
                 Console.WriteLine("The game folder needs administrator rights: right-click RDR2CoopSetup.exe > Run as administrator.");
+            else if (e is UnauthorizedAccessException || e is IOException)
+            {
+                Console.WriteLine("Windows refused to change that file. Usually one of these:");
+                Console.WriteLine("  - the game or its launcher still has it open: close them (check the tray too) and run setup again");
+                Console.WriteLine("  - Windows Security > Virus & threat protection > Ransomware protection > Controlled folder access");
+                Console.WriteLine("    is on: allow RDR2CoopSetup.exe there, or switch it off while you run setup");
+                Console.WriteLine("  - another antivirus is blocking it: allow RDR2CoopSetup.exe in it");
+                Console.WriteLine("Or remove it by hand: delete RDR2Coop.asi and the RDR2Coop folder from the game folder.");
+            }
             return 1;
         }
         finally
@@ -105,13 +116,13 @@ static class Setup
         }
         if (File.Exists(old))   // the ScriptHookRDR2DotNet version: two copies would both join the room and fight
         {
-            File.Delete(old);
+            Del(old);
             Console.WriteLine("  old ScriptHookRDR2DotNet copy of the mod (scripts\\RDR2Coop.dll) removed; your settings are kept");
         }
         string shdn = Path.Combine(game, "ScriptHookRDRDotNet.asi");
         if (File.Exists(shdn))   // the loader runs enRage itself, with the co-op link; ScriptHookRDR2DotNet would take enRage from it
         {
-            if (File.Exists(shdn + ".off")) File.Delete(shdn + ".off");
+            Del(shdn + ".off");
             File.Move(shdn, shdn + ".off");
             Console.WriteLine("  ScriptHookRDR2DotNet switched off (ScriptHookRDRDotNet.asi.off): the mod's loader runs enRage itself");
         }
@@ -213,8 +224,8 @@ static class Setup
     {
         if (!Directory.Exists(folder)) return;
         foreach (var d in Directory.GetDirectories(folder))
-            if (!string.Equals(Path.GetFileName(d), "backup", StringComparison.OrdinalIgnoreCase)) Directory.Delete(d, true);
-        foreach (var f in Directory.GetFiles(folder)) File.Delete(f);
+            if (!string.Equals(Path.GetFileName(d), "backup", StringComparison.OrdinalIgnoreCase)) DelDir(d);
+        foreach (var f in Directory.GetFiles(folder)) Del(f);
     }
 
     // ------------------------------------------------------------ enRage
@@ -353,10 +364,13 @@ static class Setup
     static void Uninstall(string game)
     {
         string scripts = Path.Combine(game, "scripts");
-        if (File.Exists(Path.Combine(game, "RDR2Coop.asi"))) File.Delete(Path.Combine(game, "RDR2Coop.asi"));
-        if (Directory.Exists(Path.Combine(game, "RDR2Coop"))) Directory.Delete(Path.Combine(game, "RDR2Coop"), true);
+        Del(Path.Combine(game, "RDR2Coop.asi"));
+        string folder = Path.Combine(game, "RDR2Coop");
+        ClearKeepingBackup(folder);
+        if (Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
+        else if (Directory.Exists(folder)) Console.WriteLine("  your save backups are kept in " + Path.Combine(folder, "backup") + " (delete it yourself if you don't need them)");
         foreach (var f in new[] { "RDR2Coop.dll", "RDR2Coop.ini", "RDR2Coop.log", "RDR2Coop.Host.log", "RDR2Coop.Core.log" })
-            if (File.Exists(Path.Combine(scripts, f))) File.Delete(Path.Combine(scripts, f));
+            Del(Path.Combine(scripts, f));
         Netsh("advfirewall firewall delete rule name=\"" + FirewallRule + "\"");
         string dll = Path.Combine(scripts, "NemesisMod.dll");
         if (File.Exists(dll + ".off-for-coop")) { MoveOver(dll + ".off-for-coop", dll); Console.WriteLine("  enRage switched back on"); }
@@ -514,8 +528,29 @@ static class Setup
 
     static void MoveOver(string from, string to)
     {
-        if (File.Exists(to)) File.Delete(to);
+        if (File.Exists(to)) Del(to);
         File.Move(from, to);
+    }
+
+    // Read-only files can't be deleted, even by an administrator: clear the flag first.
+    static void Del(string f)
+    {
+        if (!File.Exists(f)) return;
+        File.SetAttributes(f, FileAttributes.Normal);
+        File.Delete(f);
+    }
+
+    static void DelDir(string d)
+    {
+        if (!Directory.Exists(d)) return;
+        foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(d, true);
+    }
+
+    static bool IsAdmin()
+    {
+        try { return new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator); }
+        catch (Exception) { return false; }
     }
 
     static void CopyDir(string from, string to)   // .NET Framework has no recursive copy
