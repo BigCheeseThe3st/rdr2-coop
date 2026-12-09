@@ -57,6 +57,14 @@ GPL-3.0 (see `LICENSE`): forks and modified copies must stay open under the
 same licence and keep the attribution. Don't ship modified builds under the
 original mod's name or update channel.
 
+## Naming your own builds
+If you share a build of your own, give it a version that can't be mistaken for
+an official one: keep the official version it's based on and add your name,
+e.g. `0.9.1-beta.20-yourname.1` (the version comes from the `VERSION` file).
+Don't use a plain `0.9.1-beta.N` that the official releases haven't reached,
+or reuse one they have: players' logs and bug reports then can't tell your
+build from the official one, and your players get answers for the wrong code.
+
 ## Using an AI coding assistant (Antigravity, Cursor, Claude Code...)
 Paste this as your first message, then name the issue you're taking:
 
