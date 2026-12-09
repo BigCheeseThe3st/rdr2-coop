@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.20 (beta, 9 Dec 2026) - protocol 14
+- Guests' games could crash in a firefight when an enemy died in the host's
+  game: the guest's copy of that enemy was told to die and, in the same
+  moment, given its health back, every frame, so it never fell and the game
+  finally crashed. Copies now die once; one that still won't fall after 3 s
+  is removed (it doesn't come back while it stays dead). Thanks grosterr for
+  the report (#116). Not tested in game.
+- Crash logs ("crash trace:") now name which copied person the mod was
+  spawning, dressing, arming or killing when the game crashed.
+
 ## 0.9.1-beta.19 (beta, 8 Dec 2026) - protocol 14
 - Takes back beta.18's "Appear as Arthur or John sticks on your own screen":
   making the game treat a guest as John crashed the mod in a loop, failed
