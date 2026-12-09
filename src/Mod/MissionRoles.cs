@@ -16,6 +16,8 @@ namespace RDR2Coop.Mod
     {
         const int EveryMs = 1000, Piece = 16384, MaxSlots = 32768, MaxScripts = 6;
         static readonly Dictionary<int, MissionRole> _roles = new Dictionary<int, MissionRole>();
+        /// <summary>The mission scripts running now (from the last tick; empty off missions).</summary>
+        public static string[] Running { get; private set; } = new string[0];
         static readonly Dictionary<int, string[]> _names = new Dictionary<int, string[]>();   // handle -> its slot's cutscene part names
         Dictionary<uint, string> _mapped;   // script name hash -> name, for every script the map knows
         readonly uint[] _ids = new uint[1024], _hashes = new uint[1024];
@@ -41,10 +43,12 @@ namespace RDR2Coop.Mod
             int n = ScriptMemory.Threads(_ids, _hashes);
             _roles.Clear();
             _names.Clear();
+            Running = new string[0];
             if (n <= 0) return;
             var running = new List<string>();
             for (int t = 0; t < n && running.Count < MaxScripts; t++)
                 if (_mapped.TryGetValue(_hashes[t], out var name) && !running.Contains(name)) { running.Add(name); Read(name, _hashes[t]); }
+            Running = running.ToArray();
             string say = running.Count == 0 ? "" : string.Join(", ", running) + $": {_roles.Values.Count(r => MissionMap.Side(r) == MissionRole.Ally)} allies, " +
                                                    $"{_roles.Values.Count(r => MissionMap.Side(r) == MissionRole.Enemy)} enemies";
             if (say != _said && (now - _saidMs > 10000 || string.IsNullOrEmpty(_said)))   // as people come and go, at most every 10 s

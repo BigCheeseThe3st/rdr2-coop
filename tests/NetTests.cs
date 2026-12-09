@@ -245,6 +245,9 @@ static class NetTests
               "then workers.dev for the list, logs still on the domain");
         Check(!ListAddress.GiveUp(ListAddress.Map(roomsUrl), new System.Net.WebException("t")), "the fallback itself never switches again");
         ListAddress.Reset();
+        var mud3 = Dialogue.Names("mudtown3");
+        Check(System.Array.IndexOf(mud3, "MUD3_IG19") >= 0 && mud3.Length < 400, "dialogue: mudtown3's conversations unpack, by name");
+        Check(Dialogue.Names("no_such_script").Length == 0 && Dialogue.Scripts > 250, "dialogue: unknown scripts have none; the table is whole");
     }
 
     static void EmoteNotices()

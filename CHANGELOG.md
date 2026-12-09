@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.25 (beta, 9 Dec 2026) - protocol 14
+- First step towards guests hearing mission dialogue: during story missions,
+  stranger missions and encounters, the game now writes to the log which of
+  the mission's conversations is playing and its line. Nothing changes in
+  play yet: the logs tell us whether this works in every mission before
+  guests get subtitles, then voices.
+- Untested in game.
+
 ## 0.9.1-beta.24 (beta, 9 Dec 2026) - protocol 14
 - The mod's online services (game list, joining without port forwarding,
   the relay, beta logs) now use the mod's own address, list.rdr2coop.com.

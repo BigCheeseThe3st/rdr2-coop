@@ -90,6 +90,7 @@ namespace RDR2Coop.Mod
         readonly SoftsaveProbe _softsave = new SoftsaveProbe();
         readonly Cutscenes _cutscenes = new Cutscenes();
         readonly MissionRoles _missionRoles = new MissionRoles();
+        readonly DialogueListener _dialogue = new DialogueListener();
         HostWorld _hostWorld;
         bool _travelPending;
         readonly MissionProbe _missionProbe = new MissionProbe();
@@ -667,6 +668,7 @@ namespace RDR2Coop.Mod
             }
             _missionProbe.Tick(now);
             _missionRoles.Tick(now);
+            _dialogue.Tick(now);
             _missionRec?.Tick(now, h => _remotes.Values.Any(r => r.Puppet != null && r.Puppet.Handle == h) ? "partner" : null);
             _missionBlock.Tick(!Sync.OwnMissionsAsGuest && _link != null && _link.State == LinkState.Connected && !_link.IAmHost, now);
             OwnMissionWarning(now);
