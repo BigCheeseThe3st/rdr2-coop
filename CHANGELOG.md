@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.28 (beta, 9 Dec 2026) - protocol 14
+- Easy uninstall: installing or updating now puts "RDR2Coop Uninstall.exe"
+  in the game folder. Double-click it, press Enter, done. Uninstalling also
+  cleans up leftovers from in-game updates.
+- Simpler installer messages: if Windows blocks a change, it says exactly
+  what to do in three short steps.
+- Untested on Windows.
+
 ## 0.9.1-beta.27 (beta, 9 Dec 2026) - protocol 14
 - Installer: uninstalling or updating no longer fails with "needs
   administrator rights" when you already are one. It now clears read-only

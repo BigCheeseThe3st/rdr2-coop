@@ -33,6 +33,20 @@ static class Setup
         {
             string v = Path.Combine(Here, "VERSION.txt");
             Console.WriteLine("RDR2 Co-op " + (File.Exists(v) ? File.ReadAllText(v).Trim() : "?") + " setup\n");
+            // The copy kept in the game folder ("RDR2Coop Uninstall.exe"): from there it can only uninstall.
+            if (File.Exists(Path.Combine(Here, "RDR2.exe")))
+            {
+                string here = Path.GetFullPath(Here).TrimEnd('\\');
+                Console.WriteLine("Remove RDR2 Co-op from your game?\n");
+                Console.WriteLine("  Press Enter to remove it.");
+                Console.WriteLine("  Close this window to keep it.\n");
+                Console.ReadLine();
+                WaitForGameClosed();
+                Uninstall(here);
+                Console.WriteLine("\nDone! RDR2 Co-op is removed.");
+                Console.WriteLine("You can now delete the file \"" + UninstallExe + "\".");
+                return 0;
+            }
             // Double-clicked inside the zip: Windows copies only the .exe to Temp, so the mod's files aren't beside it
             if (!args.Contains("--uninstall") && (!File.Exists(Path.Combine(Here, "RDR2Coop.asi")) || !Directory.Exists(Path.Combine(Here, "RDR2Coop"))))
             {
@@ -43,8 +57,7 @@ static class Setup
             }
             string game = PickGame();
             Console.WriteLine("Game: " + game + "\n");
-            while (System.Diagnostics.Process.GetProcessesByName("RDR2").Length > 0)
-                Ask("Red Dead Redemption 2 is running: its files can't be changed while it is. Close the game, then press Enter", "");
+            WaitForGameClosed();
             if (args.Contains("--uninstall") || (!args.Contains("--install")
                                                  && (File.Exists(Path.Combine(game, "RDR2Coop.asi")) || File.Exists(Path.Combine(game, "scripts", "RDR2Coop.dll")))
                                                  && Ask("Already installed. Type U to uninstall, or Enter to install/update", "") .Trim().ToUpperInvariant() == "U"))
@@ -59,15 +72,18 @@ static class Setup
         {
             Console.WriteLine("\nSomething went wrong: " + e.Message);
             if (e is UnauthorizedAccessException && !IsAdmin())
-                Console.WriteLine("The game folder needs administrator rights: right-click RDR2CoopSetup.exe > Run as administrator.");
+            {
+                Console.WriteLine("\nWindows needs your permission.");
+                Console.WriteLine("Right-click this file and choose \"Run as administrator\".");
+            }
             else if (e is UnauthorizedAccessException || e is IOException)
             {
-                Console.WriteLine("Windows refused to change that file. Usually one of these:");
-                Console.WriteLine("  - the game or its launcher still has it open: close them (check the tray too) and run setup again");
-                Console.WriteLine("  - Windows Security > Virus & threat protection > Ransomware protection > Controlled folder access");
-                Console.WriteLine("    is on: allow RDR2CoopSetup.exe there, or switch it off while you run setup");
-                Console.WriteLine("  - another antivirus is blocking it: allow RDR2CoopSetup.exe in it");
-                Console.WriteLine("Or remove it by hand: delete RDR2Coop.asi and the RDR2Coop folder from the game folder.");
+                Console.WriteLine("\nWindows blocked it. Try this:");
+                Console.WriteLine("  1. Close the game and the Rockstar launcher.");
+                Console.WriteLine("  2. Restart your PC.");
+                Console.WriteLine("  3. Run this again.");
+                Console.WriteLine("Still stuck? Ask in #help on our Discord and share this window.");
+                Console.WriteLine("(For helpers: antivirus or Windows \"Controlled folder access\" can block it too.)");
             }
             return 1;
         }
@@ -114,6 +130,8 @@ static class Setup
             CopyDir(Path.Combine(Here, "RDR2Coop"), folder);
             File.Copy(Path.Combine(Here, "RDR2Coop.asi"), asi, true);
         }
+        foreach (var x in new[] { "", ".config" })   // kept beside the game so the mod can always be uninstalled
+            if (File.Exists(Path.Combine(Here, "RDR2CoopSetup.exe" + x))) File.Copy(Path.Combine(Here, "RDR2CoopSetup.exe" + x), Path.Combine(game, UninstallExe + x), true);
         if (File.Exists(old))   // the ScriptHookRDR2DotNet version: two copies would both join the room and fight
         {
             Del(old);
@@ -361,10 +379,14 @@ static class Setup
     }
 
     // ------------------------------------------------------------ uninstall
+    const string UninstallExe = "RDR2Coop Uninstall.exe";
+
     static void Uninstall(string game)
     {
         string scripts = Path.Combine(game, "scripts");
         Del(Path.Combine(game, "RDR2Coop.asi"));
+        foreach (var f in Directory.GetFiles(game, "RDR2Coop.asi.old-*")) Del(f);   // left by in-game updates
+        foreach (var f in Directory.GetFiles(game, "*.new")) if (Path.GetFileName(f).StartsWith("RDR2Coop", StringComparison.OrdinalIgnoreCase)) Del(f);
         string folder = Path.Combine(game, "RDR2Coop");
         ClearKeepingBackup(folder);
         if (Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
@@ -382,6 +404,11 @@ static class Setup
             File.Move(shdnOff, Path.Combine(game, "ScriptHookRDRDotNet.asi"));
             Console.WriteLine("  ScriptHookRDR2DotNet switched back on");
         }
+        Del(Path.Combine(game, UninstallExe + ".config"));
+        string self = Path.Combine(game, UninstallExe);
+        if (string.Equals(Path.GetFullPath(Here).TrimEnd('\\'), Path.GetFullPath(game).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            Console.WriteLine("  delete \"" + UninstallExe + "\" from the game folder yourself after closing this window (a running program can't delete itself)");
+        else Del(self);
         Console.WriteLine("  co-op mod removed (ScriptHookRDR2 and ScriptHookRDR2DotNet are left for your other mods)");
     }
 
@@ -545,6 +572,15 @@ static class Setup
         if (!Directory.Exists(d)) return;
         foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
         Directory.Delete(d, true);
+    }
+
+    static void WaitForGameClosed()
+    {
+        while (System.Diagnostics.Process.GetProcessesByName("RDR2").Length > 0)
+        {
+            Console.WriteLine("Please close Red Dead Redemption 2 first.");
+            Ask("Then press Enter", "");
+        }
     }
 
     static bool IsAdmin()

@@ -327,6 +327,9 @@ namespace RDR2Coop.Mod
                 string loaded = Path.Combine(root, "RDR2Coop.asi");
                 if (File.Exists(loaded)) File.Move(loaded, loaded + ".old-" + DateTime.UtcNow.Ticks);
                 Extract(asi, root, "RDR2Coop.asi");
+                // A copy of the installer beside the game, so players can always uninstall; extras never fail the update.
+                foreach (var (from, to) in new[] { ("RDR2CoopSetup.exe", "RDR2Coop Uninstall.exe"), ("RDR2CoopSetup.exe.config", "RDR2Coop Uninstall.exe.config") })
+                    try { var e = z.GetEntry(Top + from); if (e != null) Extract(e, root, to); } catch (Exception) { }
             }
         }
 
