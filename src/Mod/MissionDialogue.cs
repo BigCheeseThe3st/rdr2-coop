@@ -36,6 +36,15 @@ namespace RDR2Coop.Mod
         long _playStartMs;
         readonly HashSet<string> _boundSpeakers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // [Gameplay] StoryTalkAnywhere (9 Dec 2026, a playtester's wish): a speaker whose copy is missing or far from us is
+        // voiced by an invisible stand-in carried on our own character, so the line and its subtitle reach us wherever we
+        // are in the party (the copy's own voice is 3D and fades a few dozen metres away). Close speakers keep their copy.
+        public static bool TalkAnywhere;
+        /// <summary>The invisible speakers: the guest clear keeps them (MirrorWorld).</summary>
+        public static readonly HashSet<int> Proxies = new HashSet<int>();
+        readonly Dictionary<string, int> _proxy = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        const float ProxyBeyond = 15f;
+
         public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hostingParty, long now)
         {
             if (!Sync.MissionDialogue || !link.IAmHost || !hostingParty || link.Roster.Count < 2 || MissionProbe.InMissionScene)
@@ -296,6 +305,7 @@ namespace RDR2Coop.Mod
                 Done(_playingRoot);
                 _playingRoot = null;
                 _boundSpeakers.Clear();
+                ClearProxies();
             }
             if (_pending == null) return;
             if (now - _pendingAt > DialogueMsg.StaleMs)
@@ -309,11 +319,11 @@ namespace RDR2Coop.Mod
                 foreach (var sp in _pending.Speakers)
                 {
                     if (_boundSpeakers.Contains(sp.Key)) continue;
-                    int h = sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value);
-                    if (h == 0 || !Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
+                    int h = Speaker(sp.Key, sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value), out bool proxy);
+                    if (h == 0) continue;
                     AUDIO.ADD_PED_TO_CONVERSATION(_playingRoot, h, sp.Key);
                     _boundSpeakers.Add(sp.Key);
-                    added.Add(sp.Key);
+                    added.Add(proxy ? sp.Key + " (proxy)" : sp.Key);
                 }
                 if (added.Count > 0)
                     CoopScript.Log($"mission dialogue: bound additional speaker(s) for {_playingRoot}: {string.Join(", ", added)}");
@@ -352,11 +362,11 @@ namespace RDR2Coop.Mod
             var bound = new List<string>();
             foreach (var sp in _pending.Speakers)
             {
-                int h = sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value);
-                if (h == 0 || !Peds.Exists(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
+                int h = Speaker(sp.Key, sp.Value == CutsceneMsg.Host ? standIn(hostId) : mirror.HandleOf(sp.Value), out bool proxy);
+                if (h == 0) continue;
                 AUDIO.ADD_PED_TO_CONVERSATION(_pending.Root, h, sp.Key);
                 _boundSpeakers.Add(sp.Key);
-                bound.Add(sp.Key);
+                bound.Add(proxy ? sp.Key + " (proxy)" : sp.Key);
             }
             AUDIO.START_SCRIPT_CONVERSATION(_pending.Root, true, true, false);
             int skips = Math.Min(Math.Max(0, _pending.Line), DialogueReplay.MaxSkip);
@@ -390,7 +400,38 @@ namespace RDR2Coop.Mod
             _playingRoot = null;
             _boundSpeakers.Clear();
             AUDIO.STOP_SCRIPTED_CONVERSATION(root, true, true);
+            ClearProxies();
             CoopScript.Log($"mission dialogue: stopped {root} ({why})");
+        }
+
+        // The ped to bind a speaker role to: its copy (or the host's stand-in), or with TalkAnywhere, when that is
+        // missing, dead or farther than ProxyBeyond, the role's invisible stand-in on our own character. 0: none.
+        int Speaker(string role, int h, out bool proxy)
+        {
+            proxy = false;
+            bool usable = h != 0 && Peds.Exists(h) && !ENTITY.IS_ENTITY_DEAD(h);
+            if (!TalkAnywhere) return usable ? h : 0;
+            int me = PLAYER.PLAYER_PED_ID();
+            if (usable && Peds.Position(h).DistanceTo(Peds.Position(me)) <= ProxyBeyond) return h;
+            if (_proxy.TryGetValue(role, out int p) && Peds.Exists(p)) { proxy = true; return p; }
+            p = Peds.Spawn(ENTITY.GET_ENTITY_MODEL(me), Peds.Position(me), 0f);
+            if (p == 0) return usable ? h : 0;
+            ENTITY.SET_ENTITY_VISIBLE(p, false);
+            ENTITY.SET_ENTITY_COLLISION(p, false, false);
+            ENTITY.SET_ENTITY_INVINCIBLE(p, true);
+            ENTITY.ATTACH_ENTITY_TO_ENTITY(p, me, 0, 0f, 0f, 0.6f, 0f, 0f, 0f, false, false, false, false, 0, true, false, false);
+            _proxy[role] = p;
+            Proxies.Add(p);
+            proxy = true;
+            return p;
+        }
+
+        void ClearProxies()
+        {
+            if (_proxy.Count == 0) return;
+            foreach (int p in _proxy.Values) if (Peds.Exists(p)) { ENTITY.DETACH_ENTITY(p, false, false); Peds.Delete(p); }
+            _proxy.Clear();
+            Proxies.Clear();
         }
 
         void ReleaseBlock()
@@ -442,6 +483,7 @@ namespace RDR2Coop.Mod
                 AUDIO.STOP_SCRIPTED_CONVERSATION(_playingRoot, true, true);
                 _playingRoot = null;
             }
+            ClearProxies();
             ReleaseBlock();
         }
     }

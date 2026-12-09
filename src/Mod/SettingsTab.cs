@@ -31,6 +31,7 @@ namespace RDR2Coop.Mod
             T("Gameplay", "MissionCard", "Host's mission name and objective", "When the host's mission starts and at each new objective: a line on screen.", true, false),
             T("Gameplay", "Cutscenes", "See the host's cutscenes", "In a mission party, guests see the host's story cutscenes (Off: a black screen while the host watches).", true, false),
             T("Gameplay", "MissionDialogue", "Mission dialogue outside cutscenes", "In a mission party, guests hear and read (in their own language) story dialogue during rides and objectives.", true, false),
+            T("Gameplay", "StoryTalkAnywhere", "Story dialogue at any distance", "Guests hear the host's story conversations and see their subtitles however far they are from the speakers (an invisible speaker travels with you).", false, false),
             T("Gameplay", "Explosions", "Shared explosions and fire", "Dynamite and fire reach everyone's game.", true, false),
             T("Gameplay", "Brawling", "Shared fist fights", "An NPC fighting a player fights them in every game.", true, false),
             T("Gameplay", "Lasso", "Shared lasso", "A lassoed NPC shows on the rope in every game.", true, false),

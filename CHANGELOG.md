@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- [Gameplay] StoryTalkAnywhere (off by default): guests in the mission party hear the host's story conversations
+  and see their subtitles however far they are from the speakers: a speaker whose copy is missing or more than
+  15 m away is voiced by an invisible stand-in travelling with the guest. Tested with two players (11 Dec,
+  Polite Society, both ways round).
+
 ## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
 - **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
   Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and
