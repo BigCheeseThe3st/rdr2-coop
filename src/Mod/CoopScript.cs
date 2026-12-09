@@ -89,6 +89,7 @@ namespace RDR2Coop.Mod
         readonly CutsceneTest _cutsceneTest = new CutsceneTest();
         readonly SoftsaveProbe _softsave = new SoftsaveProbe();
         readonly Cutscenes _cutscenes = new Cutscenes();
+        readonly MissionDialogue _dialogue = new MissionDialogue();
         readonly MissionRoles _missionRoles = new MissionRoles();
         HostWorld _hostWorld;
         bool _travelPending;
@@ -395,6 +396,7 @@ namespace RDR2Coop.Mod
                 if (n.Kind == NoticeKind.EntityKeys) { _doubles.OnNotice(from, n.Text); return; }
                 if (n.Kind == NoticeKind.WorldShare) { _hostWorld.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Cutscene) { _cutscenes.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
+                if (n.Kind == NoticeKind.Dialogue) { _dialogue.OnNotice(from, _link.HostId, n.Text, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Pause) { SlowMo.OnPause(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.SlowMo) { SlowMo.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
                 if (n.Kind == NoticeKind.Ping) { _pings.OnNotice(from, n.Text, _link, _clock.ElapsedMilliseconds); return; }
@@ -475,6 +477,7 @@ namespace RDR2Coop.Mod
             PickList.Close();
             _missionBlock.Restore();
             _party.Leave();
+            _dialogue.Reset();
             _companions.Clear();
             _chat.Clear();
             if (_down.IsDown) _down.GetUp(null, "disconnected");
@@ -957,6 +960,9 @@ namespace RDR2Coop.Mod
             Trace("tick: cutscenes");
             if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
             else _cutscenes.GuestTick(_party.IsMember && _party.Near, bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now);
+            if (_link.IAmHost) _dialogue.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
+            else _dialogue.GuestTick(Sync.MissionDialogue && (_hostWorld?.InHostStory == true && !HostWorld.Swapping) && _party.IsMember && _party.Near && !Cutscenes.Playing && !MissionProbe.InMissionScene,
+                                     bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var dr) && dr.Puppet != null && dr.Puppet.Exists ? dr.Puppet.Handle : 0, _link.HostId, now);
             Trace("tick: enRage link");
             _enrage.Tick(_link, _down.IsDown, now);
             if (bubble) { if (_linked.Contains(_link.HostId) && !TableGames.Busy) _enrage.DrawNames(_link.HostId, BubbleMirror(_link.HostId).HandleOf); }
@@ -1322,6 +1328,7 @@ namespace RDR2Coop.Mod
             Melee.Clear();         // nor with their melee defence lowered
             _assist?.Clear();
             _missionBlock.Restore();   // a guest's own missions back before the mod goes
+            _dialogue.Reset();
             _doors.Clear();    // doors back as our own game had them
             _party?.Leave();   // never leave us faded, frozen or without control
             _contests.Clear(_link);   // the contest we host is called off; its blips and markers go

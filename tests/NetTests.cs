@@ -17,6 +17,7 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("mission dialogue: notice round trip, speaker table scanner, story text blocks, roots and dynamic f_1406", MissionDialogueTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3974,5 +3975,135 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void MissionDialogueTests()
+    {
+        var m = new DialogueMsg { Root = "WNT1_APPROACH", TextBlock = "WNT1AUD", Line = 2 };
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("ARTHUR", CutsceneMsg.Host));
+        m.Speakers.Add(new System.Collections.Generic.KeyValuePair<string, ushort>("DUTCH", 41));
+        var wire = m.Write();
+        var r = DialogueMsg.Read(wire + "\nspk bad;name 5\nspk X 0\nspk Y abc\njunk");
+        Check(r != null && !r.Stop && r.Root == "WNT1_APPROACH" && r.TextBlock == "WNT1AUD" && r.Line == 2, "play header round-trips");
+        Check(r.Speakers.Count == 2 && r.Speakers[0].Key == "ARTHUR" && r.Speakers[0].Value == CutsceneMsg.Host && r.Speakers[1].Key == "DUTCH" && r.Speakers[1].Value == 41, "speakers parsed, bad lines dropped");
+
+        var stop = DialogueMsg.Read(new DialogueMsg { Stop = true, Root = "WNT1_APPROACH" }.Write());
+        Check(stop != null && stop.Stop && stop.Root == "WNT1_APPROACH", "stop notice round-trips");
+        Check(DialogueMsg.Read("play WNT1 AUD WNT1AUD 1") == null && DialogueMsg.Read("play bad;root WNT1AUD 0") == null && DialogueMsg.Read("play WNT1_A WNT1AUD -1") == null, "malformed dialogue rejected");
+
+        var npkt = Protocol.NoticePacket(new NoticeMsg { Kind = NoticeKind.Dialogue, Text = wire }, 4);
+        var ndec = Protocol.Read(npkt, npkt.Length);
+        Check(ndec != null && ndec.Notice.Kind == NoticeKind.Dialogue && ndec.Notice.Text == wire, "NoticeKind.Dialogue round-trips");
+
+        // Synthetic [24 /*4*/] + .f_97 speaker table in ScriptMemory layout
+        ulong PackAscii(string s)
+        {
+            ulong v = 0;
+            for (int i = 0; i < s.Length && i < 8; i++) v |= ((ulong)(byte)s[i]) << (8 * i);
+            return v;
+        }
+        var mem = new ulong[200];
+        int b = 40;
+        mem[b] = 24;
+        mem[b + 1 + 0] = 1001; mem[b + 2] = PackAscii("ARTHUR");
+        mem[b + 1 + 4] = 1002; mem[b + 6] = PackAscii("DUTCH");
+        mem[b + 1 + 8] = 1003; mem[b + 10] = PackAscii("MICAH_BE"); mem[b + 11] = PackAscii("LL");
+        mem[b + 97] = 3;
+        var found = DialogueMsg.FindSpeakerTable(mem, mem.Length, 1001);
+        Check(found != null && found.Count == 3 && found[0].Key == "ARTHUR" && found[0].Value == 1001 && found[1].Key == "DUTCH" && found[2].Key == "MICAH_BELL", "speaker table decoded");
+        Check(DialogueMsg.FindSpeakerTable(new ulong[120], 120, 1001) == null, "empty buffer returns null");
+
+        // Framework-base direct lookup (e.g. odriscolls1 fwBase=4196 -> slot 9506) with dirty upper 32 bits and cleared slot
+        const int odrFw = 4196;
+        int odrBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var odrBuf = new ulong[12000];
+        odrBuf[odrBase] = (0xDEAD0000UL << 32) | 24UL;
+        odrBuf[odrBase + 1 + 0] = (0xBEEF0000UL << 32) | 2001UL; odrBuf[odrBase + 2] = PackAscii("ARTHUR");
+        odrBuf[odrBase + 1 + 4] = 0UL; odrBuf[odrBase + 6] = 0UL; // cleared/empty slot tolerated
+        odrBuf[odrBase + 1 + 8] = (0x12340000UL << 32) | 2002UL; odrBuf[odrBase + 10] = PackAscii("dutch");
+        odrBuf[odrBase + 1 + 12] = 2003UL; odrBuf[odrBase + 14] = PackAscii("micah_be"); odrBuf[odrBase + 15] = PackAscii("ll");
+        odrBuf[odrBase + 97] = 4;
+        var odrFound = DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001, odrFw);
+        Check(odrFound != null && odrFound.Count == 3 && odrFound[0].Key == "ARTHUR" && odrFound[1].Key == "dutch" && odrFound[2].Key == "micah_bell",
+            "direct fwBase+5310 lookup handles dirty upper bits, cleared slots, and lowercase speaker names");
+        Check(DialogueMsg.FindSpeakerTable(odrBuf, odrBuf.Length, 2001) == null,
+            "brute-force scan rejects table with dirty upper bits and cleared slot");
+
+        // Clean header brute-force scan: still rejects dirty handle upper 32 bits or empty/cleared slot unless read via fwBase+5310
+        int dirtyBase = odrFw + DialogueMsg.FrameworkSpeakerOffset;
+        var dirtyHandleBuf = new ulong[12000];
+        dirtyHandleBuf[dirtyBase] = 24UL;
+        dirtyHandleBuf[dirtyBase + 1 + 0] = (1UL << 32) | 2001UL; dirtyHandleBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        dirtyHandleBuf[dirtyBase + 1 + 4] = 2002UL; dirtyHandleBuf[dirtyBase + 6] = PackAscii("DUTCH");
+        dirtyHandleBuf[dirtyBase + 97] = 2;
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects dirty upper 32-bit handle even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(dirtyHandleBuf, dirtyHandleBuf.Length, 2001, odrFw) != null,
+            "direct fwBase+5310 still finds table with dirty upper 32-bit handle");
+
+        var clearedSlotBuf = new ulong[12000];
+        clearedSlotBuf[dirtyBase] = 24UL;
+        clearedSlotBuf[dirtyBase + 1 + 0] = 2001UL; clearedSlotBuf[dirtyBase + 2] = PackAscii("ARTHUR");
+        clearedSlotBuf[dirtyBase + 1 + 4] = 0UL; clearedSlotBuf[dirtyBase + 6] = 0UL;
+        clearedSlotBuf[dirtyBase + 1 + 8] = 2002UL; clearedSlotBuf[dirtyBase + 10] = PackAscii("DUTCH");
+        clearedSlotBuf[dirtyBase + 97] = 3;
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001) == null,
+            "brute-force scan strictly rejects cleared/empty slot even with clean header");
+        Check(DialogueMsg.FindSpeakerTable(clearedSlotBuf, clearedSlotBuf.Length, 2001, odrFw)?.Count == 2,
+            "direct fwBase+5310 still tolerates cleared/empty slot");
+
+        var bogus = new ulong[200];
+        bogus[10] = 24; bogus[10 + 97] = 2; bogus[12] = 0x00FF00FFUL; // invalid non-ASCII bytes -> rejected
+        Check(DialogueMsg.FindSpeakerTable(bogus, bogus.Length, 1001) == null, "corrupt table still rejected");
+
+        // Dynamic f_1406[i /*41*/].f_22 roots + standalone FrameworkBase table
+        Check(MissionDialogueData.FrameworkBase("winter1") == 1553 && MissionDialogueData.FrameworkBase("unknown_script") == -1, "framework base slots");
+        const int fwBase = 1553;
+        var dynBuf = new ulong[4096];
+        int arrSlot = fwBase + 1406;
+        dynBuf[arrSlot] = 3UL;
+        void WriteAt(int slot, string text)
+        {
+            for (int i = 0; i <= text.Length; i++)
+            {
+                byte c = i < text.Length ? (byte)text[i] : (byte)0;
+                dynBuf[slot + i / 8] |= (ulong)c << (8 * (i % 8));
+            }
+        }
+        WriteAt(arrSlot + 1 + 41 * 0 + 22, "WNT1_TALK");
+        WriteAt(arrSlot + 1 + 41 * 1 + 22, "WNT1_BANT");
+        WriteAt(arrSlot + 1 + 41 * 2 + 22, "WNT1_TALK");
+        var dynRoots = DialogueMsg.ReadDynamicRoots(dynBuf, dynBuf.Length, fwBase);
+        Check(dynRoots.Count == 2 && dynRoots[0] == "WNT1_TALK" && dynRoots[1] == "WNT1_BANT", "ReadDynamicRoots reads f_1406[i].f_22 cleanly");
+        Check(DialogueMsg.ReadDynamicRoots(dynBuf, 100, fwBase).Count == 0, "short buffer returns empty safely");
+
+        // Extracted 1491.50 dialogue tables
+        Check(MissionDialogueData.TextBlock("winter1") == "WNT1AUD", "winter1 -> WNT1AUD");
+        Check(MissionDialogueData.TextBlock("mudtown3") == "MUD3AUD", "mudtown3 -> MUD3AUD");
+        Check(MissionDialogueData.TextBlock("unknown_script") == null && MissionDialogueData.Roots("unknown_script").Length == 0, "unknown mission empty");
+        var w1 = MissionDialogueData.Roots("winter1");
+        var m3 = MissionDialogueData.Roots("mudtown3");
+        Check(System.Array.IndexOf(w1, "WNT1_APPROACH") >= 0 && System.Array.IndexOf(w1, "WNT1_AMBUSH") >= 0, "winter1 roots present");
+        Check(m3.Length > 20, "mudtown3 roots populated");
+
+        // Extended RCM, side-mission, companion-activity and camp dialogue coverage
+        Check(MissionDialogueData.TextBlock("rcm_pearson1") == "PRSNAUD", "rcm_pearson1 -> PRSNAUD");
+        var p1 = MissionDialogueData.Roots("rcm_pearson1");
+        Check(System.Array.IndexOf(p1, "RPRSN_SET") >= 0 && System.Array.IndexOf(p1, "RPRSN_RIDEOUT") >= 0, "rcm_pearson1 roots populated");
+        Check(MissionDialogueData.TextBlock("rcm_dutch11") == "DTC1AUD", "rcm_dutch11 -> DTC1AUD");
+        Check(MissionDialogueData.TextBlock("rcm_sadie11") == "SAD11AU", "rcm_sadie11 -> SAD11AU");
+        Check(MissionDialogueData.TextBlock("rcm_mob01") == "MOB01AU", "rcm_mob01 -> MOB01AU");
+        Check(MissionDialogueData.TextBlock("rcm_treasure_hunter") == "RETHAUD", "rcm_treasure_hunter -> RETHAUD");
+        Check(MissionDialogueData.TextBlock("rcm_herbalist_camp") == "REHCAUD", "rcm_herbalist_camp -> REHCAUD");
+        var herbRoots = MissionDialogueData.Roots("rcm_herbalist_camp");
+        Check(System.Array.IndexOf(herbRoots, "REHC_RC1_LI") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIB") >= 0
+              && System.Array.IndexOf(herbRoots, "REHC_RC1_LIJ") >= 0, "rcm_herbalist_camp roots populated");
+        Check(MissionDialogueData.TextBlock("loanshark_catfish") == "LSCATAU", "loanshark_catfish -> LSCATAU");
+        Check(MissionDialogueData.TextBlock("coachrobberies_gang1") == "CHRC1A", "coachrobberies_gang1 -> CHRC1A");
+        Check(MissionDialogueData.TextBlock("act_caunc_rustling") == "CURUAUD", "act_caunc_rustling -> CURUAUD");
+        Check(MissionDialogueData.TextBlock("camp_horseshoeoverlook") == "CPGENAU", "camp_horseshoeoverlook -> CPGENAU");
+        Check(System.Array.IndexOf(MissionDialogueData.SideScripts, "act_bankrobbery01") >= 0 && MissionDialogueData.TextBlock("act_bankrobbery01") == null,
+            "datafile-driven companion activity tracked in SideScripts with null table");
     }
 }
