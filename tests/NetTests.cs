@@ -177,6 +177,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("party invites: asked again every few seconds while someone hasn't answered, for a while", PartyInviteRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1924,6 +1925,20 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    static void PartyInviteRules()
+    {
+        // 8 Dec: the guest learned who the host was after the one invite: it has to come again.
+        var members = new System.Collections.Generic.HashSet<byte>();
+        Check(PartyInvites.Waiting(new byte[] { 1, 2 }, 1, members).SequenceEqual(new byte[] { 2 }), "the guest hasn't answered: waiting");
+        members.Add(2);
+        Check(PartyInvites.Waiting(new byte[] { 1, 2 }, 1, members).Count == 0, "answered: nobody waiting");
+        Check(PartyInvites.Waiting(new byte[] { 1, 2, 3 }, 1, members).SequenceEqual(new byte[] { 3 }), "a third player joins: only they wait");
+        long until = 1000 + PartyInvites.ForMs;
+        Check(!PartyInvites.Due(1000, until, 1000 + PartyInvites.EveryMs - 1), "too soon after the last invite");
+        Check(PartyInvites.Due(1000, until, 1000 + PartyInvites.EveryMs), "a few seconds on: again");
+        Check(!PartyInvites.Due(until - PartyInvites.EveryMs, until, until), "asked long enough: stop");
+    }
 
     // ---- update check ----
     static void UpdateVersions()
