@@ -28,6 +28,7 @@ namespace RDR2Coop.Net
         public bool Party;      // the browser's mission party row (host only)
         public bool Update;     // the browser's "Update to x" row
         public int Extra = -1;  // a row a feature added (its index in ServerBrowser.Extras), else -1
+        public bool Browse, Direct, StopHost;   // the Session tab's own rows: go to the Games tab, type an address, stop hosting
 
         // The online list is read with DataContractJsonSerializer, which skips field initialisers:
         // without this every online room had Extra 0 and Enter on it ran the first feature row
@@ -62,7 +63,7 @@ namespace RDR2Coop.Net
         public static List<Room> Filter(List<Room> rooms, string text)
         {
             if (string.IsNullOrEmpty(text)) return rooms;
-            return rooms.Where(r => r.HostHere || r.Party || r.Update || r.Extra >= 0 || (r.Name ?? "").IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            return rooms.Where(r => r.HostHere || r.Party || r.Update || r.Browse || r.Direct || r.StopHost || r.Extra >= 0 || (r.Name ?? "").IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         }
 
         // Server= in the ini holding a room's name instead of an address (players type the name they see in the
@@ -79,6 +80,20 @@ namespace RDR2Coop.Net
         }
 
         // What was typed into the search: no game formatting codes or control characters, trimmed, capped.
+        // "host" or "host:port" typed for Direct join; null when it isn't usable.
+        public static (string Host, int Port)? ParseAddress(string text, int defaultPort)
+        {
+            var t = CleanSearch(text, 80).Replace(" ", "");
+            if (t.Length == 0) return null;
+            int port = defaultPort, colon = t.LastIndexOf(':');
+            if (colon > 0 && t.IndexOf(':') == colon)   // one colon: host:port (IPv6 addresses aren't offered here)
+            {
+                if (!int.TryParse(t.Substring(colon + 1), out port)) return null;
+                t = t.Substring(0, colon);
+            }
+            return ServerLink.UsableServer(t) && ServerLink.UsablePort(port) && t.IndexOf(':') < 0 ? (t, port) : ((string, int)?)null;
+        }
+
         public static string CleanSearch(string text, int max)
         {
             var t = new string((text ?? "").Where(c => c != '~' && !char.IsControl(c)).ToArray()).Trim();

@@ -35,7 +35,7 @@ namespace RDR2Coop.Mod
         public static Func<string> Status;   // one line under the title: connected or not, who's here, whose world this is
         const string Session = "Session", Games = "Games";
 
-        enum Mode { Closed, List, Password, Search }
+        enum Mode { Closed, List, Password, Search, Address }
         const int Rows = 12;
         const int KeyboardPassword = 2;   // KTEXTTYPE_PASSWORD
         const int KeyboardText = 0;       // KTEXTTYPE_DEFAULT
@@ -49,6 +49,7 @@ namespace RDR2Coop.Mod
         readonly Func<string> _updateLabel;   // the update row's text, null when there is none
         readonly Action _update;
         readonly Action _toggleParty;
+        readonly Action _stopHost;
         readonly Keys _closeKey;
         Mode _mode;
         volatile List<Room> _rooms;
@@ -58,10 +59,13 @@ namespace RDR2Coop.Mod
         string _filter = "";
         Room _picked;
         long _keyboardSince;
+        List<Room> _actions = new List<Room>();   // this opening's own rows; the games are added once looked up
+        bool _looked;                             // the games list was looked up since the menu opened
 
         public ServerBrowser(string listServer, Func<Room, bool> isOwn, Func<bool> canHost, Func<string> hostPassword,
-                             Func<string> partyLabel, Action toggleParty, Keys closeKey, Func<string> updateLabel, Action update)
+                             Func<string> partyLabel, Action toggleParty, Keys closeKey, Func<string> updateLabel, Action update, Action stopHost)
         {
+            _stopHost = stopHost;
             _partyLabel = partyLabel;
             _updateLabel = updateLabel;
             _update = update;
@@ -96,7 +100,10 @@ namespace RDR2Coop.Mod
             var actions = new List<Room>();
             if (_updateLabel() != null) actions.Add(new Room { Name = "Update", Version = Protocol.Version, Max = 4, Update = true });
             if (_partyLabel() != null) actions.Add(new Room { Name = "Mission party", Version = Protocol.Version, Max = 4, Party = true });
+            actions.Add(new Room { Name = "Server browser", Version = Protocol.Version, Max = 4, Browse = true });
+            actions.Add(new Room { Name = "Direct join (type an address)", Version = Protocol.Version, Max = 4, Direct = true });
             if (_canHost()) actions.Add(new Room { Name = "Host your own game here", Version = Protocol.Version, Max = 4, HostHere = true });
+            else actions.Add(new Room { Name = "Stop hosting", Version = Protocol.Version, Max = 4, StopHost = true });
             foreach (var section in new[] { MenuExtra.PlayTogether, MenuExtra.Settings, MenuExtra.More })   // grouped under their headings
                 for (int i = 0; i < Extras.Count; i++)
                 {
@@ -105,9 +112,22 @@ namespace RDR2Coop.Mod
                     try { label = Extras[i].Label(); } catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
                     if (label != null) actions.Add(new Room { Name = label, Version = Protocol.Version, Max = 4, Extra = i });
                 }
+            _actions = actions;
+            _rooms = actions;
+            _message = null;
+            _looked = false;
+            _selected = FirstIn(_tab);
+            if (Tabs[_tab] == Games) LookUp();
+        }
+
+        // The games on the home network and online: looked up only when the Games tab is opened (or R), not every time
+        // the menu opens, so opening F10 sends nothing over the network.
+        void LookUp()
+        {
+            var actions = _actions;
+            _looked = true;
             _rooms = actions;
             _message = "Searching for games...";
-            _selected = FirstIn(_tab);
             new Thread(() =>
             {
                 var rooms = new List<Room>();
@@ -128,7 +148,7 @@ namespace RDR2Coop.Mod
         // True when the key was for the browser (the game shouldn't act on it).
         public bool OnKey(Keys key)
         {
-            if (_mode != Mode.List) return _mode == Mode.Password || _mode == Mode.Search;
+            if (_mode != Mode.List) return _mode == Mode.Password || _mode == Mode.Search || _mode == Mode.Address;
             var rooms = Shown();
             switch (key)
             {
@@ -136,7 +156,7 @@ namespace RDR2Coop.Mod
                 case Keys.Down: Step(1); return true;
                 case Keys.Left: case Keys.Q: SwitchTab(-1); return true;
                 case Keys.Right: case Keys.E: case Keys.Tab: SwitchTab(1); return true;
-                case Keys.R: Refresh(); return true;
+                case Keys.R: if (Tabs[_tab] == Games) LookUp(); else Refresh(); return true;
                 case Keys.F:
                     _mode = Mode.Search;
                     _keyboardSince = Environment.TickCount;
@@ -147,6 +167,15 @@ namespace RDR2Coop.Mod
                     if (rooms == null || _selected < 0 || _selected >= rooms.Count || SectionOf(rooms[_selected]) != Tabs[_tab]) return true;
                     var room = rooms[_selected];
                     if (room.Party) { Close(); _toggleParty(); return true; }
+                    if (room.Browse) { _tab = Array.IndexOf(Tabs, Games); _selected = FirstIn(_tab); if (!_looked) LookUp(); return true; }
+                    if (room.StopHost) { Close(); _stopHost(); return true; }
+                    if (room.Direct)
+                    {
+                        _mode = Mode.Address;
+                        _keyboardSince = Environment.TickCount;
+                        MISC.DISPLAY_ONSCREEN_KEYBOARD(KeyboardText, "", "", "", "", "", "", 81);
+                        return true;
+                    }
                     if (room.Extra >= 0 && room.Extra < Extras.Count && Extras[room.Extra].KeepOpen)
                     {
                         var x = Extras[room.Extra];
@@ -178,6 +207,7 @@ namespace RDR2Coop.Mod
                 return null;
             }
             if (_mode == Mode.Search) { TickSearch(); return null; }
+            if (_mode == Mode.Address) { TickAddress(); return null; }
             if (_mode != Mode.Password) return null;
             // The game's keyboard only shows built-in text as its title: ours goes above it.
             DrawLines(new List<(string, Color)>
@@ -207,6 +237,29 @@ namespace RDR2Coop.Mod
             return null;
         }
 
+        // Direct join: an address (and port) typed, then the room's password as for any game.
+        void TickAddress()
+        {
+            DrawLines(new List<(string, Color)>
+            {
+                ("Direct join", Color.FromArgb(255, 200, 40, 40)),
+                ("Type the host's address, e.g. 86.12.34.56 or 86.12.34.56:27460, then Enter (Esc goes back)", Color.White),
+            });
+            int status = MISC.UPDATE_ONSCREEN_KEYBOARD();
+            if (status == 1)
+            {
+                var a = RoomList.ParseAddress(MISC.GET_ONSCREEN_KEYBOARD_RESULT(), ServerLink.DefaultPort);
+                if (a == null) { _message = "That isn't an address: numbers like 86.12.34.56, or a name, optionally :port."; _mode = Mode.List; return; }
+                _picked = new Room { Name = a.Value.Host + (a.Value.Port == ServerLink.DefaultPort ? "" : ":" + a.Value.Port), Address = a.Value.Host,
+                                     Port = a.Value.Port, Version = Protocol.Version, Max = 4 };
+                _mode = Mode.Password;
+                _keyboardSince = Environment.TickCount;
+                MISC.DISPLAY_ONSCREEN_KEYBOARD(KeyboardPassword, "", "", "", "", "", "", 64);
+            }
+            else if (status == 2) _mode = Mode.List;
+            else if (status == 3 && Environment.TickCount - _keyboardSince > 1000) { _message = "The game's keyboard didn't open: put the address in F10 > Settings > Join by address."; _mode = Mode.List; }
+        }
+
         // The search keyboard: what's typed becomes the filter (empty shows everything again).
         void TickSearch()
         {
@@ -221,6 +274,7 @@ namespace RDR2Coop.Mod
                 _filter = RoomList.CleanSearch(MISC.GET_ONSCREEN_KEYBOARD_RESULT(), SearchChars);
                 _tab = Array.IndexOf(Tabs, Games);   // a search is for games
                 _selected = FirstIn(_tab);
+                if (!_looked) LookUp();
                 _mode = Mode.List;
             }
             else if (status == 2) _mode = Mode.List;   // cancelled: the filter stays as it was
@@ -234,7 +288,7 @@ namespace RDR2Coop.Mod
         // like its poker. Rows that still say PlayTogether, the partner actions, are listed under Session.)
         static readonly string[] Tabs = { Session, Games, MenuExtra.Settings, MenuExtra.More };
 
-        static string SectionOf(Room r) => r.Update || r.Party || r.HostHere ? Session
+        static string SectionOf(Room r) => r.Update || r.Party || r.HostHere || r.Browse || r.Direct || r.StopHost ? Session
             : r.Extra >= 0 && r.Extra < Extras.Count ? (Extras[r.Extra].Section == MenuExtra.PlayTogether ? Session : Extras[r.Extra].Section) : Games;
 
         // rooms: the list the caller draws from (the server search swaps _rooms from its own thread: a list read again
@@ -261,6 +315,7 @@ namespace RDR2Coop.Mod
         {
             _tab = (_tab + by + Tabs.Length) % Tabs.Length;
             _selected = FirstIn(_tab);
+            if (Tabs[_tab] == Games && !_looked) LookUp();
         }
 
         // Layout on the 1280x720 grid, in the game's own pause-menu style: a framed panel on its ink texture, the game's
@@ -396,6 +451,9 @@ namespace RDR2Coop.Mod
             if (r.Update) return ("Update", "Downloads the new version (only ones signed by the mod) and keeps your settings. Press Insert afterwards to load it.");
             if (r.Party) return ("Mission party", "When you start a story mission, your partners are asked to join it and come along. Only the host can switch this. Enter switches it on or off.");
             if (r.HostHere) return ("Host here", "Start your own co-op game on this PC: your story, your world. Friends join you from their co-op menu (give them the password).");
+            if (r.Browse) return ("Server browser", "The games you can join, on your home network and online (the Games tab). F there finds one by name.");
+            if (r.Direct) return ("Direct join", "Join a game by its address, when it isn't in the list: type the host's address (F10 shows it on their screen), then the room's password.");
+            if (r.StopHost) return ("Stop hosting", "Closes your game to partners: anyone in it is dropped, and you play on your own. Host again or join a game any time from here. The mod hosts again at the next game start.");
             if (r.Extra >= 0 && r.Extra < Extras.Count)
             {
                 string help = null;
@@ -411,7 +469,7 @@ namespace RDR2Coop.Mod
 
         void Row(Room r, bool chosen, float y)
         {
-            bool off = r.Extra < 0 && !r.Update && !r.Party && !r.HostHere && (r.Version != Protocol.Version || r.Players >= r.Max);
+            bool off = r.Extra < 0 && !r.Update && !r.Party && !r.HostHere && !r.Browse && !r.Direct && !r.StopHost && (r.Version != Protocol.Version || r.Players >= r.Max);
             float x = X0 + Pad;
             if (chosen) { Ui.Box(x, y - 4f, ListW, RowH - 2f, Chosen); Ui.Box(x, y - 4f, 3f, RowH - 2f, Red); }
             var c = off ? Faint : chosen ? Cream : Text;
@@ -419,6 +477,7 @@ namespace RDR2Coop.Mod
             if (r.Update) Ui.TextAt(_updateLabel() ?? "Updated: press Insert to load it", x, y, 0.34f, chosen ? Cream : Red, Ui.BodyFont);
             else if (r.Party) Ui.TextAt(_partyLabel() ?? "Mission party (host only)", x, y, 0.34f, c, Ui.BodyFont);
             else if (r.HostHere) Ui.TextAt("Host your own game here", x, y, 0.34f, c, Ui.BodyFont);
+            else if (r.Browse || r.Direct || r.StopHost) Ui.TextAt(r.Name, x, y, 0.34f, c, Ui.BodyFont);
             else if (r.Extra >= 0) Ui.TextAt(r.Name, x, y, 0.34f, c, Ui.BodyFont);
             else
             {

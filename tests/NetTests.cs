@@ -227,9 +227,15 @@ static class NetTests
         Check(RoomList.Filter(rooms, "zzz").Count == 1, "no match leaves the menu rows");
         rooms.Add(new Room { Name = "Play cards here", Extra = 0 });
         Check(RoomList.Filter(rooms, "zzz").Count == 2, "a feature's row stays too");
+        rooms.Add(new Room { Name = "Server browser", Browse = true }); rooms.Add(new Room { Name = "Stop hosting", StopHost = true });
+        Check(RoomList.Filter(rooms, "zzz").Count == 4, "the Session tab's own rows stay too");
         Check(RoomList.CleanSearch("  ~r~Posse\n ", 30) == "rPosse", "game codes and control characters out");
         Check(RoomList.CleanSearch(new string('a', 40), 30).Length == 30, "capped");
         Check(RoomList.CleanSearch(null, 30) == "", "nothing typed");
+        Check(RoomList.ParseAddress(" 86.12.34.56 ", 27460) == ("86.12.34.56", 27460), "direct join: address, default port");
+        Check(RoomList.ParseAddress("example.org:30814", 27460) == ("example.org", 30814), "direct join: address and port");
+        Check(RoomList.ParseAddress("1.2.3.4:99999", 27460) == null && RoomList.ParseAddress("", 27460) == null
+              && RoomList.ParseAddress("1.2.3.4:abc", 27460) == null, "direct join: typos refused");
     }
 
     static void EmoteNotices()

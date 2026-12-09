@@ -145,6 +145,7 @@ static class Setup
         }
         Console.WriteLine("\nDone. Start the game as usual; a subtitle says when you've joined.");
         Console.WriteLine("In game: Insert reloads the mod, F10 shows co-op status.");
+        Console.WriteLine("\nRDR2 Co-op is free and always will be. Enjoying it? Optional tips: ko-fi.com/rdr2_coop");
     }
 
     static void InstallScriptHook(string game)

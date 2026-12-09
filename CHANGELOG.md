@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.23 (beta, 9 Dec 2026) - protocol 14
+- The co-op menu's Session tab is a proper start page: Server browser (the
+  Games tab), Direct join (type the host's address, then the password),
+  Host your own game here / Stop hosting (closes your game to partners until
+  you host or join again; the next game start hosts as usual), then your
+  partner actions.
+- The game list is only looked up when you open the Games tab (or press R),
+  not every time F10 opens: opening the menu sends nothing over the network.
+- "Support the mod" moved from the More tab to the end of the Session tab.
+  The installer's last screen mentions the Ko-fi page too. Tips stay optional
+  and buy nothing.
+
 ## 0.9.1-beta.22 (beta, 9 Dec 2026) - protocol 14
 - Installer: when it can't download ScriptHookRDR2 (some PCs can't reach
   dev-c.com: "The remote name could not be resolved"), it no longer stops
