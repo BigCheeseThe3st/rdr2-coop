@@ -3,6 +3,11 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- The log now says why your game slowed down ("ours started, x0.35 (weapon wheel)"): Dead Eye, the weapon
+  wheel (Tab), the satchel, or something else. It used to name only Dead Eye, so the weapon wheel's slow motion
+  looked like a bug.
+
 ## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
 - **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
   Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and
