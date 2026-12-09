@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Mission dialogue: a guest whose copy of a conversation ended before the host's (8 Dec: Polite Society's wagon
+  ride, MUD3_IG22_A) heard it start over from the first line every few seconds, 35 times. Now it is played again
+  only once the host's line is past where the guest got, and from the host's line (up to 60 lines in, was 12).
+  The host's log says when its line moves.
+- Mission dialogue outside cutscenes: sync scripted conversations across story, RCM stranger, chapter side, companion activity, and camp scripts by root ID, audio text block, and speaker table (`[Gameplay] MissionDialogue=Yes`, `NoticeKind.Dialogue = 30`), logging once when a script has no static dialogue table.
+
 ## 0.9.1-beta.28 (beta, 9 Dec 2026) - protocol 14
 - Easy uninstall: installing or updating now puts "RDR2Coop Uninstall.exe"
   in the game folder. Double-click it, press Enter, done. Uninstalling also

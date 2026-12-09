@@ -178,4 +178,19 @@ namespace RDR2Coop.Net
             return roots;
         }
     }
+
+    /// <summary>
+    /// Guest: whether to (re)start a conversation the host is still playing. 8 Dec 2026: the host's MUD3_IG22_A stayed
+    /// at line 0 for minutes; the guest's own copy ended after a few seconds and was started again from line 0 on every
+    /// resend (35 times). Now a root the guest has played is started again only once the host's line is past the last
+    /// line the guest reached (a fresh play after the host stops it is a new conversation).
+    /// </summary>
+    public static class DialogueReplay
+    {
+        /// <summary>The most lines skipped to catch up with the host's line.</summary>
+        public const int MaxSkip = 60;
+
+        public static bool Play(string root, int hostLine, string doneRoot, int doneLine) =>
+            !string.Equals(root, doneRoot, StringComparison.Ordinal) || hostLine > doneLine;
+    }
 }

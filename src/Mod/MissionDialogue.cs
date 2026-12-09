@@ -22,6 +22,7 @@ namespace RDR2Coop.Mod
         ulong[] _buf;
         uint[] _sideHashes, _campHashes;
         bool _hostLoggedSpeakers;
+        int _hostLine = -1;
         List<KeyValuePair<string, int>> _speakers = new List<KeyValuePair<string, int>>();
         List<string> _dynamicRoots = new List<string>();
 
@@ -30,6 +31,9 @@ namespace RDR2Coop.Mod
         long _pendingAt, _blockWaitSince = -1;
         bool _blockTimedOut;
         string _playingRoot, _loadedBlock;
+        string _doneRoot, _noReplayLogged;   // the conversation we played here and how far (DialogueReplay)
+        int _doneLine = -1, _reachedLine;
+        long _playStartMs;
         readonly HashSet<string> _boundSpeakers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public void HostTick(ServerLink link, OwnedWorld owned, string mission, bool hostingParty, long now)
@@ -147,6 +151,8 @@ namespace RDR2Coop.Mod
 
             link.SendNotice(Protocol.Broadcast, NoticeKind.Dialogue, msg.Write());
             _hostSentMs = now;
+            if (!isNew && line != _hostLine) CoopScript.Log($"mission dialogue: host {active} at line {line}");
+            _hostLine = line;
             if (isNew)
             {
                 _hostRoot = active;
@@ -250,9 +256,19 @@ namespace RDR2Coop.Mod
             {
                 if (_pending != null && string.Equals(_pending.Root, msg.Root, StringComparison.Ordinal)) _pending = null;
                 if (string.Equals(_playingRoot, msg.Root, StringComparison.Ordinal)) StopLocal("host stopped " + msg.Root);
+                if (string.Equals(_doneRoot, msg.Root, StringComparison.Ordinal)) { _doneRoot = null; _doneLine = -1; _noReplayLogged = null; }   // a later play is a new one
                 return;
             }
             if (string.Equals(_playingRoot, msg.Root, StringComparison.Ordinal) && AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(msg.Root)) return;
+            if (!DialogueReplay.Play(msg.Root, msg.Line, _doneRoot, _doneLine))
+            {
+                if (_noReplayLogged != msg.Root)
+                {
+                    _noReplayLogged = msg.Root;
+                    CoopScript.Log($"mission dialogue: {msg.Root} already played here to line {_doneLine}; the host is at line {msg.Line}: not again until the host is past it");
+                }
+                return;
+            }
             if (_pending != null && string.Equals(_pending.Root, msg.Root, StringComparison.Ordinal))
             {
                 _pendingAt = now;
@@ -272,9 +288,12 @@ namespace RDR2Coop.Mod
                 if (_playingRoot != null) StopLocal("not eligible / cutscene");
                 return;
             }
+            if (_playingRoot != null && AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(_playingRoot))
+                _reachedLine = Math.Max(_reachedLine, AUDIO.GET_CURRENT_SCRIPTED_CONVERSATION_LINE(_playingRoot));
             if (_playingRoot != null && !AUDIO.IS_SCRIPTED_CONVERSATION_PLAYING(_playingRoot))
             {
-                CoopScript.Log($"mission dialogue: {_playingRoot} finished locally");
+                CoopScript.Log($"mission dialogue: {_playingRoot} finished locally at line {_reachedLine} after {now - _playStartMs} ms");
+                Done(_playingRoot);
                 _playingRoot = null;
                 _boundSpeakers.Clear();
             }
@@ -340,12 +359,21 @@ namespace RDR2Coop.Mod
                 bound.Add(sp.Key);
             }
             AUDIO.START_SCRIPT_CONVERSATION(_pending.Root, true, true, false);
-            int skips = Math.Min(Math.Max(0, _pending.Line), 12);
+            int skips = Math.Min(Math.Max(0, _pending.Line), DialogueReplay.MaxSkip);
             for (int i = 0; i < skips; i++) AUDIO.SKIP_TO_NEXT_SCRIPTED_CONVERSATION_LINE(_pending.Root);
 
             CoopScript.Log($"mission dialogue: playing {_pending.Root} ({_pending.TextBlock}, line {_pending.Line}, created={created}, bound=[{(bound.Count == 0 ? "none" : string.Join(", ", bound))}])");
             _playingRoot = _pending.Root;
+            _reachedLine = skips; _playStartMs = now;
             _pending = null;
+        }
+
+        // How far we got with a conversation, so the host's resends don't start it over (DialogueReplay).
+        void Done(string root)
+        {
+            if (!string.Equals(_doneRoot, root, StringComparison.Ordinal)) _noReplayLogged = null;
+            _doneLine = string.Equals(_doneRoot, root, StringComparison.Ordinal) ? Math.Max(_doneLine, _reachedLine) : _reachedLine;
+            _doneRoot = root;
         }
 
         public void StopForCutscene()
@@ -358,6 +386,7 @@ namespace RDR2Coop.Mod
         {
             if (_playingRoot == null) return;
             string root = _playingRoot;
+            Done(root);
             _playingRoot = null;
             _boundSpeakers.Clear();
             AUDIO.STOP_SCRIPTED_CONVERSATION(root, true, true);
@@ -407,6 +436,7 @@ namespace RDR2Coop.Mod
             _speakers.Clear();
             _dynamicRoots.Clear();
             _pending = null;
+            _doneRoot = null; _doneLine = -1; _noReplayLogged = null; _hostLine = -1;
             if (_playingRoot != null)
             {
                 AUDIO.STOP_SCRIPTED_CONVERSATION(_playingRoot, true, true);
