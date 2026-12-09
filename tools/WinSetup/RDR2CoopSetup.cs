@@ -158,11 +158,29 @@ static class Setup
             {
                 Console.WriteLine("  downloading ScriptHookRDR2 ...");
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;   // TLS 1.2
-                using (var wc = new WebClient())
+                while (true)
                 {
-                    wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-                    wc.Headers.Add("Referer", ShrPage);
-                    wc.DownloadFile(ShrUrl, zip);
+                    try
+                    {
+                        using (var wc = new WebClient())
+                        {
+                            wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+                            wc.Headers.Add("Referer", ShrPage);
+                            wc.DownloadFile(ShrUrl, zip);
+                        }
+                        break;
+                    }
+                    catch (WebException e)
+                    {
+                        // Some PCs can't reach dev-c.com (DNS or the provider blocks it): take the zip the player fetched by hand.
+                        string own = ShrZipNearby(Path.GetFileName(zip));
+                        if (own != null && Sha256(own) == ShrSha256) { File.Copy(own, zip, true); Console.WriteLine("  using " + own); break; }
+                        Console.WriteLine("  couldn't download ScriptHookRDR2 (" + e.Message + ").");
+                        Console.WriteLine("  Fix: open " + ShrPage + " in your browser, download " + Path.GetFileName(zip));
+                        Console.WriteLine("  into your Downloads folder (or next to this installer), then press Enter here.");
+                        Console.WriteLine("  (Browser can't open it either? Try again later, or with another DNS such as 1.1.1.1.)");
+                        Ask("Press Enter to try again", "");
+                    }
                 }
                 if (Sha256(zip) != ShrSha256)
                 {
@@ -176,6 +194,17 @@ static class Setup
                     z.GetEntry(name).ExtractToFile(Path.Combine(game, Path.GetFileName(name)), true);
             Console.WriteLine("  ScriptHookRDR2 1.0.1491.17 installed");
         }
+    }
+
+    static string ShrZipNearby(string name)
+    {
+        foreach (var dir in new[] { AppDomain.CurrentDomain.BaseDirectory,
+                                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") })
+        {
+            string f = Path.Combine(dir, name);
+            if (File.Exists(f)) return f;
+        }
+        return null;
     }
 
     // Empties the mod's folder except backup\ (the player's save backups and their own story's checkpoint).

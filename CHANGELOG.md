@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.22 (beta, 9 Dec 2026) - protocol 14
+- Installer: when it can't download ScriptHookRDR2 (some PCs can't reach
+  dev-c.com: "The remote name could not be resolved"), it no longer stops
+  with "Something went wrong". It uses the zip if you've already saved it in
+  Downloads or next to the installer; otherwise it tells you where to get
+  it in your browser and waits for you to press Enter to try again.
+
 ## 0.9.1-beta.21 (beta, 9 Dec 2026) - protocol 14
 - Installer: always asks which game folder to install to. It used to pick the
   only copy it found without asking, so a leftover copy (or an old launcher
