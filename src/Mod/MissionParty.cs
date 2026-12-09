@@ -133,6 +133,7 @@ namespace RDR2Coop.Mod
         public void Tick(ServerLink link, PlayerState? hostState, long now)
         {
             if (HostWorld.Swapping) return;   // the host's story is being swapped in: the screen and the player are the restore's
+            if (HostWorld.HoldsParty) { _goNow = false; _prompt.Tick(false, now); return; }
             if (_mode == Mode.Hosting)
             {
                 if (!link.IAmHost) { End(link, "you're no longer the host"); return; }

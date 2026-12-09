@@ -241,7 +241,8 @@ namespace RDR2Coop.Mod
             ServerBrowser.Status = () => _link == null ? null
                 : _link.State != LinkState.Connected ? "Not connected (" + _link.State + ")"
                 : string.Join(", ", _link.Roster.Select(p => p.Name + (p.Role == PlayerRole.Host ? " (host)" : "")))
-                  + "    this area: " + (_owner == 0 ? "-" : _owner == _link.MyId ? "your game" : _link.NameOf(_owner) + "'s game");
+                  + "    this area: " + (_owner == 0 ? "-" : _owner == _link.MyId ? "your game" : _link.NameOf(_owner) + "'s game")
+                  + (_hostWorld?.Status is string hw ? "    " + hw : "");
             string dll = Path.Combine(BaseDirectory, "RDR2Coop.dll");   // where ScriptHookRDR2DotNet loaded us from
             if (!File.Exists(dll)) dll = Path.Combine(BaseDirectory, "scripts", "RDR2Coop.dll");
             _updater = new Updater(dll,
@@ -473,7 +474,7 @@ namespace RDR2Coop.Mod
         void ClearSession()
         {
             PickList.Close();
-            _missionBlock.Restore();
+            if (_hostWorld == null || !_hostWorld.InHostStory) _missionBlock.Restore();
             _party.Leave();
             _companions.Clear();
             _chat.Clear();
@@ -655,7 +656,19 @@ namespace RDR2Coop.Mod
             _missionProbe.Tick(now);
             _missionRoles.Tick(now);
             _missionRec?.Tick(now, h => _remotes.Values.Any(r => r.Puppet != null && r.Puppet.Handle == h) ? "partner" : null);
-            _missionBlock.Tick(!Sync.OwnMissionsAsGuest && _link != null && _link.State == LinkState.Connected && !_link.IAmHost, now);
+            var meTick = Game.Player?.Character;
+            bool playerDead = meTick != null && meTick.Exists() && ENTITY.IS_ENTITY_DEAD(meTick.Handle);
+            bool blockOwn = StoryPull.ShouldBlockOwnMissions(
+                Sync.OwnMissionsAsGuest,
+                _link != null && _link.State == LinkState.Connected && !_link.IAmHost,
+                _hostWorld != null && _hostWorld.InHostStory,
+                _hostWorld != null && _hostWorld.RestartingOwnMission);
+            bool allowFlowSuppress = StoryPull.ShouldSuppressFlow(
+                blockOwn,
+                _hostWorld != null && _hostWorld.InHostStory,
+                _hostWorld != null && _hostWorld.RestartingOwnMission,
+                playerDead);
+            _missionBlock.Tick(blockOwn, allowFlowSuppress, now);
             OwnMissionWarning(now);
             _tables.Tick(_link, now);
             Activities.Tick(_link, now);   // after the tables: its Busy counts theirs
@@ -1177,7 +1190,9 @@ namespace RDR2Coop.Mod
         long _ownMissionSaid;
         void OwnMissionWarning(long now)
         {
-            string running = _link != null && _link.State == LinkState.Connected && !_link.IAmHost && !Sync.OwnMissionsAsGuest ? _missionProbe.Running : null;
+            // Joining the host's story ends it when StoryPull is on (#107): suppress unless StoryPull=No or it timed out.
+            string running = _link != null && _link.State == LinkState.Connected && !_link.IAmHost && !Sync.OwnMissionsAsGuest
+                             && (!HostWorld.EndsOwnMissions || (_hostWorld != null && _hostWorld.StoryPullTimedOut)) ? _missionProbe.Running : null;
             if (running == null) { _ownMissionWarned = null; return; }
             if (running != _ownMissionWarned)
             {
@@ -1252,6 +1267,7 @@ namespace RDR2Coop.Mod
                                                                             + _tables.Doing(p.Id, _link.MyId, _clock.ElapsedMilliseconds)));
                 string area = _owner == 0 ? "-" : _owner == _link.MyId ? "your game" : _link.NameOf(_owner) + "'s game";
                 Say((_byNameNote != null ? _byNameNote + " | " : "") + $"Co-op {BuildInfo.Version}: {_link.State} | players: {players} | this area: {area} | NPC copies: {_mirror.Count} | {_party.Status}" +
+                    (_hostWorld?.Status is string hws ? " | " + hws : "") +
                     (_builtIn != null ? " | " + _builtIn.Status : "") + (_updater?.Available != null ? $" | {_updater.Available} is out: F10 twice > Update" : "") +
                     (_browserKey == Keys.None ? $" | {_statusKey} again: server browser" : "") + (_logs?.Status(_clock.ElapsedMilliseconds) is string ls ? " | " + ls : ""));
             }

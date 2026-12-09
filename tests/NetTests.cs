@@ -17,6 +17,10 @@ static class NetTests
         Run("STUN: RFC 5769 address, round trip, integrity", StunCodec);
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
+        Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
+        Run("story pull: Chapter 1 join permission, SetSpawn preserving upper bits, HoldParty and NeedsPlacing", StoryPullRules);
+        Run("mission IPL sync: known Ch.1 table, wire format/parse, diff calculation", MissionIplSync);
+        Run("ch1->ch2 story pull: chapter detection, Horseshoe bounds and post-leave auto-restart rules", Chapter1ToChapter2Tests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -3974,5 +3978,202 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void HostWorldQueueAndEpochs()
+    {
+        // 1. Transition queue replacement rules & named blockers
+        var q = new HostWorldQueue();
+        q.Request(WorldMoveKind.Join, "session joined", 1000);
+        q.Request(WorldMoveKind.Reswap, "camp moved", 1500);
+        Check(q.Kind == WorldMoveKind.Join, "Reswap during queued Join keeps Join");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000, out bool changed, out bool stuck, out _) && changed && !stuck, "blocked by cutscene");
+        Check(q.SubtitleText("Arthur") == "Co-op: joining Arthur's story after the cutscene", "cutscene subtitle");
+        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (waiting for cutscene)", "F10 status");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs, out changed, out stuck, out _) && !changed && stuck, "3-min stuck logs once");
+        Check(!q.Evaluate(WorldBlocker.Cutscene, 2000 + HostWorldQueue.StuckWaitMs + 1000, out _, out stuck, out _) && !stuck, "stuck logs only once per blocker");
+        q.Request(WorldMoveKind.Leave, "host changed", 200000);
+        Check(q.Kind == WorldMoveKind.Leave && q.LastBlocker == WorldBlocker.None, "Leave cancels queued Join");
+        Check(q.Evaluate(WorldBlocker.None, 200100, out _, out _, out _), "ready when unblocked");
+
+        // 2. SettleGate + HostRestarted + CatchUpLive + SafeHostPosition
+        var gate = new SettleGate();
+        Check(gate.IsOpen && gate.Tick(true, 1000) && !gate.IsOpen, "SettleGate closes on busy host");
+        Check(!gate.Tick(false, 2000) && !gate.IsOpen && gate.Tick(false, 2000 + SettleGate.SettleMs) && gate.IsOpen, "SettleGate opens after 3 s calm");
+        Check(StoryPull.HostRestarted(20000, 1000) && !StoryPull.HostRestarted(20000, 18000), "HostRestarted clock detection");
+        Vec3? lastSafe = null;
+        var p1 = StoryPull.SafeHostPosition(new Vec3(10, 20, 30), PoseFlags.None, false, 0, false, ref lastSafe);
+        var p2 = StoryPull.SafeHostPosition(new Vec3(10, 20, 99), PoseFlags.Falling, false, 0, false, ref lastSafe);
+        Check(p1.X == 10 && p2.Z == 30, "SafeHostPosition falls back to last on-foot coord");
+
+        // 3. Epoch wire format + backward compatibility with epoch-less messages (treated as 0)
+        var host = TestWorld(5);
+        host[WorldLayout.Chapter - WorldLayout.First] = 2;
+        host[WorldLayout.Camp - WorldLayout.First] = 1;
+        host[WorldLayout.Model - WorldLayout.First] = 0x0D7114C9;
+        var packed = WorldShare.Pack(host);
+        var piecesWithEpoch = WorldShare.Pieces(9, packed, 0x0D7114C9, 4);
+        var asm = new WorldStateAssembler();
+        ulong[] got = null;
+        foreach (var l in piecesWithEpoch) got = asm.Add(l) ?? got;
+        Check(got != null && asm.Epoch == 4, "assembler parses epoch 4");
+
+        var piecesOld = WorldShare.Pieces(10, packed, 0x0D7114C9);
+        var asmOld = new WorldStateAssembler();
+        ulong[] gotOld = null;
+        foreach (var l in piecesOld) gotOld = asmOld.Add(l) ?? gotOld;
+        Check(gotOld != null && asmOld.Epoch == 0, "epoch-less full defaults to 0");
+
+        var prev = (ulong[])host.Clone();
+        host[12106 - WorldLayout.First + 5] = 77;
+        var diffs = WorldShare.Diff(1, prev, host, 4);
+        var guest = (ulong[])prev.Clone();
+        uint parsedEp = 0;
+        foreach (var d in diffs) Check(WorldShare.Apply(d, guest, out parsedEp) != null && parsedEp == 4, "diff parses epoch 4");
+        var oldGuest = (ulong[])prev.Clone();
+        foreach (var d in WorldShare.Diff(1, prev, host)) Check(WorldShare.Apply(d, oldGuest, out parsedEp) != null && parsedEp == 0, "epoch-less diff defaults to 0");
+
+        var sums = WorldShare.Sums(2, host, 4);
+        Check(WorldShare.Mismatches(sums[0], guest, out parsedEp).Count == 0 && parsedEp == 4, "sums parses epoch 4");
+        Check(WorldShare.Mismatches(WorldShare.Sums(2, host)[0], guest, out parsedEp).Count == 0 && parsedEp == 0, "epoch-less sums defaults to 0");
+
+        Check(WorldShare.TryParseReswap(WorldShare.FormatReswap(5, "chapter changed"), out uint rEp, out string rWhy) && rEp == 5 && rWhy == "chapter changed", "reswap round-trip");
+        Check(WorldShare.TryParseReswap("reswap", out rEp, out _) && rEp == 0, "legacy bare reswap parses as epoch 0");
+
+        Check(StoryPull.CatchUpLive(true, guest, host, 4, 4), "CatchUpLive allows matching camp/chapter/model/epoch");
+        Check(!StoryPull.CatchUpLive(true, guest, host, 4, 5), "CatchUpLive refuses mismatched epoch");
+
+        // 4. SpawnOf + CampAnchor + World bounds clamping (PR #106 safe placement)
+        var ch1Zero = new ulong[WorldLayout.Total];
+        ch1Zero[WorldLayout.Chapter - WorldLayout.First] = 0;
+        ch1Zero[WorldLayout.Camp - WorldLayout.First] = 43;
+        var colter = WorldLayout.SpawnOf(ch1Zero);
+        Check(colter.X < -1300f && colter.Y > 2400f, "SpawnOf(0,0,0) in Ch.1 falls back to Colter");
+        var testW = TestWorld(6);
+        WorldLayout.SetSpawn(testW, -1641.1f, -1359.98f, 83.49f);
+        var epSpawn = WorldLayout.SpawnOf(testW);
+        Check(Math.Abs(epSpawn.X - (-1641.1f)) < 0.01f && Math.Abs(epSpawn.Y - (-1359.98f)) < 0.01f, "SpawnOf returns non-zero dump spawn");
+
+        var gp = new Vec3(-1677f, -1453f, 86f);
+        var clampedCh1 = StoryPull.ClampToWorldBounds(gp, 0, 43, colter, out bool wasClamped);
+        Check(wasClamped && Math.Abs(clampedCh1.X - colter.X) < 0.1f && Math.Abs(clampedCh1.Y - colter.Y) < 0.1f, "Great Plains clamped to Colter in Ch.1");
+        var colterOk = StoryPull.ClampToWorldBounds(new Vec3(-1332f, 2449f, 309f), 0, 43, colter, out bool keptCh1);
+        Check(!keptCh1 && colterOk.Y > 2400f, "Colter coords kept in Ch.1");
+        var guarma = WorldLayout.CampAnchor(4, 22);
+        var clampedMain = StoryPull.ClampToWorldBounds(guarma, 1, 79, WorldLayout.CampAnchor(1, 79), out bool clampGuarmaOut);
+        Check(clampGuarmaOut && clampedMain.Y > -500f, "Guarma coords clamped out of Ch.2 mainland");
+        var clampedGuarma = StoryPull.ClampToWorldBounds(gp, 4, 22, guarma, out bool clampMainOut);
+        Check(clampMainOut && clampedGuarma.Y < -5600f, "mainland coords clamped in Ch.5 Guarma");
+        StoryPull.ClampToWorldBounds(new Vec3(0f, 0f, 0f), 2, 58, WorldLayout.CampAnchor(2, 58), out bool clampZero);
+        Check(clampZero, "origin (0,0,0) clamped to camp anchor");
+    }
+
+    static void StoryPullRules()
+    {
+        Check(StoryPull.CanJoin(true, true, false, null), "clean SP allows join");
+        Check(StoryPull.CanJoin(true, false, false, () => "winter1"), "own story mission allowed when EndsOwnMissions enabled");
+        Check(!StoryPull.CanJoin(true, false, false, () => null), "no story mission name refuses");
+        Check(!StoryPull.CanJoin(true, false, true, () => "winter1"), "keepOwnMissions blocks join");
+        Check(!StoryPull.CanJoin(false, false, false, () => "winter1"), "not calm blocks join");
+
+        var w = TestWorld(6);
+        ulong upper = w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL;
+        WorldLayout.SetSpawn(w, -1916.6f, 1337.1f, 201.1f);
+        Check(WorldLayout.FloatAt(w, WorldLayout.Spawn) == -1916.6f
+              && WorldLayout.FloatAt(w, WorldLayout.Spawn + 1) == 1337.1f
+              && WorldLayout.FloatAt(w, WorldLayout.Spawn + 2) == 201.1f, "x, y, z stored in spawn slots");
+        Check((w[WorldLayout.Spawn - WorldLayout.First] & 0xFFFFFFFF00000000UL) == upper, "upper 32 bits preserved");
+        Check(WorldLayout.IsOwn(WorldLayout.Spawn) && WorldLayout.IsOwn(WorldLayout.Spawn + 2) && !WorldLayout.IsOwn(WorldLayout.Camp), "spawn is Own, camp is host's");
+
+        Check(StoryPull.HoldParty(true, false, false, false, false, false, false), "swapping holds party");
+        Check(StoryPull.HoldParty(false, true, false, false, false, false, false), "ending own mission holds party");
+        Check(StoryPull.HoldParty(false, false, true, false, false, false, false), "queued join holds party");
+        Check(StoryPull.HoldParty(false, false, false, true, false, false, false), "prologue intro holds party unconditionally (no timeout)");
+        Check(StoryPull.HoldParty(false, false, false, false, true, false, false), "unjoined own cutscene holds party");
+        Check(StoryPull.HoldParty(false, false, false, false, false, true, false), "post-leave restart holds party");
+        Check(StoryPull.HoldParty(false, false, false, false, false, false, true), "unjoined Ch.1 guest holds party");
+        Check(!StoryPull.HoldParty(false, false, false, false, false, false, false), "Joined guest outside intro allows party");
+        Check(StoryPull.NeedsPlacing(StoryPull.NextToM + 1f) && !StoryPull.NeedsPlacing(5f), "NeedsPlacing threshold");
+
+        Check(StoryPull.InWorldBounds(new Vec3(-565f, 2690f, 319f), 0, 43), "Adler Ranch inside Ch.1 bounds");
+        Check(StoryPull.InWorldBounds(new Vec3(-964f, 670f, 105f), 0, 43), "winter4 train robbery inside Ch.1 bounds");
+
+        Check(StoryPull.IsPrologueIntro(0, "winter1", true, false), "wagon intro blocks join");
+        Check(StoryPull.IsPrologueIntro(0, "winter1", true, true), "WS_COLTER_STAGE_WINTER1_INTRO world state blocks join");
+        Check(StoryPull.IsPrologueIntro(0, "winter1", false, false), "cabin/cutscene before control blocks join");
+        Check(StoryPull.IsPrologueIntro(0, null, true, false), "initial Ch.1 intro state blocks join");
+        Check(!StoryPull.IsPrologueIntro(0, "winter1", false, true), "player control in Colter allows join");
+        Check(!StoryPull.IsPrologueIntro(0, null, false, true), "Colter free roam allows join");
+        Check(!StoryPull.IsPrologueIntro(1, "mudtown1", false, false), "Ch.2 is not prologue intro");
+
+        Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0) && StoryPull.ShouldAutoRestartPostLeave("winter2", 0), "auto-restarts unfinished Ch.1 mission on leave");
+        Check(!StoryPull.ShouldAutoRestartPostLeave(null, 0) && !StoryPull.ShouldAutoRestartPostLeave("", 0) && !StoryPull.ShouldAutoRestartPostLeave("mudtown2", 1), "does not auto-restart outside Ch.1 or clean saves");
+
+        Check(!StoryPull.ShouldFinishPostLeaveRestart(false, true, false, false, true, 3000), "does not unfreeze early while still in prologue intro before cutscene");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(true, true, false, true, true, 3000), "finishes when intro cutscene starts");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, false, true, false, true, 3000), "finishes once Colter player control returns");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, StoryPull.PostLeaveRestartTimeoutMs + 1), "45 s fallback timeout honored");
+
+        Check(StoryPull.ShouldSuppressFlow(true, true, false, false), "suppresses flow normally while guest");
+        Check(StoryPull.ShouldSuppressFlow(true, true, false, true), "Bug B: keeps flow bit 1<<20 held on death while InHostStory");
+        Check(!StoryPull.ShouldSuppressFlow(true, true, true, false), "releases flow hold when restarting own Ch.1 mission");
+        Check(!StoryPull.ShouldSuppressFlow(true, false, false, true), "releases bit 1<<20 on death outside host story");
+        Check(!StoryPull.ShouldSuppressFlow(false, false, false, false), "does not suppress flow when not blocking guest missions");
+
+        Check(!StoryPull.ShouldBlockOwnMissions(false, true, false, true), "does not block own missions while restarting Ch.1 mission behind fade");
+        Check(StoryPull.ShouldBlockOwnMissions(false, true, false, false), "blocks own missions for connected guest outside own restart");
+        Check(StoryPull.ShouldBlockOwnMissions(false, false, true, false), "blocks own missions while in host story");
+        Check(!StoryPull.ShouldBlockOwnMissions(true, true, true, false), "OwnMissionsAsGuest bypasses MissionBlock");
+
+        Check(StoryPull.ShouldBlockOnPrologueIntro(true, false, false), "normal fresh Ch.1 prologue intro blocks join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, true, false), "post-leave Ch.1 restart allows StartAsking to cancel & join");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(true, false, true), "timed-out Ch.1 restart does not stay permanently blocked on Intro");
+        Check(!StoryPull.ShouldBlockOnPrologueIntro(false, false, false), "non-intro allows join");
+
+        Check(StoryPull.IgnoreSelfFadeForJoin(true, false), "ignores self-held restart fade so Join can cancel restart");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(true, true), "real mission scene cutscene still blocks Join even if restarting flag was set");
+        Check(!StoryPull.IgnoreSelfFadeForJoin(false, false), "normal screen fade outside restart still blocks Join");
+
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", true) == "winter1", "cancelled Ch.1 restart preserves _postLeaveMission for SaveGuard when winter1 thread hasn't started yet");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard(null, "winter1", false) == null, "completed or timed-out restart never leaks stale _postLeaveMission into later free-roam join");
+        Check(StoryPull.EffectiveOwnMissionForSaveGuard("winter2", "winter1", true) == "winter2", "running own mission wins over _postLeaveMission");
+        Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0), "preserved winter1 in Ch.1 auto-restarts with intro after leaving host");
+    }
+
+    static void MissionIplSync()
+    {
+        Check(MissionIpls.IsKnown(0x13E8A477u), "winter1 Adler Ranch IPL 334010167 in known table");
+        Check(!MissionIpls.IsKnown(MissionIpls.Joaat("WIN1_INTRO_CUTSCENE")), "WIN1_INTRO_CUTSCENE excluded");
+        Check(!MissionIpls.IsKnown(unchecked((uint)-717025835)), "-717025835 intro IPL excluded");
+        Check(!MissionIpls.IsKnown(MissionIpls.Joaat("WEATHERVOL_CHPT1_SNOWSTORM")), "snowstorm volume excluded");
+
+        Check(MissionIpls.FormatNotice(null) == "ipls" && MissionIpls.FormatNotice(new uint[0]) == "ipls", "empty IPLs formats as 'ipls'");
+        Check(MissionIpls.TryParseNotice("ipls", out var empty) && empty.Count == 0, "empty 'ipls' parses cleanly");
+
+        uint deadHorse = MissionIpls.Joaat("DIS_GRZ_00_DEAD_HORSE");
+        string msg = MissionIpls.FormatNotice(new[] { deadHorse, 0x13E8A477u, 0xDEADBEEFu });
+        Check(msg.StartsWith("ipls ") && !msg.Contains("deadbeef"), "unknown IPL filtered out on format");
+        Check(MissionIpls.TryParseNotice(msg, out var parsed) && parsed.Count == 2 && parsed.Contains(0x13E8A477u) && parsed.Contains(deadHorse), "known IPLs round-trip");
+        Check(!MissionIpls.TryParseNotice("ipls nothex", out _) && !MissionIpls.TryParseNotice("other 13e8a477", out _), "malformed IPL notice rejected");
+        Check(MissionIpls.TryParseNotice("ipls 13e8a477 deadbeef", out var filtered) && filtered.Count == 1 && filtered.Contains(0x13E8A477u), "unknown IPL ignored on parse");
+
+        var toReq = new System.Collections.Generic.List<uint>();
+        var toRem = new System.Collections.Generic.List<uint>();
+        MissionIpls.ComputeDiff(new System.Collections.Generic.HashSet<uint> { 0x13E8A477u }, new System.Collections.Generic.HashSet<uint> { deadHorse }, toReq, toRem);
+        Check(toReq.SequenceEqual(new[] { 0x13E8A477u }) && toRem.SequenceEqual(new[] { deadHorse }), "ComputeDiff computes requests and removals");
+    }
+
+    static void Chapter1ToChapter2Tests()
+    {
+        var ch1World = new ulong[WorldLayout.Total];
+        var ch2World = new ulong[WorldLayout.Total];
+        ch1World[WorldLayout.Chapter - WorldLayout.First] = 0UL;
+        ch2World[WorldLayout.Chapter - WorldLayout.First] = 1UL;
+        ch2World[WorldLayout.Camp - WorldLayout.First] = 0UL;
+        Check(WorldLayout.ChapterOf(ch1World) == 0 && WorldLayout.ChapterOf(ch2World) == 1, "ChapterOf distinguishes Ch.1 and Ch.2");
+        var horseshoe = new Vec3(-120f, -35f, 95f);
+        var clamped = StoryPull.ClampToWorldBounds(horseshoe, 1, 0, new Vec3(-100f, -30f, 95f), out bool wasClamped);
+        Check(!wasClamped && Math.Abs(clamped.X - horseshoe.X) < 0.1f, "Horseshoe Overlook position stays unclamped in Ch.2");
+        Check(!StoryPull.ShouldAutoRestartPostLeave("winter1", 1) && StoryPull.ShouldAutoRestartPostLeave("winter1", 0), "post-leave auto-restart triggers only in Ch.1");
     }
 }

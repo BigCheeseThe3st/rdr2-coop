@@ -3,6 +3,10 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Prologue join (#107): allow guests in Chapter 1 or an active story mission to join by ending their own mission cleanly behind the fade (with save guard, Chapter 1 boundary & mission IPL sync, Ch.1->Ch.2 transition cleanup, and post-leave restart without autosave; based on IceMunkz's #90).
+- Shared-world transitions (#106): queue joins, leaves and reswaps with named blockers, F10 status, SettleGate, world bounds clamping (`ClampToWorldBounds`), and world epochs sending `reswap` on host script restarts, chapter, camp or model changes (`SettleGate`, `HostRestarted` and `CatchUpLive` based on IceMunkz's #90).
+
 ## 0.9.1-beta.22 (beta, 9 Dec 2026) - protocol 14
 - Installer: when it can't download ScriptHookRDR2 (some PCs can't reach
   dev-c.com: "The remote name could not be resolved"), it no longer stops
