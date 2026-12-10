@@ -107,6 +107,23 @@ namespace RDR2Coop.Mod
             if (_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;
         }
+        // The gun in their left hand (attach point 1) when they dual wield; 0 empties the left hand. False: not there yet.
+        public bool ShowOffHand(uint weapon)
+        {
+            uint unarmed = MISC.GET_HASH_KEY("WEAPON_UNARMED");
+            if (weapon == 0 || !WEAPON.IS_WEAPON_VALID(weapon)) { WEAPON.SET_CURRENT_PED_WEAPON(_ped, unarmed, true, 1, false, false); _offMisses = 0; return true; }
+            if (!WEAPON._HAS_WEAPON_ASSET_LOADED(weapon)) { WEAPON._REQUEST_WEAPON_ASSET(weapon, 31, false); return false; }
+            WEAPON._SET_ALLOW_DUAL_WIELD(_ped, true);
+            // a second copy: twin Cattlemen are the same weapon twice (bAllowMultipleCopies)
+            WEAPON.GIVE_WEAPON_TO_PED(_ped, weapon, 100, true, false, 1, true, 0.5f, 1f, 0, true, 0f, false);
+            WEAPON.SET_CURRENT_PED_WEAPON(_ped, weapon, true, 1, false, false);
+            if (OffHand() == weapon) { _offMisses = 0; return true; }
+            if (++_offMisses == 5) CoopScript.Log($"stand-in weapons: {weapon:X8} not in the left hand after 5 tries (left hand holds {OffHand():X8})");
+            return _offMisses >= 10;   // give up quietly after 10: the right hand still shows
+        }
+        unsafe uint OffHand() { uint h = 0; return WEAPON.GET_CURRENT_PED_WEAPON(_ped, &h, false, 1, false) ? h : 0; }
+        int _offMisses;
+
         int _equipMisses;
         uint _clearedFor, _missLoggedFor;
         static bool _clearLogged;

@@ -51,8 +51,8 @@ namespace RDR2Coop.Mod
         public static void Load(Ini ini)
         {
             Markers = On(ini, "Markers"); MissionSteps = On(ini, "MissionSteps");
-            GuestObjectives = ini.Get("Gameplay", "GuestObjectives", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // new: off unless asked for
-            MissionCards.Show = ini.Get("Gameplay", "MissionCard", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase) ? MissionCards.Style.Box : MissionCards.Style.Off;   // new: off unless asked for
+            GuestObjectives = ini.Get("Gameplay", "GuestObjectives", "Yes").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // on unless set to No
+            MissionCards.Show = ini.Get("Gameplay", "MissionCard", "Yes").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase) ? MissionCards.Style.Box : MissionCards.Style.Off;   // on unless set to No
             OwnMissionsAsGuest = ini.Get("Gameplay", "OwnMissionsAsGuest", "No").Trim().Equals("Yes", System.StringComparison.OrdinalIgnoreCase); Explosions = On(ini, "Explosions");
             Law = On(ini, "Law"); Doors = On(ini, "Doors"); Trains = On(ini, "Trains"); MiniGames = On(ini, "MiniGames");
             Cutscenes.On = On(ini, "Cutscenes");
@@ -60,7 +60,7 @@ namespace RDR2Coop.Mod
             HostWorld.On = On(ini, "HostWorld");
             HostWorld.Pull = On(ini, "StoryPull");
             HostWorld.SaveFolderSetting = ini.Get("Gameplay", "SaveFolder", "").Trim().Trim('"');
-            Achievements.On = ini.Get("Gameplay", "GuestAchievements", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);
+            Achievements.On = ini.Get("Gameplay", "GuestAchievements", "Yes").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);
             Achievements.DryRun = On(ini, "AchievementsDryRun");
             SlowMo.On = On(ini, "SharedSlowMotion");
             SlowMo.HostPause = On(ini, "HostPauseForAll");

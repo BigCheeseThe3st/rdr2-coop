@@ -38,6 +38,8 @@ namespace RDR2Coop.Mod
             public bool HasLook;
             public uint AppliedLook;
             public uint AppliedWeapon;     // the weapon their puppet holds
+            public uint AppliedOffHand;    // the gun in their puppet's left hand
+            public long OffHandTryMs;
             public long WeaponTryMs, WeaponWaitSince = -1;
             public uint LoggedWeapon;      // diagnostics (0.9.0): said once per weapon and once for aiming
             public bool LoggedAim;
@@ -179,6 +181,7 @@ namespace RDR2Coop.Mod
                 server = "127.0.0.1";   // our own server (or whatever already runs on that port here)
             }
             _appearAs = string.IsNullOrWhiteSpace(appearAs) ? 0 : MISC.GET_HASH_KEY(appearAs.Trim());
+            SelfLook.WantOutfit(ini.Get("Coop", "AppearOutfit", 0));
             SelfLook.Want(_appearAs);
             _teleportKey = ParseKey(ini.Get("Keys", "TeleportToPartner", "F9"), Keys.F9);
             _statusKey = ParseKey(ini.Get("Keys", "ShowStatus", "F10"), Keys.F10);
@@ -240,6 +243,7 @@ namespace RDR2Coop.Mod
                 _preferHost = fresh.Get("Coop", "PreferHost", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
                 string appear = fresh.Get("Coop", "AppearAs", "").Trim();   // now: the others see it and we wear it
                 _appearAs = appear.Length == 0 ? 0 : MISC.GET_HASH_KEY(appear);
+                SelfLook.WantOutfit(fresh.Get("Coop", "AppearOutfit", 0));
                 SelfLook.Want(_appearAs);
             }, () => _link != null && _link.State == LinkState.Connected);
             ServerBrowser.Extras.Add(new MenuExtra(() => "Support the mod (ko-fi.com/rdr2_coop)",
@@ -897,6 +901,7 @@ namespace RDR2Coop.Mod
                     r.Puppet = Puppet.Spawn(st.PedModel, ENTITY.GET_ENTITY_MODEL(me.Handle), ToGame(st.Position), st.Heading, _link.NameOf(kv.Key));
                     r.AppliedLook = 0;
                     r.AppliedWeapon = 0;
+                    r.AppliedOffHand = 0;
                     if (r.Puppet == null) continue;   // model still streaming; try next tick
                 }
                 // Their clothes, once we have them (only for the same model).
@@ -914,9 +919,19 @@ namespace RDR2Coop.Mod
                 if (r.Last.Weapon != r.AppliedWeapon && now - r.WeaponTryMs > 300)
                 {
                     r.WeaponTryMs = now;
-                    if (r.Puppet.ShowWeapon(r.Last.Weapon)) { r.AppliedWeapon = r.Last.Weapon; r.WeaponWaitSince = -1; }
+                    if (r.Puppet.ShowWeapon(r.Last.Weapon)) { r.AppliedWeapon = r.Last.Weapon; r.WeaponWaitSince = -1; r.AppliedOffHand = 0xFFFFFFFF; }   // re-armed: the left hand again too
                     else if (r.WeaponWaitSince < 0) r.WeaponWaitSince = now;
                     else if (now - r.WeaponWaitSince > 5000) { Log($"weapon {r.Last.Weapon:X8} for {_link.NameOf(kv.Key)} not shown in 5 s (asset loaded {WEAPON._HAS_WEAPON_ASSET_LOADED(r.Last.Weapon)}, their stand-in holds {Peds.CurrentWeapon(r.Puppet.Handle):X8}); still trying"); r.WeaponWaitSince = long.MaxValue / 2; }
+                }
+                // Their left-hand gun when they dual wield (#131), once the right hand holds theirs.
+                if (r.AppliedWeapon == r.Last.Weapon && r.Last.OffHand != r.AppliedOffHand && now - r.OffHandTryMs > 300)
+                {
+                    r.OffHandTryMs = now;
+                    if (r.Puppet.ShowOffHand(r.Last.OffHand))
+                    {
+                        if (r.Last.OffHand != 0 && r.AppliedOffHand != r.Last.OffHand) Log($"{_link.NameOf(kv.Key)} dual wields: {r.Last.OffHand:X8} in the left hand");
+                        r.AppliedOffHand = r.Last.OffHand;
+                    }
                 }
                 if (Visuals.Wear) Wear.Show(kv.Key, r.Puppet.Handle, r.AppliedLook, r.Last, now);   // wet, muddy or bloody clothes
                 Trace($"puppet {kv.Key}: follow");
@@ -1215,6 +1230,8 @@ namespace RDR2Coop.Mod
             }
             _ride.Fill(ref s);   // behind a partner on their horse: sent on foot, RidingWith set
             s.Weapon = WeaponInHand(me.Handle);
+            uint left = s.Weapon == 0 ? 0 : WeaponInHand(me.Handle, 1);   // attach point 1: the left hand (dual wielding, #131)
+            s.OffHand = left != 0 && WEAPON._IS_WEAPON_ONE_HANDED(left) && WEAPON._IS_WEAPON_ONE_HANDED(s.Weapon) ? left : 0;   // a two-handed gun isn't a second one
             s.Health = _partyList.Health(me.Handle, now);
             s.Pose |= Stance.Read(me.Handle, now);
             AimSender.Capture(ref s);
@@ -1247,10 +1264,10 @@ namespace RDR2Coop.Mod
         }
 
         // The weapon in our hand (unarmed, or one in a holster, counts as none).
-        static unsafe uint WeaponInHand(int ped)
+        static unsafe uint WeaponInHand(int ped, int hand = 0)
         {
             uint w = 0;
-            if (!WEAPON.GET_CURRENT_PED_WEAPON(ped, &w, true, 0, false)) return 0;
+            if (!WEAPON.GET_CURRENT_PED_WEAPON(ped, &w, true, hand, false)) return 0;
             return w == MISC.GET_HASH_KEY("WEAPON_UNARMED") ? 0 : w;
         }
 

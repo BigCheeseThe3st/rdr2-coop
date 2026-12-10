@@ -54,6 +54,28 @@ namespace RDR2Coop.Mod
 
         public static bool Swapped => _on != 0;
 
+        // [Coop] AppearOutfit: which of the worn model's own outfits (they include hair and hat). The game's wardrobe and
+        // shops dress the story character, not a worn model, so this is how a John or Sadie changes clothes (#131).
+        static int _outfit;
+        public static int OutfitCount => _on != 0 ? PED.GET_NUM_META_PED_OUTFITS(PLAYER.PLAYER_PED_ID()) : 0;
+        public static void WantOutfit(int n)
+        {
+            if (n < 0) n = 0;
+            if (n == _outfit) return;
+            _outfit = n;
+            if (_on != 0) Dress(PLAYER.PLAYER_PED_ID());
+        }
+
+        static void Dress(int ped)
+        {
+            int count = PED.GET_NUM_META_PED_OUTFITS(ped);
+            if (count <= 0) { PED._SET_RANDOM_OUTFIT_VARIATION(ped, true); CoopScript.Log("appear as: this model has no outfits of its own: a random one"); return; }
+            int pick = System.Math.Min(_outfit, count - 1);
+            PED._EQUIP_META_PED_OUTFIT_PRESET(ped, pick, false);
+            PED._UPDATE_PED_VARIATION(ped, false, true, true, true, false);
+            CoopScript.Log($"appear as: outfit {pick + 1} of {count}");
+        }
+
         /// <summary>0 = our own character.</summary>
         public static void Want(uint model)
         {
@@ -119,7 +141,7 @@ namespace RDR2Coop.Mod
                 Back("not a person (others still see it)");
                 return;
             }
-            PED._SET_RANDOM_OUTFIT_VARIATION(ped, true);   // a story model has no clothes until given an outfit
+            Dress(ped);   // a story model has no clothes until given an outfit: one of its own (random ones had no hair)
             _on = model; _woreMs = now;
             if (story) CoopScript.Log($"appear as: the game now has us as story character {model:X8} too (was {storyBefore:X8}; put back when we go back)");
             CoopScript.Log($"appear as: we're {model:X8} now (own model {_own:X8}, ped {me} -> {ped} is {took:X8}, {_ownLook.Tags.Count} outfit pieces kept; story character global {storyBefore:X8}; weapon in hand {gunBefore:X8} -> {Peds.CurrentWeapon(ped):X8})");

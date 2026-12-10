@@ -27,8 +27,8 @@ namespace RDR2Coop.Mod
             T("Gameplay", "HostPauseForAll", "A pause pauses everyone", "When any player opens the pause menu, every player's game pauses too (players on 0.9.0 only follow the host's).", true, false),
             T("Gameplay", "Markers", "Host's mission markers on my map", "Where the host's story missions start.", true, false),
             T("Gameplay", "MissionSteps", "Call the host to a mission marker", "In a mission party, a guest at a marker can call the host over.", true, false),
-            T("Gameplay", "GuestObjectives", "Host's mission objective (marker, route, text)", "Inside the host's mission: where it sends you, as yellow markers with a GPS route (new, off by default).", false, false),
-            T("Gameplay", "MissionCard", "Host's mission name and objective", "When the host's mission starts and at each new objective: a line on screen (new, off by default).", false, false),
+            T("Gameplay", "GuestObjectives", "Host's mission objective (marker, route, text)", "Inside the host's mission: where it sends you, as yellow markers with a GPS route.", true, false),
+            T("Gameplay", "MissionCard", "Host's mission name and objective", "When the host's mission starts and at each new objective: a line on screen.", true, false),
             T("Gameplay", "Cutscenes", "See the host's cutscenes", "In a mission party, guests see the host's story cutscenes (Off: a black screen while the host watches).", true, false),
             T("Gameplay", "MissionDialogue", "Mission dialogue outside cutscenes", "In a mission party, guests hear and read (in their own language) story dialogue during rides and objectives.", true, false),
             T("Gameplay", "Explosions", "Shared explosions and fire", "Dynamite and fire reach everyone's game.", true, false),
@@ -59,7 +59,7 @@ namespace RDR2Coop.Mod
             T2("Visuals", "GameFont", "Menu in the game's fonts", "Off: a plain font, if the menu's text looks wrong.", true, ""),
             T2("Gameplay", "HostWorld", "Play in the host's world", "As a guest playing the host's character: their story, camp and missions while you're in their session; your own saves are kept safe and come back when you leave.", true, "", true),
             T2("Gameplay", "StoryPull", "Join from chapter 1 or a mission", "Let a guest whose own save is in Chapter 1 or a story mission join the host's story cleanly.", true, "", true),
-            T2("Gameplay", "GuestAchievements", "Guest story achievements (experimental)", "Award story achievements you finish in the host's world (off by default).", false, "", true),
+            T2("Gameplay", "GuestAchievements", "Guest story achievements (experimental)", "Award story achievements you finish in the host's world.", true, "", true),
             T2("Gameplay", "AchievementsDryRun", "Guest achievements: dry run", "Log which story achievements would be awarded without unlocking them yet.", true, "", true),
             T2("Gameplay", "OwnMissionsAsGuest", "My own missions as a guest", "As a guest: start your own story missions (their people appear on top of the host's).", false, "", true),
             T2("Gameplay", "Bubbles", "Split up (experimental)", "Each player's game runs the area around them, so players can be far apart.", false, "", true),
@@ -141,7 +141,26 @@ namespace RDR2Coop.Mod
 
         static void SaveAppear(string model)
         {
+            Save("Coop", "AppearOutfit", "0");   // a new character starts in its first outfit
             if (Save("Coop", "AppearAs", model)) CoopScript.Say("Appear as: " + (model.Length == 0 ? "your own character" : model) + ".");
+        }
+
+        // The worn character's clothes (#131: the game's wardrobe dresses the story character, not a worn model).
+        static void OutfitRow()
+        {
+            const string help = "When you appear as another character: which of their outfits you wear (hair and hat included). Your partners see it too.";
+            ServerBrowser.Extras.Add(new MenuExtra(() =>
+            {
+                int count = SelfLook.OutfitCount, n = _ini.Get("Coop", "AppearOutfit", 0);
+                return count > 0 ? $"Appear as: outfit {System.Math.Min(n, count - 1) + 1} of {count}" : "Appear as: outfit";
+            }, () =>
+            {
+                int count = SelfLook.OutfitCount;
+                if (count <= 0) { CoopScript.Say("Pick a character in \"Appear as\" first (outside a story mission), then choose their outfit here."); return; }
+                var rows = new List<(string, Action)>();
+                for (int i = 0; i < count; i++) { int k = i; rows.Add(($"Outfit {i + 1}", () => { if (Save("Coop", "AppearOutfit", k.ToString())) CoopScript.Say($"Outfit {k + 1} of {count}."); })); }
+                PickList.Open("Outfit", rows, null, "Up/Down to scroll, Enter to wear it, Esc to keep the current one");
+            }, MenuExtra.Settings, () => help));
         }
 
         static string Number(string v, int min, int max) => int.TryParse(v, out int n) && n >= min && n <= max ? null : $"a number from {min} to {max}";
@@ -172,6 +191,7 @@ namespace RDR2Coop.Mod
                     () => row.Help + row.When + (row.OutOfSession ? Out : ""), keepOpen: true));
             }
             AppearRow();   // ("Coop", "AppearAs") for the settings test
+            OutfitRow();   // ("Coop", "AppearOutfit")
             foreach (var t in Texts) { var r = t; Text(r.Section, r.Key, r.Label, r.Max, () => r.Help, r.Check, r.Section == "Gameplay" && r.Key == "SaveFolder"); }
             foreach (var k in KeyRows) { var r = k; Text("Keys", r.Key, r.Label + (r.Default.Length > 0 ? " (" + r.Default + ")" : ""), 16, () => "A key name like F7, T or NumPad5; empty = " + (r.Default.Length > 0 ? r.Default : "none (use the menu)") + "." + Start, KeyName, false); }
         }

@@ -16,9 +16,10 @@ namespace RDR2Coop.Mod
         public static bool On = true;
         public static bool HostPause = true;   // [Gameplay] HostPauseForAll (Takeo's idea, 2 Dec 2026; any player's since 0.9.1-beta.1): a pause menu pauses every game
         const int PauseEveryMs = 1000, PauseLapseMs = 3000;
+        static volatile bool _photoSent;   // the pause we last sent was photo mode (read by the stall timer)
         static readonly System.Collections.Generic.Dictionary<byte, long> _pausedAt = new System.Collections.Generic.Dictionary<byte, long>();   // player -> their last "1"
         static long _pauseSentAt;
-        static bool _pauseSent, _pausedByHost;
+        static volatile bool _pauseSent; static bool _pausedByHost;   // _pauseSent: read by the stall timer too
         static string _pauseLine = "";
         const float DeadEyeScale = 0.35f;   // shortcut: Dead Eye's pace when our frame times can't show it; tune from logs
         const int MaxLogged = 400;
@@ -199,8 +200,10 @@ namespace RDR2Coop.Mod
         {
             var link = _stallLink;
             int nowTick = System.Environment.TickCount;
-            if (link == null || link.State != LinkState.Connected || !SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick)) return;
-            link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "1");
+            // photo mode stops our ticks too once the camera moves: keep the pause going while it was on at the last tick
+            bool photoStall = _pauseSent && _photoSent && nowTick - _lastTickAt >= 1000;
+            if (link == null || link.State != LinkState.Connected || !(photoStall || SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick))) return;
+            link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, photoStall ? "1 photo" : "1");
             if (!_stallSent) { _stallSent = true; _stallSends = 0; CoopScript.Log($"pause: our pause menu opened (ticks stopped {nowTick - _lastTickAt} ms after the pause key): every player's game pauses"); }
             _stallSends++;
         }
@@ -212,7 +215,7 @@ namespace RDR2Coop.Mod
             if (_stallSent)
             {
                 _stallSent = false; _pressAt = 0;
-                link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0");
+                if (!HUD.IS_PAUSE_MENU_ACTIVE() && !InPhotoMode()) link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0");   // still in photo mode: the lines below keep the pause
                 CoopScript.Log($"pause: our pause menu closed ({_stallSends} pause notice(s) sent while it was open): every game runs again");
             }
             _stallLink = connected ? link : null;
@@ -226,7 +229,7 @@ namespace RDR2Coop.Mod
                 {
                     if (!_pauseSent) Log(photo ? "we're in photo mode: every player's game pauses" : "we paused: every player's game pauses");
                     link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, photo ? "1 photo" : "1");
-                    _pauseSent = true; _pauseSentAt = now;
+                    _pauseSent = true; _pauseSentAt = now; _photoSent = photo;
                 }
                 else if (!paused && _pauseSent) { Log("we're back: every game runs again"); link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0"); _pauseSent = false; }
             }

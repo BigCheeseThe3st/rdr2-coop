@@ -3,6 +3,22 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.33 (beta, 10 Dec 2026) - protocol 14
+- The new guest features are now on by default: the host's mission
+  objectives on your map and the mission name and objective text (beta.32),
+  and guest story achievements (beta.26; still in dry run, so they're only
+  logged, not unlocked). Players who updated in game had them off.
+- Photo mode keeps every player's game paused while the photographer moves
+  the camera (the game stops the mod's updates then, so the pause used to lapse
+  after 3 seconds). (#131)
+- Appear as another character (John, Sadie, Dutch...): you now wear that
+  character's own outfits, with their hair and hat, instead of a random set
+  of clothes. Pick one in F10 > Settings > "Appear as: outfit"; your partners
+  see it too. (The game's wardrobe and shops only dress your story character.) (#131)
+- Dual wielding shows: when you hold a gun in each hand, your partners see
+  both, instead of one gun and an empty left holster. Partners need this beta
+  too; older versions still see the one gun. (#131)
+
 ## 0.9.1-beta.32 (beta, 10 Dec 2026) - protocol 14
 Pull request #130 by grosterr (from IceMunkz's #80, with Erekle2909's and
 zzyrrup's work). Not yet tested with two players for the map markers.
