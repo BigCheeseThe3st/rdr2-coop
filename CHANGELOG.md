@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Guests saw a mission's opening cutscene cut short (5.7 s of "NormalStart" instead of the 77 s the host saw,
+  for Polite Society's MUD3_INT) and with only the host's character given to them: the cutscene starts a moment
+  before the game says which mission is running, so the host couldn't find the mission's real playback list
+  and cast. The host now looks again once the mission is known, and guests switch to it (#117).
+
 ## 0.9.1-beta.28 (beta, 9 Dec 2026) - protocol 14
 - Easy uninstall: installing or updating now puts "RDR2Coop Uninstall.exe"
   in the game folder. Double-click it, press Enter, done. Uninstalling also

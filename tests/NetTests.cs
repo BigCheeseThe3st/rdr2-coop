@@ -177,6 +177,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("cutscene list: look again once the mission is known, then each second, never after it's found", CutsceneListRetryRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1924,6 +1925,17 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    static void CutsceneListRetryRules()
+    {
+        // MUD3_INT, 8 Dec: sent at 0 with no mission known, mudtown3 named a second later.
+        Check(!CutsceneListRetry.Again(false, null, null, 0, 0, 500), "mission not known yet: wait");
+        Check(CutsceneListRetry.Again(false, "mudtown3", null, 0, 0, 1000), "mission just became known: look at once");
+        Check(!CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 1000, 1500), "looked with it half a second ago: wait");
+        Check(CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 1000, 2000), "a second on, still not found: again");
+        Check(!CutsceneListRetry.Again(true, "mudtown3", null, 0, 0, 1000), "found: never again");
+        Check(!CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 0, CutsceneListRetry.GiveUpAfterMs), "too long after it began: give up");
+    }
 
     // ---- update check ----
     static void UpdateVersions()
