@@ -27,6 +27,8 @@ namespace RDR2Coop.Mod
             T("Gameplay", "HostPauseForAll", "A pause pauses everyone", "When any player opens the pause menu, every player's game pauses too (players on 0.9.0 only follow the host's).", true, false),
             T("Gameplay", "Markers", "Host's mission markers on my map", "Where the host's story missions start.", true, false),
             T("Gameplay", "MissionSteps", "Call the host to a mission marker", "In a mission party, a guest at a marker can call the host over.", true, false),
+            T("Gameplay", "GuestObjectives", "Host's mission objective (marker, route, text)", "Inside the host's mission: where it sends you, as yellow markers with a GPS route (new, off by default).", false, false),
+            T("Gameplay", "MissionCard", "Host's mission name and objective", "When the host's mission starts and at each new objective: a line on screen (new, off by default).", false, false),
             T("Gameplay", "Cutscenes", "See the host's cutscenes", "In a mission party, guests see the host's story cutscenes (Off: a black screen while the host watches).", true, false),
             T("Gameplay", "MissionDialogue", "Mission dialogue outside cutscenes", "In a mission party, guests hear and read (in their own language) story dialogue during rides and objectives.", true, false),
             T("Gameplay", "Explosions", "Shared explosions and fire", "Dynamite and fire reach everyone's game.", true, false),

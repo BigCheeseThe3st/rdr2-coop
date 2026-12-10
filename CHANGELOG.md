@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Guests can see the host's mission objectives (#24; from IceMunkz's #80, with
+  Erekle2909's and zzyrrup's work). Two new settings, both off by default:
+  - F10 > Settings "Host's mission objective": the host's objective markers
+    and areas on the guest's map, and a GPS route to the nearest one.
+  - F10 > Settings "Host's mission name and objective": the mission's name
+    when it starts and each new objective, in the guest's own game language,
+    for story, stranger, side and activity missions.
+  Not tested with two players yet.
+
 ## 0.9.1-beta.30 (beta, 10 Dec 2026) - protocol 14
 - Players who joined through the relay no longer lose their place in the
   session during a long loading screen or while paused (#127, found by

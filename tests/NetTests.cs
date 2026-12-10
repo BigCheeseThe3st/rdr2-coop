@@ -25,6 +25,9 @@ static class NetTests
         Run("pending achievements: round trip, restart dedupe, journal skip, no double award, failed gate kept", PendingAchievementsTests);
         Run("mission rating snapshot: capture, reswap hold, tsv reload, restore changed only, journal rejoin dedupe", MissionRatingSnapshotTests);
         Run("mission dialogue: notice round trip, speaker table scanner, story text blocks, roots and dynamic f_1406", MissionDialogueTests);
+        Run("mission objectives: blip statics table, 10 m change, near filter, GPS route priority, hold", ObjectiveTests);
+        Run("mission card: localized title, label notice, ID-only labels, hint filtering, glyphs", MissionCardTests);
+        Run("mission objective labels: 1491.50 f_5302 hashes and placeholder flags", ObjectiveLabelDataTests);
         Run("state packet round trip", StateRoundTrip);
         Run("garbage and truncated packets are ignored", RejectsGarbage);
         Run("long names are cut to 32 bytes", LongNames);
@@ -4638,5 +4641,227 @@ static class NetTests
         Check(MissionDialogueData.TextBlock("camp_horseshoeoverlook") == "CPGENAU", "camp_horseshoeoverlook -> CPGENAU");
         Check(System.Array.IndexOf(MissionDialogueData.SideScripts, "act_bankrobbery01") >= 0 && MissionDialogueData.TextBlock("act_bankrobbery01") == null,
             "datafile-driven companion activity tracked in SideScripts with null table");
+    }
+
+    static uint TestJoaat(string s)
+    {
+        uint h = 0;
+        foreach (char ch in s.ToLowerInvariant())
+        {
+            h += (byte)ch;
+            h += h << 10;
+            h ^= h >> 6;
+        }
+        h += h << 3;
+        h ^= h >> 11;
+        h += h << 15;
+        return h;
+    }
+
+    static void ObjectiveTests()
+    {
+        // Table parsing + 1491.50 framework slot coverage (including winter2 and mudtown2)
+        var w1 = Objectives.Slots("winter1");
+        var w2 = Objectives.Slots("winter2");
+        var w4 = Objectives.Slots("winter4");
+        var m3 = Objectives.Slots("mudtown3");
+        Check(w1.Any(s => s.Index == 1048 && s.OffEntitiesOnly) && w1.Any(s => s.Index == 6856 && !s.OffEntitiesOnly), "winter1 covers 1048? and framework f_5303 (6856)");
+        Check(w2.Any(s => s.Index == 6294 && !s.OffEntitiesOnly), "winter2 covers framework f_5303 (6294)");
+        Check(w4.Any(s => s.Index == 7237) && m3.Any(s => s.Index == 6670), "winter4 (7237) and mudtown3 (6670) covered");
+
+        // Lower-half handle extraction (leftovers in upper 32 bits ignored)
+        Check(MissionMap.Handle(0x01A400008402UL) == 0x8402, "Handle keeps lower 32 bits with dirty upper half");
+        Check(MissionMap.Handle(0x01A400000000UL) == 0 && MissionMap.Handle(0x02000000UL) == 0, "Handle rejects 0 and >= 2^24");
+
+        // Encode / Decode round trip (point and radius) + malformed rejection
+        var g1 = new ObjectiveGoal(new Vec3(-1350.5f, 2440.2f, 308.1f), 0f);
+        var g2 = new ObjectiveGoal(new Vec3(-300.0f, 780.0f, 118.5f), 25.5f);
+        string wire = Objectives.Encode(new[] { g1, g2 });
+        var dec = Objectives.Decode(wire);
+        Check(dec != null && dec.Count == 2 && dec[0].Radius == 0f && Math.Abs(dec[0].Position.X + 1350.5f) < 0.2f
+              && Math.Abs(dec[1].Radius - 25.5f) < 0.2f, "point + radius encode/decode: " + wire.Replace('\n', '|'));
+        var empty = Objectives.Decode("");
+        Check(empty != null && empty.Count == 0, "empty decodes to clear list");
+        foreach (var bad in new[] { "goal 1 2", "nope 1 2 3", "goal NaN 0 0", "goal 1 2 3 -5", "goal 1 2 3 900" })
+            Check(Objectives.Decode(bad) == null, "malformed objective rejected: " + bad);
+
+        // Changed threshold (>= 10 m) & Pick filter (NearHost < 15 m on points, kept on >0 radius)
+        Check(!Objectives.Changed(new[] { g1 }, new[] { new ObjectiveGoal(new Vec3(-1355.0f, 2442.0f, 308.1f), 0f) }), "small move < 10 m doesn't re-create blip");
+        Check(Objectives.Changed(new[] { g1 }, new[] { new ObjectiveGoal(new Vec3(-1370.0f, 2440.2f, 308.1f), 0f) }), "move >= 10 m marks changed");
+        var picked = Objectives.Pick(new[]
+        {
+            new ObjectiveGoal(new Vec3(5, 5, 0), 0f),        // too close (< 15 m) to host at (0,0,0)
+            new ObjectiveGoal(new Vec3(5, 5, 0), 30f),       // area radius kept even near host
+            new ObjectiveGoal(new Vec3(100, 0, 0), 0f),
+            new ObjectiveGoal(new Vec3(100.5f, 0.5f, 0), 0f) // dedup within 2 m
+        }, new Vec3(0, 0, 0));
+        Check(picked.Count == 2 && picked[0].Radius == 30f && Math.Abs(picked[1].Position.X - 100f) < 0.1f, "Pick filters near point blips, keeps radius and dedups");
+
+        // Route priority: guest own waypoint > host objective (nearest) > host waypoint; null when host or in own mission
+        var hostWp = new Vec3(500, 500, 0);
+        var farGoal = new ObjectiveGoal(new Vec3(200, 0, 0), 0f);
+        var nearGoal = new ObjectiveGoal(new Vec3(50, 0, 0), 0f);
+        Check(Objectives.Route(false, false, false, new[] { farGoal, nearGoal }, new Vec3(10, 0, 0), hostWp).Value.Equals(nearGoal.Position),
+              "guest gets nearest host objective over host waypoint");
+        Check(Objectives.Route(false, true, false, new[] { nearGoal }, new Vec3(10, 0, 0), hostWp) == null, "own waypoint always wins");
+        Check(Objectives.Route(true, false, false, new[] { nearGoal }, new Vec3(10, 0, 0), hostWp) == null, "host never gets guest objective route");
+        Check(Objectives.Route(false, false, true, new[] { nearGoal }, new Vec3(10, 0, 0), hostWp) == null, "guest in own story mission gets no route");
+        Check(Objectives.Route(false, false, false, new ObjectiveGoal[0], new Vec3(10, 0, 0), hostWp).Value.Equals(hostWp), "falls back to host waypoint when no objective");
+
+        // Unattached place markers (!Attached, e.g. 0x8502 barn at 9.4 m) are kept near host; attached entity markers < 15 m are skipped
+        var cands = new[]
+        {
+            new ObjectiveCandidate(new Vec3(9.4f, 0, 0), 0f, attached: false),
+            new ObjectiveCandidate(new Vec3(9.4f, 1, 0), 0f, attached: true),
+        };
+        var pickedCands = Objectives.Pick(cands, new Vec3(0, 0, 0));
+        Check(pickedCands.Count == 1 && Math.Abs(pickedCands[0].Position.Y) < 0.01f, "Pick keeps unattached place marker within 15 m and filters attached entity marker");
+
+        // GuestObjectiveHold: keeps markers after host clears until < 15 m, next objective arrives, or 60 s pass
+        var hold = new GuestObjectiveHold();
+        var shelter = new[] { new ObjectiveGoal(new Vec3(100, 0, 0), 0f) };
+        var camp = new[] { new ObjectiveGoal(new Vec3(300, 0, 0), 0f) };
+        var farGuest = new Vec3(0, 0, 0);
+        var live = hold.Update(true, shelter, true, farGuest, 1000);
+        Check(live.Count == 1 && !hold.IsHolding, "live objective returns immediately");
+        var kept = hold.Update(true, new ObjectiveGoal[0], true, farGuest, 5000);
+        Check(kept.Count == 1 && hold.IsHolding && Math.Abs(kept[0].Position.X - 100f) < 0.1f, "cleared objective held while guest far");
+        var reached = hold.Update(true, new ObjectiveGoal[0], true, new Vec3(90, 0, 0), 10000);
+        Check(reached.Count == 0 && !hold.IsHolding, "held objective clears once guest comes within 15 m");
+
+        hold.Update(true, shelter, true, farGuest, 20000);
+        hold.Update(true, new ObjectiveGoal[0], true, farGuest, 21000);
+        var expired = hold.Update(true, new ObjectiveGoal[0], true, farGuest, 21000 + GuestObjectiveHold.HoldMaxMs);
+        Check(expired.Count == 0 && !hold.IsHolding, "held objective expires after 60 s");
+
+        hold.Update(true, shelter, true, farGuest, 90000);
+        hold.Update(true, new ObjectiveGoal[0], true, farGuest, 91000);
+        var replaced = hold.Update(true, camp, true, farGuest, 92000);
+        Check(replaced.Count == 1 && !hold.IsHolding && Math.Abs(replaced[0].Position.X - 300f) < 0.1f, "next objective replaces hold");
+    }
+
+    static void MissionCardTests()
+    {
+        // Round trip with ID-only objlabel (> 15 chars allowed) and no English fallback text
+        var card = new MissionCard
+        {
+            Mission = "winter1",
+            Label = "WNT1",
+            Title = "Outlaws from the West",
+            ObjectiveBlock = "WNT1",
+            ObjectiveLabel = "WNT1_BC_MVE_FORM1",
+            Objective = "",
+        };
+        string wire = card.Write();
+        Check(!wire.Contains("objective "), "ID-only card omits localized text line: " + wire.Replace('\n', '|'));
+        var back = MissionCard.Read(wire);
+        Check(back != null && back.Mission == "winter1" && back.Label == "WNT1" && back.ObjectiveBlock == "WNT1"
+              && back.ObjectiveLabel == "WNT1_BC_MVE_FORM1" && back.Objective == "", "objlabel round trip with 17-char label");
+
+        // Backwards compatible PR #80 fallback notice
+        var legacy = MissionCard.Read("mission rcm_dutch11 -\nobjective Follow ~o~Dutch~s~");
+        Check(legacy != null && legacy.ObjectiveLabel == null && legacy.Objective == "Follow Dutch", "fallback objective text cleaned & parsed");
+        Check(MissionCard.Read("end").End, "end parsed");
+
+        // CardSource stale suppression across mission boundary
+        var src = new CardSource();
+        src.Next("winter1", "WNT1", "Outlaws", "WNT1", "WNT1_BARNM", "");
+        var stale = src.Next("winter2", "WNT2", "Memory", "WNT1", "WNT1_BARNM", "");
+        Check(stale.ObjectiveLabel == null && stale.Objective == "", "stale objective suppressed when new mission starts with previous mission's cached hash");
+        var fresh = src.Next("winter2", "WNT2", "Memory", "WNT2", "WNT2_O_MOUNT", "");
+        Check(fresh.ObjectiveBlock == "WNT2" && fresh.ObjectiveLabel == "WNT2_O_MOUNT", "new mission's own objective passes immediately");
+
+        // CardWatch transitions between two localized labels
+        var w = new CardWatch();
+        w.Heard(fresh, 1000);
+        Check(w.TitleDue && w.ObjectiveDue, "fresh mission cues both title and objective");
+        w.TitleShown(); w.ObjectiveShown();
+        w.Heard(fresh, 4000);
+        Check(!w.TitleDue && !w.ObjectiveDue, "repeat of same objlabel is suppressed");
+        var next = new MissionCard { Mission = "winter2", Label = "WNT2", ObjectiveBlock = "WNT2", ObjectiveLabel = "WNT2_O_DWOLVES" };
+        w.Heard(next, 5000);
+        Check(!w.TitleDue && w.ObjectiveDue && w.Card.ObjectiveLabel == "WNT2_O_DWOLVES", "new objlabel cues objective update");
+        w.Heard(MissionCard.Over, 6000);
+        Check(!w.TitleDue && !w.ObjectiveDue && w.Card == null, "end clears CardWatch");
+
+        // IsHintLabel filtering and no repeat of previous *_OBJ_* after hint ends
+        Check(MissionCard.IsHintLabel("WNT1_BC_MVE_FORM1") && MissionCard.IsHintLabel("WNT1_H_MOUNT")
+              && MissionCard.IsHintLabel("MUD3_HLP_AIM") && MissionCard.IsHintLabel("WNT1_B_RIDE")
+              && MissionCard.IsHintLabel("WNT1_TUT_STEP"), "hint suffixes detected");
+        Check(!MissionCard.IsHintLabel("WNT1_OBJ_FLW_DCH") && !MissionCard.IsHintLabel("WNT1_OBJ_TKCVR"), "real objectives preserved");
+
+        var hintSrc = new CardSource();
+        var hintWatch = new CardWatch();
+        var cObj = hintSrc.Next("winter1", "WNT1", "Outlaws", "WNT1", "WNT1_OBJ_FLW_DCH", "");
+        hintWatch.Heard(cObj, 1000);
+        Check(hintWatch.ObjectiveDue, "first real objective shown");
+        hintWatch.TitleShown(); hintWatch.ObjectiveShown();
+        var cHint = hintSrc.Next("winter1", "WNT1", "Outlaws", "WNT1", "WNT1_BC_MVE_FORM1", "", true);
+        Check(cHint.ObjectiveLabel == "WNT1_OBJ_FLW_DCH", "CardSource holds previous objective across hint");
+        hintWatch.Heard(cHint, 2000);
+        Check(!hintWatch.ObjectiveDue, "hint period doesn't re-show");
+        var cAfter = hintSrc.Next("winter1", "WNT1", "Outlaws", "WNT1", "WNT1_OBJ_FLW_DCH", "");
+        hintWatch.Heard(cAfter, 3000);
+        Check(!hintWatch.ObjectiveDue, "returning to same *_OBJ_* after hint doesn't re-show");
+
+        // CleanLocalGxt keeps ~INPUT_...~ (without |PromptId=...) and color tags, while Clean strips all ~...~
+        string rawGxt = "Hold ~INPUT_HORSE_MOVE_UP_ONLY|PromptId=INPUT_WNT1_MSPEED~ to match ~o~Dutch~s~<>";
+        Check(MissionCard.CleanLocalGxt(rawGxt) == "Hold ~INPUT_HORSE_MOVE_UP_ONLY~ to match ~o~Dutch~s~", "CleanLocalGxt keeps INPUT & color: " + MissionCard.CleanLocalGxt(rawGxt));
+        Check(MissionCard.Clean(rawGxt) == "Hold to match Dutch", "Clean strips ~...~ for network notices");
+
+        // Unlabelled control-help filter on raw _UILOG_GET_CACHED_OBJECTIVE() text
+        Check(MissionCard.IsControlHintText("Hold ~INPUT_PICKUP_CARRIABLE|PromptId=CarriablePrompt,Gutter~ to pick up the ~o~deer carcass~s~"), "IsControlHintText catches ~INPUT_...");
+        Check(MissionCard.IsControlHintText("~INPUT_WHISTLE~ Whistle for your ~o~horse~s~"), "IsControlHintText catches ~INPUT_WHISTLE~");
+        Check(MissionCard.IsControlHintText("Use ~INPUTGROUP_RADIAL_MENU_NAV~ to select Longarms"), "IsControlHintText catches ~INPUTGROUP_...");
+        Check(!MissionCard.IsControlHintText("Follow ~o~Charles~s~") && !MissionCard.IsControlHintText("Hunt for deer"), "IsControlHintText preserves real objectives");
+
+        var rcmSrc = new CardSource();
+        var rcm1 = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", "Follow Charles");
+        var rcmHint = rcmSrc.Next("rcm_pearson1", "RPRSN", "The Aftermath of Genesis", null, null, "", hintActive: true);
+        Check(rcm1.Objective == "Follow Charles" && rcmHint.Objective == "Follow Charles", "CardSource holds previous objective during hintActive: true");
+
+        // WaitReason diagnostics + due title preserved if RCM mission ends during intro cutscene
+        Check(MissionCard.WaitReason(true, false, true, false, false, false, false) == "cutscene", "wait reason: cutscene");
+        Check(MissionCard.WaitReason(true, false, false, true, false, false, false) == "fade", "wait reason: fade");
+        Check(MissionCard.WaitReason(true, false, false, false, false, true, false) == "host InCutscene", "wait reason: host InCutscene");
+        Check(MissionCard.WaitReason(false, false, false, false, false, false, false) == "not a party member", "wait reason: not a party member");
+        Check(MissionCard.WaitReason(false, true, false, false, false, false, false) == null, "ended due title clears once screen clears even after party ends");
+
+        var rcmWatch = new CardWatch();
+        rcmWatch.MarkWithHost();
+        rcmWatch.Heard(new MissionCard { Mission = "rcm_collect_dinosaur_bones11", Label = "RCDIN1", Title = "A Test of Faith" }, 1000);
+        Check(rcmWatch.TitleDue && !rcmWatch.Ended, "stranger card due while cutscene plays");
+        rcmWatch.Heard(MissionCard.Over, 105000); // mission ended right after intro before screen cleared
+        Check(rcmWatch.TitleDue && rcmWatch.Ended && rcmWatch.Card?.Title == "A Test of Faith", "due title kept across Over until screen clears");
+        rcmWatch.TitleShown();
+        Check(!rcmWatch.TitleDue && rcmWatch.Card == null && !rcmWatch.Ended, "showing delayed title after Over resets CardWatch");
+    }
+
+    static void ObjectiveLabelDataTests()
+    {
+        Check(ObjectiveLabelData.HashSlot("winter1") == 6855 && ObjectiveLabelData.TextBlock("winter1") == "WNT1", "winter1 slot 6855, block WNT1");
+        Check(ObjectiveLabelData.HashSlot("winter2") == 6293 && ObjectiveLabelData.TextBlock("winter2") == "WNT2", "winter2 slot 6293, block WNT2");
+        Check(ObjectiveLabelData.HashSlot("winter4") == 7236 && ObjectiveLabelData.TextBlock("winter4") == "WNT4", "winter4 slot 7236, block WNT4");
+        Check(ObjectiveLabelData.HashSlot("mudtown3") == 6669 && ObjectiveLabelData.TextBlock("mudtown3") == "MUD3", "mudtown3 slot 6669, block MUD3");
+        Check(ObjectiveLabelData.HashSlot("mob1") > 0 && ObjectiveLabelData.TextBlock("mob1") == "MOB1", "mob1 block from init_all_sp.c");
+
+        foreach (var tc in new[] { ("winter1", "WNT1_BC_FLW_DCH"), ("winter2", "WNT2_O_DWOLVES"), ("winter4", "WNT4_OBJ_BILL"), ("mudtown3", "MUD3_O_RIDE") })
+        {
+            string resolved = ObjectiveLabelData.Lookup(tc.Item1, TestJoaat(tc.Item2), out bool ph);
+            Check(resolved == tc.Item2 && !ph, $"{tc.Item1} resolves {tc.Item2} without placeholder");
+        }
+        string col = ObjectiveLabelData.Lookup("winter1", TestJoaat("COL_CC_CARD_FOUND_OBJ"), out bool colPh);
+        Check(col == "COL_CC_CARD_FOUND_OBJ" && colPh, "~1~ of ~2~ label flagged as placeholder so fallback is used");
+
+        // Extended RCM, loanshark & companion objective label tables
+        Check(ObjectiveLabelData.TextBlock("rcm_pearson1") == "RPRSN", "rcm_pearson1 block RPRSN");
+        var p1Labels = ObjectiveLabelData.LabelsFor("rcm_pearson1");
+        Check(System.Array.IndexOf(p1Labels, "PRS1_O_FOLLOW") >= 0
+              && System.Array.IndexOf(p1Labels, "PRS1_BC_PLACE0") >= 0
+              && System.Array.IndexOf(p1Labels, "PRS1_BC_PLACE1") >= 0, "rcm_pearson1 objective and BC hint labels present");
+        Check(MissionCard.IsHintLabel("PRS1_BC_PLACE0") && MissionCard.IsHintLabel("PRS1_BC_PLACE1") && !MissionCard.IsHintLabel("PRS1_O_FOLLOW"),
+            "PRS1_BC_* treated as hints while PRS1_O_* stays objective");
+        Check(ObjectiveLabelData.TextBlock("loanshark_catfish") == "LOAN" && ObjectiveLabelData.TextBlock("act_fishing01") == "CFSH",
+            "loanshark and companion activity objective blocks present");
     }
 }
