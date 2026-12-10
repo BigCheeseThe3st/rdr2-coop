@@ -33,6 +33,7 @@ namespace RDR2Coop.Mod
     {
         public static bool Markers = true;      // the host's mission markers on guests' maps
         public static bool MissionSteps = true; // a guest at one of those markers can call the host over (Y)
+        public static bool GuestObjectives = false;   // in-mission objective markers and GPS route for guests
         public static bool OwnMissionsAsGuest = false;   // a guest's own story missions still start (normally blocked: MissionBlock)
         public static bool Explosions = true;   // dynamite and fire reach the game that owns the area
         public static bool Law = true;          // crimes count for the player who did them
@@ -49,7 +50,10 @@ namespace RDR2Coop.Mod
 
         public static void Load(Ini ini)
         {
-            Markers = On(ini, "Markers"); MissionSteps = On(ini, "MissionSteps"); OwnMissionsAsGuest = ini.Get("Gameplay", "OwnMissionsAsGuest", "No").Trim().Equals("Yes", System.StringComparison.OrdinalIgnoreCase); Explosions = On(ini, "Explosions");
+            Markers = On(ini, "Markers"); MissionSteps = On(ini, "MissionSteps");
+            GuestObjectives = ini.Get("Gameplay", "GuestObjectives", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // new: off unless asked for
+            MissionCards.Show = ini.Get("Gameplay", "MissionCard", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase) ? MissionCards.Style.Box : MissionCards.Style.Off;   // new: off unless asked for
+            OwnMissionsAsGuest = ini.Get("Gameplay", "OwnMissionsAsGuest", "No").Trim().Equals("Yes", System.StringComparison.OrdinalIgnoreCase); Explosions = On(ini, "Explosions");
             Law = On(ini, "Law"); Doors = On(ini, "Doors"); Trains = On(ini, "Trains"); MiniGames = On(ini, "MiniGames");
             Cutscenes.On = On(ini, "Cutscenes");
             MissionDialogue = On(ini, "MissionDialogue");

@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.32 (beta, 10 Dec 2026) - protocol 14
+Pull request #130 by grosterr (from IceMunkz's #80, with Erekle2909's and
+zzyrrup's work). Not yet tested with two players for the map markers.
+- Guests can see the host's mission objectives: yellow markers and areas on
+  the map, and a GPS route to the nearest one. F10 > Settings "Host's mission
+  objective". Off by default.
+- Guests see the mission's name and each objective as text, in their own
+  game language. F10 > Settings "Host's mission name and objective". Off by
+  default.
+
 ## 0.9.1-beta.31 (beta, 10 Dec 2026) - protocol 14
 - Stable 0.9.0 players joining a beta host now get the host's story world
   again. Since beta.26 they silently stayed in their own story, so the host
