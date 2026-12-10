@@ -945,6 +945,10 @@ namespace RDR2Coop.Mod
             catch (Exception e)
             {
                 CoopScript.Log("host world: backup failed (" + e.Message + "): not joining");
+                // 0x80070185: the saves are OneDrive "online-only" files and OneDrive isn't running (10 Dec logs)
+                bool cloud = e.HResult == unchecked((int)0x80070185) || e.Message.IndexOf("cloud file", StringComparison.OrdinalIgnoreCase) >= 0;
+                CoopScript.Say(cloud ? "Co-op: your saves are in OneDrive and OneDrive isn't running, so they can't be backed up. Start OneDrive, then join again (you stay in your own story until then)"
+                                     : "Co-op: your saves couldn't be backed up, so you stay in your own story (details in scripts\\RDR2Coop.log)");
                 _pending = null; _g = G.Off; On = false;
                 return false;
             }

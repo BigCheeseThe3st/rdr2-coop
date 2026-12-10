@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.30 (beta, 10 Dec 2026) - protocol 14
+- Players who joined through the relay no longer lose their place in the
+  session during a long loading screen or while paused (#127, found by
+  grosterr).
+- If your saves are in OneDrive and OneDrive isn't running, joining the
+  host's story now tells you to start OneDrive and join again (before, you
+  just stayed in your own story with no message).
+
 ## 0.9.1-beta.29 (beta, 10 Dec 2026) - protocol 14
 Three more pull requests by grosterr (#122, #123, #124), each fixing a
 reported problem. They're tested solo, but not yet with two players.

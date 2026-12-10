@@ -412,8 +412,8 @@ namespace RDR2Coop.Net
                 {
                     var from = any;
                     var data = _udp.Receive(ref from);
-                    if (Rendezvous(data, from)) continue;
-                    if (!Stalled || KeepWhileStalled(data)) _inbox.Enqueue((from, data));
+                    // no `continue` here: over the relay every packet is a Rendezvous one, and the keepalive below must still run (#127)
+                    if (!Rendezvous(data, from) && (!Stalled || KeepWhileStalled(data))) _inbox.Enqueue((from, data));
                 }
                 catch (SocketException) { }   // the 1 s receive timeout, or a reset we couldn't switch off
                 catch (ObjectDisposedException) { return; }
