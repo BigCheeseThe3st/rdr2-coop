@@ -193,7 +193,13 @@ namespace RDR2Coop.Mod
                 if (_sent != null)
                 {
                     var lines = WorldShare.Diff(++_seq, _sent, _scratch, _epoch);
-                    foreach (byte g in _guests) foreach (var l in lines) link.SendNotice(g, NoticeKind.WorldShare, l);
+                    List<string> plain = null;   // the same changes without the epoch tag, for guests older than beta.26
+                    foreach (byte g in _guests)
+                    {
+                        var ls = lines;
+                        if (EpochFor(g) == 0) { if (plain == null) plain = WorldShare.Diff(_seq, _sent, _scratch, 0); ls = plain; }
+                        foreach (var l in ls) link.SendNotice(g, NoticeKind.WorldShare, l);
+                    }
                     if (lines.Count > 8) CoopScript.Log($"host world: {lines.Count} change lines this time");
                 }
                 var t = _sent ?? new ulong[WorldLayout.Total];   // reuse the two buffers (no 290 KB garbage twice a second)
@@ -202,7 +208,7 @@ namespace RDR2Coop.Mod
             if (now - _lastSumsMs >= WorldShare.SumsEveryMs && _sent != null)
             {
                 _lastSumsMs = now;
-                foreach (byte g in _guests) foreach (var l in WorldShare.Sums(_seq, _sent, _epoch)) link.SendNotice(g, NoticeKind.WorldShare, l);
+                foreach (byte g in _guests) foreach (var l in WorldShare.Sums(_seq, _sent, EpochFor(g))) link.SendNotice(g, NoticeKind.WorldShare, l);
             }
             if (now - _lastIplScanMs >= IplScanEveryMs)
             {
@@ -226,6 +232,9 @@ namespace RDR2Coop.Mod
             }
         }
 
+        // 0.9.0 guests drop every world line ending in " e=N" and stay in their own story without a word (10 Dec, artic's report).
+        uint EpochFor(byte guest) => RDR2Coop.Net.Relay.BuildById.TryGetValue(guest, out var b) && !WorldShare.KnowsEpochs(b) ? 0 : _epoch;
+
         void HostNotice(byte from, string text, ServerLink link)
         {
             if (InHostStory || _g != G.Off) return;   // we're in someone else's story ourselves: never serve it on
@@ -237,7 +246,7 @@ namespace RDR2Coop.Mod
                     if (!_hostGate.IsOpen) { CoopScript.Log($"host world: {link.NameOf(from)} asked while host is busy: waiting to settle"); return; }
                     var live = new ulong[WorldLayout.Total];
                     ReadLive(live);
-                    var pieces = WorldShare.Pieces(++_transfer, WorldShare.Pack(live), SelfLook.RealStoryModel, _epoch);
+                    var pieces = WorldShare.Pieces(++_transfer, WorldShare.Pack(live), SelfLook.RealStoryModel, EpochFor(from));
                     _transfers[from] = (_transfer, pieces);
                     _outgoing[from] = new Queue<string>(pieces);
                     _guests.Add(from);
@@ -252,7 +261,7 @@ namespace RDR2Coop.Mod
                     break;
                 case "chunk":
                     if (_sent != null && _guests.Contains(from) && f.Length == 2 && int.TryParse(f[1], out int c) && c >= 0 && c < WorldLayout.Chunks)
-                        foreach (var l in WorldShare.Chunk(_seq, _sent, c, _epoch)) link.SendNotice(from, NoticeKind.WorldShare, l);
+                        foreach (var l in WorldShare.Chunk(_seq, _sent, c, EpochFor(from))) link.SendNotice(from, NoticeKind.WorldShare, l);
                     break;
                 case "left":
                     if (_guests.Remove(from)) CoopScript.Log($"host world: {link.NameOf(from)} is back in their own world");
@@ -929,7 +938,7 @@ namespace RDR2Coop.Mod
             try
             {
                 string profile = ProfileFolder();
-                if (profile == null) { CoopScript.Log("host world: no save folder found: not joining (your saves couldn't be guarded)"); _pending = null; _g = G.Off; On = false; return false; }
+                if (profile == null) { CoopScript.Log("host world: no save folder found: not joining (your saves couldn't be guarded)"); CoopScript.Say("Co-op: your game's save folder wasn't found, so you stay in your own story (the host's missions and people won't match yours). Save once from the pause menu, then join again"); _pending = null; _g = G.Off; On = false; return false; }
                 Directory.CreateDirectory(Root);
                 var own = new ulong[WorldLayout.Total];
                 ReadLive(own);

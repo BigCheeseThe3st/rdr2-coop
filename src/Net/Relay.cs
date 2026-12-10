@@ -48,6 +48,9 @@ namespace RDR2Coop.Net
         double _lastSweep;
         (IPAddress ip, double until) _lostHost;   // the last host dropped while preferring the role
 
+        /// <summary>Each player's mod build ("0.9.0 net9") by id, as they gave it on joining this game's own server.</summary>
+        public static readonly System.Collections.Concurrent.ConcurrentDictionary<byte, string> BuildById = new System.Collections.Concurrent.ConcurrentDictionary<byte, string>();
+
         public Relay(string password, Func<double> clock, Action<string> log, string roomName = null)
         {
             _roomName = string.IsNullOrWhiteSpace(roomName) ? "RDR2 Co-op server" : roomName;
@@ -196,6 +199,7 @@ namespace RDR2Coop.Net
             var p = new Player { Id = FreeId(), Addr = addr, Name = pend.name, Role = takeHost ? Host : Guest,
                                  PreferHost = pend.preferHost, Build = pend.build, LastHeard = now };
             _players[addr] = p;
+            BuildById[p.Id] = p.Build ?? "";
             _log($"{p.Name} joined as {(p.Role == Host ? "host" : "guest")} (id {p.Id}) from {addr.Address}" + (p.Build.Length > 0 ? $", mod {p.Build}" : ", mod older than 0.9.0-beta.7"));
             var output = new List<(byte[], IPEndPoint)> { (Welcome(p), addr) };
             output.AddRange(ToAll(RosterPacket()));

@@ -346,6 +346,19 @@ namespace RDR2Coop.Net
             return true;
         }
 
+        /// <summary>False for mods older than 0.9.1-beta.26, which reject world lines that end in " e=N".
+        /// Unknown builds (empty, a dedicated server's guests) count as new: that's how hosts behaved before.</summary>
+        public static bool KnowsEpochs(string build)
+        {
+            string v = (build ?? "").Trim().Split(' ')[0];
+            var m = System.Text.RegularExpressions.Regex.Match(v, @"^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?");
+            if (!m.Success) return true;
+            var ver = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+            var first = new Version(0, 9, 1);
+            if (ver != first) return ver > first;
+            return !m.Groups[4].Success || int.Parse(m.Groups[4].Value) >= 26;
+        }
+
         internal static bool TryParseEpoch(string token, out uint epoch)
         {
             epoch = 0;

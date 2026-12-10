@@ -4088,6 +4088,11 @@ static class NetTests
         ulong[] gotOld = null;
         foreach (var l in piecesOld) gotOld = asmOld.Add(l) ?? gotOld;
         Check(gotOld != null && asmOld.Epoch == 0, "epoch-less full defaults to 0");
+        Check(piecesOld.All(l => l.Split(' ').Length == 7), "untagged pieces have the 7 fields 0.9.0 requires");
+        foreach (var b in new[] { "0.9.0 net9", "0.9.0", "0.9.0-beta.8.12", "0.9.1-beta.25 net9", "0.8.2", "0.9.1-beta.8-fix.5" })
+            Check(!WorldShare.KnowsEpochs(b), "old build gets untagged lines: " + b);
+        foreach (var b in new[] { "0.9.1-beta.26 net9", "0.9.1-beta.31", "0.9.1", "0.9.2 net48", "1.0.0", "", null, "custom", "0.9.1-beta.28-zzyrrup.2" })
+            Check(WorldShare.KnowsEpochs(b), "new or unknown build keeps tags: " + (b ?? "null"));
 
         var prev = (ulong[])host.Clone();
         host[12106 - WorldLayout.First + 5] = 77;

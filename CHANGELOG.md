@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.31 (beta, 10 Dec 2026) - protocol 14
+- Stable 0.9.0 players joining a beta host now get the host's story world
+  again. Since beta.26 they silently stayed in their own story, so the host
+  seemed to be "in another world", with different NPCs and missions (found
+  from artic's report).
+- When a guest's save folder can't be found, the game now says so and that
+  they stay in their own story (before, the friend just seemed to be "in
+  another world" with no message).
+
 ## 0.9.1-beta.30 (beta, 10 Dec 2026) - protocol 14
 - Players who joined through the relay no longer lose their place in the
   session during a long loading screen or while paused (#127, found by
