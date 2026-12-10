@@ -177,6 +177,7 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("mission dialogue: a conversation played here isn't started over until the host is past where it got", DialogueReplayRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1924,6 +1925,17 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    static void DialogueReplayRules()
+    {
+        Check(DialogueReplay.Play("MUD3_IG22_A", 0, null, -1), "never played here: play");
+        // 8 Dec: the host stayed at line 0 while ours ended at line 3: no replay.
+        Check(!DialogueReplay.Play("MUD3_IG22_A", 0, "MUD3_IG22_A", 3), "host still at line 0: not again");
+        Check(!DialogueReplay.Play("MUD3_IG22_A", 3, "MUD3_IG22_A", 3), "host at the line we reached: not again");
+        Check(DialogueReplay.Play("MUD3_IG22_A", 4, "MUD3_IG22_A", 3), "host past it: play from there");
+        Check(DialogueReplay.Play("MUD3_IG22_B", 0, "MUD3_IG22_A", 3), "another conversation: play");
+        Check(DialogueReplay.MaxSkip > 12, "catch up past line 12");
+    }
 
     // ---- update check ----
     static void UpdateVersions()
