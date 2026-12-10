@@ -87,7 +87,7 @@ namespace RDR2Coop.Mod
                 Log($"Dead Eye started anyway (no one's slow motion): meter {before:0} -> {PLAYER._GET_PLAYER_DEAD_EYE(me):0} to end it ({_deadEyeEnded}x)");
         }
 
-        public static void Stop() { if (_deadEyeOff) { _deadEyeOff = false; PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), false); } }
+        public static void Stop() { _stallLink = null; _stallTimer?.Dispose(); _stallTimer = null; if (_deadEyeOff) { _deadEyeOff = false; PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), false); } }
 
         static void NoOne(bool quiet)
         {
@@ -186,11 +186,41 @@ namespace RDR2Coop.Mod
             }
         }
 
+        // The pause menu freezes our ticks (#114): a pause key in the last tick, then a timer thread (sockets only, no
+        // natives) sends "1" every second while the ticks stay stopped; the first tick back sends "0".
+        static readonly uint[] PauseKeys = { 0xD82E0BD2, 0x4A903C11 };   // INPUT_FRONTEND_PAUSE, INPUT_FRONTEND_PAUSE_ALTERNATE
+        static volatile int _pressAt, _lastTickAt;
+        static volatile bool _stallSent;
+        static volatile ServerLink _stallLink;
+        static System.Threading.Timer _stallTimer;
+        static int _stallSends;
+
+        static void StallCheck(object _)
+        {
+            var link = _stallLink;
+            int nowTick = System.Environment.TickCount;
+            if (link == null || link.State != LinkState.Connected || !SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick)) return;
+            link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "1");
+            if (!_stallSent) { _stallSent = true; _stallSends = 0; CoopScript.Log($"pause: our pause menu opened (ticks stopped {nowTick - _lastTickAt} ms after the pause key): every player's game pauses"); }
+            _stallSends++;
+        }
+
         static void Pause(ServerLink link, long now)
         {
             bool connected = link.State == LinkState.Connected && link.Roster.Count > 1;
+            _lastTickAt = System.Environment.TickCount;
+            if (_stallSent)
+            {
+                _stallSent = false; _pressAt = 0;
+                link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0");
+                CoopScript.Log($"pause: our pause menu closed ({_stallSends} pause notice(s) sent while it was open): every game runs again");
+            }
+            _stallLink = connected ? link : null;
             if (connected)
             {
+                if (_stallTimer == null) _stallTimer = new System.Threading.Timer(StallCheck, null, 500, 500);
+                foreach (var k in PauseKeys)
+                    if (PAD.IS_CONTROL_JUST_PRESSED(0, k) || PAD.IS_DISABLED_CONTROL_JUST_PRESSED(0, k)) { _pressAt = _lastTickAt; if (_pressAt == 0) _pressAt = 1; }
                 bool photo = InPhotoMode(), paused = HUD.IS_PAUSE_MENU_ACTIVE() || photo;
                 if (paused && (!_pauseSent || now - _pauseSentAt >= PauseEveryMs))
                 {

@@ -244,8 +244,11 @@ namespace RDR2Coop.Mod
                 () => Say("RDR2 Co-op is free and always will be. If you'd like to say thanks: ko-fi.com/rdr2_coop. Thank you!"), MenuExtra.PlayTogether,
                 () => "RDR2 Co-op is free and stays free: tips don't buy features or early access. If it's given you some good nights, you can buy the developer a coffee at ko-fi.com/rdr2_coop."));   // registered last: the Session tab's last row
             ServerBrowser.Status = () => _link == null ? null
+                : _link.State == LinkState.Connecting ? "Connecting: " + _link.Stage + "..."
                 : _link.State != LinkState.Connected ? "Not connected (" + _link.State + ")"
                 : string.Join(", ", _link.Roster.Select(p => p.Name + (p.Role == PlayerRole.Host ? " (host)" : "")))
+                  + (_link.IAmHost ? "" : "    connected " + (_link.Route == "relay" ? "through the relay" : _link.Route == "direct (punched)" ? "through the routers"
+                                                             : _link.Route == "same network" ? "on the same network" : "directly"))
                   + "    this area: " + (_owner == 0 ? "-" : _owner == _link.MyId ? "your game" : _link.NameOf(_owner) + "'s game")
                   + (_hostWorld?.Status is string hw ? "    " + hw : "");
             string dll = Path.Combine(BaseDirectory, "RDR2Coop.dll");   // where ScriptHookRDR2DotNet loaded us from

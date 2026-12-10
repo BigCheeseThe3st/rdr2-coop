@@ -32,6 +32,9 @@ namespace RDR2Coop.Mod
         ulong[] _mem;
         uint _listHash;
         int _listSlot = -1;   // where the mission keeps the playing list (the slot after it: queued phases)
+        long _labelSinceMs, _listTryMs;   // when this cutscene was first sent; when its list was last looked for
+        string _listMission;              // ... and with which mission (null: not known yet)
+        bool _listFound;
         readonly List<string> _castNames = new List<string>();   // the stage engine's cast registry: the names its scenes use
         readonly ulong[] _phaseBuf = new ulong[53];
 
@@ -43,7 +46,7 @@ namespace RDR2Coop.Mod
         static string _label;
         long _createdMs;
         bool _hidMe;
-        string _failedLabel, _playing;
+        string _failedLabel, _playing, _madeWith;
         readonly HashSet<string> _requested = new HashSet<string>();
         long _endedMs = -1;
         float _rate = 1f;
@@ -61,7 +64,19 @@ namespace RDR2Coop.Mod
             }
             if (label == _sentLabel && now - _lastSentMs < CutsceneMsg.SendEveryMs) return;
             _lastSentMs = now;
-            if (label != _sentLabel) _list = PlaybackList(mission, scene, label) ?? "NormalStart";
+            bool listChanged = false;
+            if (label != _sentLabel) { _labelSinceMs = now; _list = FindList(mission, scene, label, false, now); }
+            else if (CutsceneListRetry.Again(_listFound, mission, _listMission, _labelSinceMs, _listTryMs, now))
+            {
+                // an intro cutscene starts before the game names the mission: look again once it does
+                string before = _list;
+                _list = FindList(mission, scene, label, true, now);
+                if (_list != before)
+                {
+                    listChanged = true;
+                    CoopScript.Log($"cutscene: {label}'s playback list found {now - _labelSinceMs} ms in, once {mission} was known: '{_list}' (it went out as '{before}')");
+                }
+            }
             var m = new CutsceneMsg { Label = label, List = _list, Time = ANIMSCENE._GET_ANIM_SCENE_TIME(scene) };
             ReadPhases(scene, label, m);
             unsafe
@@ -84,7 +99,7 @@ namespace RDR2Coop.Mod
                 else if (owned.IdOf(h) is ushort id && id != 0) m.Parts.Add(new KeyValuePair<string, ushort>(n, id));
                 else unsent.Add($"{n} ({ENTITY.GET_ENTITY_MODEL(h):X8}, not shared)");
             }
-            if (label != _sentLabel) CoopScript.Log($"cutscene: sending {label} (playback {_list}) to the party ({m.Parts.Count} parts: {string.Join(", ", m.Parts.Select(p => p.Key))}" +
+            if (label != _sentLabel || listChanged) CoopScript.Log($"cutscene: sending {label} (playback {_list}) to the party ({m.Parts.Count} parts: {string.Join(", ", m.Parts.Select(p => p.Key))}" +
                                                     (unsent.Count > 0 ? "; in it but not shared: " + string.Join(", ", unsent) : "") + ")");
             _sentLabel = label;
             link.SendNotice(Protocol.Broadcast, NoticeKind.Cutscene, m.Write());
@@ -93,7 +108,15 @@ namespace RDR2Coop.Mod
         // The playback list the mission chose ("NormalStart", "MultiStart"): the stage engine keeps its scene as
         // { label (4 slots), handle, second handle, playback list (8 slots) } in the mission's statics (seen in
         // mudtown3 at slot 9546); found by the handle with the label 4 slots before it. Null when not found (other builds, no script memory).
-        string PlaybackList(string mission, int scene, string label)
+        string FindList(string mission, int scene, string label, bool again, long now)
+        {
+            _listTryMs = now; _listMission = mission;
+            string list = PlaybackList(mission, scene, label, again);
+            _listFound = _listSlot >= 0;
+            return list ?? "NormalStart";
+        }
+
+        string PlaybackList(string mission, int scene, string label, bool quiet)
         {
             _listSlot = -1;
             _castNames.Clear();
@@ -114,7 +137,7 @@ namespace RDR2Coop.Mod
                     ReadCast(i - 4 - 800 + 13, count);
                     return list.Length > 0 && list.All(c => c == '_' || c == '-' || char.IsLetterOrDigit(c)) ? list : null;   // e.g. 2-IfMUD2NotComplete
                 }
-            CoopScript.Log($"cutscene: {label}'s playback list not found in {mission}'s memory: NormalStart");
+            if (!quiet) CoopScript.Log($"cutscene: {label}'s playback list not found in {mission}'s memory: NormalStart");
             return null;
         }
 
@@ -198,11 +221,27 @@ namespace RDR2Coop.Mod
                     given.Add(p.Key);
                 }
                 ANIMSCENE.LOAD_ANIM_SCENE(_scene);
-                _createdMs = now; _started = false; _rate = 1f; _playing = _last.List; _requested.Clear(); _endedMs = -1;
+                _createdMs = now; _started = false; _rate = 1f; _playing = _madeWith = _last.List; _requested.Clear(); _endedMs = -1;
                 CoopScript.Log($"cutscene: playing the host's {_label} here, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count})");
                 return;
             }
             if (!ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { Fail("it went away"); return; }
+            if (_last.List != _madeWith)
+            {
+                // the host found its real list late (an intro cutscene starts before the mission is known)
+                if (!_started) { Stop($"the host's playback list is '{_last.List}', not '{_madeWith}': making it again"); return; }
+                if (_last.List != _playing && _requested.Add(_last.List)) ANIMSCENE.REQUEST_ANIM_SCENE_PLAY_LIST(_scene, _last.List);
+                if (_last.List == _playing || ANIMSCENE._IS_ANIM_SCENE_PLAYBACK_LIST_PHASE_LOADED(_scene, _last.List))
+                {
+                    if (_last.List != _playing)
+                    {
+                        ANIMSCENE.SET_ANIM_SCENE_PLAY_LIST(_scene, _last.List, true);
+                        CoopScript.Log($"cutscene: {_label}: the host's playback list is '{_last.List}', not '{_madeWith}': switched to it here");
+                        _playing = _last.List;
+                    }
+                    _madeWith = _last.List;
+                }
+            }
             float hostTime = _last.Time + (now - _lastAtMs) / 1000f;
             if (!_started)
             {

@@ -177,6 +177,9 @@ static class NetTests
         Run("adoption: same model nearest within reach, never another model or too far", AdoptionPick);
         Run("migration: grant to the nearest follower only when the owner stands back, cooldown, lapse, drop", MigrationRules);
         Run("companion: guests by id take companions by handle, the same on every game", CompanionAssign);
+        Run("mission dialogue: a conversation played here isn't started over until the host is past where it got", DialogueReplayRules);
+        Run("cutscene list: look again once the mission is known, then each second, never after it's found", CutsceneListRetryRules);
+        Run("party invites: asked again every few seconds while someone hasn't answered, for a while", PartyInviteRules);
         // The same server tests against relay.py and the server built into the mod.
         foreach (bool builtIn in new[] { false, true })
             using (var server = RelayServer.Start(builtIn))
@@ -1924,6 +1927,42 @@ static class NetTests
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+
+    static void DialogueReplayRules()
+    {
+        Check(DialogueReplay.Play("MUD3_IG22_A", 0, null, -1), "never played here: play");
+        // 8 Dec: the host stayed at line 0 while ours ended at line 3: no replay.
+        Check(!DialogueReplay.Play("MUD3_IG22_A", 0, "MUD3_IG22_A", 3), "host still at line 0: not again");
+        Check(!DialogueReplay.Play("MUD3_IG22_A", 3, "MUD3_IG22_A", 3), "host at the line we reached: not again");
+        Check(DialogueReplay.Play("MUD3_IG22_A", 4, "MUD3_IG22_A", 3), "host past it: play from there");
+        Check(DialogueReplay.Play("MUD3_IG22_B", 0, "MUD3_IG22_A", 3), "another conversation: play");
+        Check(DialogueReplay.MaxSkip > 12, "catch up past line 12");
+    }
+
+    static void CutsceneListRetryRules()
+    {
+        // MUD3_INT, 8 Dec: sent at 0 with no mission known, mudtown3 named a second later.
+        Check(!CutsceneListRetry.Again(false, null, null, 0, 0, 500), "mission not known yet: wait");
+        Check(CutsceneListRetry.Again(false, "mudtown3", null, 0, 0, 1000), "mission just became known: look at once");
+        Check(!CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 1000, 1500), "looked with it half a second ago: wait");
+        Check(CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 1000, 2000), "a second on, still not found: again");
+        Check(!CutsceneListRetry.Again(true, "mudtown3", null, 0, 0, 1000), "found: never again");
+        Check(!CutsceneListRetry.Again(false, "mudtown3", "mudtown3", 0, 0, CutsceneListRetry.GiveUpAfterMs), "too long after it began: give up");
+    }
+
+    static void PartyInviteRules()
+    {
+        // 8 Dec: the guest learned who the host was after the one invite: it has to come again.
+        var members = new System.Collections.Generic.HashSet<byte>();
+        Check(PartyInvites.Waiting(new byte[] { 1, 2 }, 1, members).SequenceEqual(new byte[] { 2 }), "the guest hasn't answered: waiting");
+        members.Add(2);
+        Check(PartyInvites.Waiting(new byte[] { 1, 2 }, 1, members).Count == 0, "answered: nobody waiting");
+        Check(PartyInvites.Waiting(new byte[] { 1, 2, 3 }, 1, members).SequenceEqual(new byte[] { 3 }), "a third player joins: only they wait");
+        long until = 1000 + PartyInvites.ForMs;
+        Check(!PartyInvites.Due(1000, until, 1000 + PartyInvites.EveryMs - 1), "too soon after the last invite");
+        Check(PartyInvites.Due(1000, until, 1000 + PartyInvites.EveryMs), "a few seconds on: again");
+        Check(!PartyInvites.Due(until - PartyInvites.EveryMs, until, until), "asked long enough: stop");
+    }
 
     // ---- update check ----
     static void UpdateVersions()
@@ -3904,6 +3943,10 @@ static class NetTests
         Check(SlowMoShare.TryParse("5", out v) && v == 1f, "clamped down");
         foreach (var bad in new[] { "", "x", "NaN", "Infinity", "0", "-1", "0,5" }) Check(!SlowMoShare.TryParse(bad, out _), "refused: " + bad);
         Check(SlowMoShare.Format(0.349f) == "0.35" && SlowMoShare.Format(0f) == "0.10", "format");
+        Check(SlowMoShare.PauseStalled(1000, 1000, 1700) && SlowMoShare.PauseStalled(1000, 1200, 1900), "pause key, then the ticks stop: paused");
+        Check(!SlowMoShare.PauseStalled(1000, 1000, 1300), "ticks stopped only briefly");
+        Check(!SlowMoShare.PauseStalled(0, 1000, 5000) && !SlowMoShare.PauseStalled(1000, 2000, 5000), "a stall without a pause key just before it (loading, alt-tab)");
+        Check(SlowMoShare.PauseStalled(int.MaxValue - 10, int.MaxValue - 10, int.MinValue + 1000), "TickCount wraps");
         var s = new SlowMoShare();
         Check(s.Target(0, out var who) == 1f && who == 0, "nobody slow");
         s.OnNotice(2, "0.50", 1000); s.OnNotice(3, "0.30", 1000);

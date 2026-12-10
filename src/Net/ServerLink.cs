@@ -56,6 +56,7 @@ namespace RDR2Coop.Net
         volatile IPEndPoint _stunEp, _turnEp;
         volatile TurnClient _turn;     // set: everything goes through the Cloudflare relay
         public string Route { get; private set; } = "direct";
+        public volatile string Stage = "trying directly";   // what connecting is doing now, for F10
         public static bool ForceRelay;   // [Testing] JoinVia=relay: straight to the relay (tests, and players whose direct way misbehaves)
         readonly string _password;
         readonly bool _preferHost;
@@ -123,13 +124,14 @@ namespace RDR2Coop.Net
                 if (to == null) { log("join: odd answer from the room list: " + reply); return; }
                 if (!ForceRelay)
                 {
-                    if (!_heard) { _server = to; Route = lan != null ? "same network" : "direct (punched)"; }
+                    if (!_heard) { _server = to; Route = lan != null ? "same network" : "direct (punched)"; Stage = "getting through the routers"; }
                     log($"join: our address {_mapped}, the host's {host}{(lan != null ? ", same network: " + lan : "")}; going to {to}");
                     for (int i = 0; i < 16 && !_heard && _running; i++) Thread.Sleep(250);
                     if (_heard || !_running) { log($"join: {Route}, {unchecked(Environment.TickCount - started)} ms"); return; }
                 }
 
                 log("join: no answer through the routers: trying the relay");
+                Stage = "using the relay";
                 string creds = PostJson(list + "/v1/turn", "{}", out status);
                 if (status != 200) { log($"join: no relay ({status}: {RoomList.ErrorText(creds)})"); return; }
                 var hp = System.Text.RegularExpressions.Regex.Match(creds, "turn:([^:\"?]+):(\\d+)");
@@ -153,7 +155,7 @@ namespace RDR2Coop.Net
                     Thread.Sleep(250);
                     turn.Tick(Environment.TickCount);
                     if (turn.Peer != null && !turn.Peer.Equals(_server)) { _server = turn.Peer; log($"join: the host comes through the relay from {turn.Peer}"); }
-                    if (turn.Failed != null && !_heard) { log("join: relay failed: " + turn.Failed); return; }
+                    if (turn.Failed != null && !_heard) { log("join: relay failed: " + turn.Failed); Stage = "the relay failed: ask in #help"; return; }
                 }
                 turn.Release(Environment.TickCount);
             }

@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using RDR2;
 using RDR2.Math;
 using RDR2.Native;
@@ -34,6 +35,9 @@ namespace RDR2Coop.Mod
         bool _hidden;          // our screen is faded and we are frozen for the host's cutscene
         int _lastCash = -1;
         readonly Random _rng = new Random();
+        bool _inviteArm;              // host: the party started or the roster changed: keep inviting for a while
+        long _inviteMs, _inviteUntilMs;
+        int _reinvites;
 
         public bool IsMember => _mode == Mode.Member;
         public bool Near { get; private set; }   // a member within reach of the host (not asked to come over first)
@@ -60,6 +64,7 @@ namespace RDR2Coop.Mod
             _partyId = (uint)_rng.Next(1, int.MaxValue);
             _members.Clear();
             link.SendParty(new PartyMsg { Kind = PartyKind.Invite, PartyId = _partyId });
+            _inviteArm = true;
             Say(auto ? "Co-op: mission party on - everyone follows you into missions (switch it off from the co-op menu, F10 twice)"
                      : "Co-op: mission party on - everyone follows you into missions");
             CoopScript.Log($"party {_partyId}: on{(auto ? " (a second player is here)" : "")}");
@@ -89,7 +94,11 @@ namespace RDR2Coop.Mod
         // Host: someone joined the server while a party runs: ask them too.
         public void OnRoster(ServerLink link)
         {
-            if (_mode == Mode.Hosting) link.SendParty(new PartyMsg { Kind = PartyKind.Invite, PartyId = _partyId });
+            if (_mode != Mode.Hosting) return;
+            // A player who left is no longer in: the server gives a reconnecting player the same id, and they must be asked again.
+            _members.IntersectWith(link.Roster.Select(e => e.Id));
+            link.SendParty(new PartyMsg { Kind = PartyKind.Invite, PartyId = _partyId });
+            _inviteArm = true;
         }
 
         public void OnMessage(byte from, PartyMsg m, ServerLink link)
@@ -97,8 +106,12 @@ namespace RDR2Coop.Mod
             switch (m.Kind)
             {
                 case PartyKind.Invite when from == link.HostId:
+                    if (_mode == Mode.Member && m.PartyId == _partyId)   // already in: the host asks again until it hears our answer
+                    {
+                        link.SendParty(new PartyMsg { Kind = PartyKind.Accept, PartyId = _partyId });
+                        break;
+                    }
                     CoopScript.Log($"party {m.PartyId}: invited by {link.NameOf(from)}");
-                    if (_mode == Mode.Member && m.PartyId == _partyId) break;   // already in
                     _mode = Mode.Member;   // in by default: the prompt asks before any move while far away
                     _partyId = m.PartyId;
                     _host = from;
@@ -107,7 +120,8 @@ namespace RDR2Coop.Mod
                     Say($"Co-op: you're in {link.NameOf(from)}'s mission party (you're asked before being moved to them from far away)");
                     break;
                 case PartyKind.Accept when _mode == Mode.Hosting && m.PartyId == _partyId:
-                    _members.Add(from);
+                    if (!_members.Add(from)) break;   // an answer to an invite sent again
+                    if (_reinvites > 0) CoopScript.Log($"party {_partyId}: {link.NameOf(from)} answered after {_reinvites} invite(s) sent again");
                     link.SendParty(new PartyMsg { Kind = PartyKind.Members, PartyId = _partyId, Members = new List<byte>(_members) });
                     Say($"Co-op: {link.NameOf(from)} joined the mission");
                     break;
@@ -137,6 +151,18 @@ namespace RDR2Coop.Mod
             if (_mode == Mode.Hosting)
             {
                 if (!link.IAmHost) { End(link, "you're no longer the host"); return; }
+                if (_inviteArm) { _inviteArm = false; _inviteMs = now; _inviteUntilMs = now + PartyInvites.ForMs; _reinvites = 0; }
+                if (PartyInvites.Due(_inviteMs, _inviteUntilMs, now))
+                {
+                    _inviteMs = now;
+                    var waiting = PartyInvites.Waiting(link.Roster.Select(e => e.Id), link.MyId, _members);
+                    if (waiting.Count > 0)
+                    {
+                        link.SendParty(new PartyMsg { Kind = PartyKind.Invite, PartyId = _partyId });
+                        if (_reinvites++ % 10 == 0)
+                            CoopScript.Log($"party {_partyId}: no answer yet from {string.Join(", ", waiting.Select(link.NameOf))}: invite sent again ({_reinvites})");
+                    }
+                }
                 // Money the host makes in a story mission goes to every member too (not free-roam cash: the party is always on).
                 // Not what the mod paid us (gifts, a gift back, the mod's tables): a Give the balance doesn't show yet counts next tick
                 // (shortcut: cash spent in the same tick as a Give stays counted as mod money, so that much mission money isn't shared).

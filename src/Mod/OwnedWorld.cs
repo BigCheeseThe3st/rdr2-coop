@@ -58,6 +58,7 @@ namespace RDR2Coop.Mod
             if (now - _lastSendMs < _intervalMs || followers.Count == 0) return;
             _lastSendMs = now;
 
+            CoopScript.Trace("owned: scan: us");   // finer steps: SEH crashes on 9+ hosts end in this scan (8-10 Dec)
             var me = Game.Player.Character;
             int meH = me.Handle;
             // The others already draw our horse under our puppet, and their own
@@ -74,23 +75,32 @@ namespace RDR2Coop.Mod
             var candidates = new List<Candidate>();
             foreach (int h in EntityScan.Peds(scanAt, EntitySelector.Radius))
             {
+                CoopScript.Trace("owned: ped: exists");
                 if (skip.Contains(h) || !Peds.Exists(h) || PED.IS_PED_A_PLAYER(h)) continue;
                 if (Skip.Contains(h)) continue;   // a linked game's copy (bubbles): theirs, not ours
+                CoopScript.Trace("owned: ped: copy group");
                 if (MirrorWorld.IsCopyGroup(h)) { Peds.Delete(h); continue; }   // a leftover copy (live ones are in Skip, above) is not one of our NPCs: never sent, removed
                 // Harnessed draft horses come with the copy of their wagon.
+                CoopScript.Trace("owned: ped: draft horse");
                 if (PED._GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(h) != 0) continue;
                 // A card table's players stay in our game (each game seats its own; copies would sit on theirs), unless they fight.
+                CoopScript.Trace("owned: ped: card table");
                 if (TableGames.CardPlayer(h) && !PED.IS_PED_IN_COMBAT(h, 0)) continue;
-                candidates.Add(new Candidate
+                CoopScript.Trace("owned: ped: place");
+                var c = new Candidate
                 {
                     Handle = h,
                     Position = CoopScript.ToNet(Peds.Position(h)),
                     MountHandle = PED.IS_PED_ON_MOUNT(h) ? PED.GET_MOUNT(h) : 0,
                     Dead = ENTITY.IS_ENTITY_DEAD(h),
-                    Hostile = MissionFoe(h, meH, IsHostile(h, meH, followers.Values)),
-                    Key = MissionRoles.Known(h) || Cutscenes.HostParts.Contains(h) || PED.IS_PED_IN_COMBAT(h, 0),
-                });
+                };
+                CoopScript.Trace("owned: ped: hostile");
+                c.Hostile = MissionFoe(h, meH, IsHostile(h, meH, followers.Values));
+                CoopScript.Trace("owned: ped: key");
+                c.Key = MissionRoles.Known(h) || Cutscenes.HostParts.Contains(h) || PED.IS_PED_IN_COMBAT(h, 0);
+                candidates.Add(c);
             }
+            CoopScript.Trace("owned: scan: pick");
 
             var points = new List<Vec3>(followerPositions) { CoopScript.ToNet(me.Position) };
             // Bubbles: every linked game sends its own world, so each sends less the more there are (all of it to one, half to three).
@@ -98,7 +108,10 @@ namespace RDR2Coop.Mod
             // Migration (bubbles, [Gameplay] EntityMigration): an ambient person a follower brawls with is
             // granted to them; out on loan, it leaves our stream (the holder's world carries it).
             if (MirrorWorld.Bubbles && Sync.EntityMigration && followers.Count > 0)
+            {
+                CoopScript.Trace("owned: scan: migration");
                 picked = MigrationTick(link, picked, candidates, followers, now);
+            }
 
             CoopScript.Trace("owned: vehicles");
             // Vehicles: ours and the followers' first, then those carrying NPCs we send.

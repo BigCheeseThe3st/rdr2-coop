@@ -21,8 +21,10 @@ namespace RDR2Coop.Mod
         static List<int> Scan(IEnumerable<Vector3> points, float radius, int type)
         {
             var found = new HashSet<int>();
+            CoopScript.Trace("scan: volumes");
             foreach (var p in points) InVolume(p, radius, type, found);
             // Whatever the pool list adds (when it works) is welcome too.
+            CoopScript.Trace("scan: pool list");
             if (type == PedType) foreach (var x in World.GetAllPeds()) found.Add(x.Handle);
             else foreach (var x in World.GetAllVehicles()) found.Add(x.Handle);
             found.Remove(0);

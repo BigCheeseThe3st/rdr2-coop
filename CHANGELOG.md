@@ -3,6 +3,28 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.29 (beta, 10 Dec 2026) - protocol 14
+Three more pull requests by grosterr (#122, #123, #124), each fixing a
+reported problem. They're tested solo, but not yet with two players.
+- Guests no longer hear the same mission conversation start over and over
+  when their copy finishes before the host's (#122).
+- Guests see the whole intro cutscene of a mission instead of 6 seconds
+  and a black screen (#123, fixes #117).
+- Guests who join through the relay get the mission party invite: the host
+  asks again until everyone has answered, also after someone reconnects
+  (#124, fixes #118).
+- F10 shows how joining is going: "Connecting: trying directly...", then
+  "getting through the routers..." or "using the relay...", and once
+  connected, which way it got through ("connected through the relay").
+- "A pause pauses everyone" now works for the pause menu too (it only
+  worked for photo mode: the game stops the mod while its pause menu is
+  open, so the pause was never sent). Partners see "<name> paused the
+  game" until you close the menu. Untested in game.
+- Hosts: a crash some of you hit while riding near Valentine or when a
+  roadside encounter starts now leaves a more exact note in the log
+  (which check of the nearby people it was on). Not fixed yet; this is
+  to find it. Please keep log sending on.
+
 ## 0.9.1-beta.28 (beta, 9 Dec 2026) - protocol 14
 - Easy uninstall: installing or updating now puts "RDR2Coop Uninstall.exe"
   in the game folder. Double-click it, press Enter, done. Uninstalling also

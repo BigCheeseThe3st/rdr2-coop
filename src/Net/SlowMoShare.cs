@@ -13,6 +13,13 @@ namespace RDR2Coop.Net
         public const int ExpireMs = 1500;   // a partner's slow motion lapses without a refresh: nobody stays stuck slow
         public const int ResendMs = 300;
         public const float Min = 0.1f;
+
+        // The pause menu stops our game's ticks, so the tick never sees it open (0 "we paused" lines in 876 players'
+        // logs, 10 Dec; #114). A pause key pressed in the last tick, then no tick for StallMs: the menu is open.
+        // Environment.TickCount values (they wrap: differences only). pressAt 0 = no press.
+        public const int StallMs = 600, PressSlackMs = 250;
+        public static bool PauseStalled(int pressAt, int lastTickAt, int nowTick) =>
+            pressAt != 0 && lastTickAt - pressAt >= 0 && lastTickAt - pressAt <= PressSlackMs && nowTick - lastTickAt >= StallMs;
         readonly Dictionary<byte, KeyValuePair<float, long>> _partners = new Dictionary<byte, KeyValuePair<float, long>>();
 
         public static string Format(float scale) => Math.Max(Min, Math.Min(1f, scale)).ToString("0.00", CultureInfo.InvariantCulture);
