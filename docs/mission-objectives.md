@@ -60,8 +60,8 @@ Inspection of the decompiled `1491.50` scripts (`winter1.c`, `winter2.c`, `winte
   - Draws yellow `<host>'s objective` blips (`BLIP_STYLE_OBJECTIVE`) and, when `Radius > 0`, `BLIP_STYLE_AREA` radius circles.
   - `Objectives.Route` gives priority order: guest's own map waypoint > host's active mission objective (nearest) > host's map waypoint (suppressed while hosting or running own story mission). Moves `< 10 m` update coords in-place without rebuilding the GPS multi-route.
 - **Settings (`RDR2Coop.ini`, `src/Mod/SettingsTab.cs`)**:
-  - `[Gameplay] GuestObjectives=Yes` (`MissionObjectives` toggle in F10 > Settings: *"Host's mission objective (marker, route, text)"*)
-  - `[Gameplay] MissionCard=Yes` (`"Host's mission name and objective"`)
+  - `[Gameplay] GuestObjectives=No` by default; `Yes` turns it on (`MissionObjectives` toggle in F10 > Settings: *"Host's mission objective (marker, route, text)"*)
+  - `[Gameplay] MissionCard=No` by default; `Yes` turns it on (`"Host's mission name and objective"`)
 
 ---
 

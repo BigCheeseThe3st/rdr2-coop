@@ -13,7 +13,7 @@ namespace RDR2Coop.Mod
     sealed class MissionCards
     {
         public enum Style { Off, Box }
-        public static Style Show = Style.Box;
+        public static Style Show = Style.Off;   // [Gameplay] MissionCard, off by default
 
         const int ReadEveryMs = 750, AfterTitleMs = 3500, BlockTimeoutMs = 3000;
 
