@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- A guest who joined through the relay could miss the mission party's invite (it went out once, before their
+  game knew who the host was) and stay out of the party: no "you're in the mission party", no cutscenes. The
+  host now asks again every 3 s, for 2 minutes after the party starts or someone joins, until everyone has
+  answered (#118).
+
 ## 0.9.1-beta.28 (beta, 9 Dec 2026) - protocol 14
 - Easy uninstall: installing or updating now puts "RDR2Coop Uninstall.exe"
   in the game folder. Double-click it, press Enter, done. Uninstalling also
