@@ -7,6 +7,10 @@ the server's relay.py together with the mod.
 - Intro cutscenes on guests (11 Dec, Polite Society's MUD3_INT): the guest's scene started with the 1-part list a
   second before the host sent the real 6-part one, and only switched lists, so Uncle, the ladies and the wagon
   were never in it. A list with more parts within the first 30 s now makes the scene again with every part.
+- Intro cutscenes on guests when the host's save has done the previous mission (11 Dec, MUD3_INT after mudtown2):
+  the guest's first list ended before the host's and it went on to "2-IfMUD2NotComplete", which plays nothing in
+  that story, so the guest got a black screen. A follow-on list that ends at once now gives the next queued one
+  ("1-IfMUD2Complete") its turn.
 - A guest whose join into the host's story is still waiting no longer plays the host's story cutscene in its own
   world.
 - The area owner flipped host -> guest -> host in the same second 5 times in a minute while the host watched a

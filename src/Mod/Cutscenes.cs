@@ -49,6 +49,7 @@ namespace RDR2Coop.Mod
         string _failedLabel, _playing, _madeWith;
         int _madeParts;   // parts the host's notice had when we made the scene
         readonly HashSet<string> _requested = new HashSet<string>();
+        readonly HashSet<string> _triedNext = new HashSet<string>();   // follow-on lists we went on to (CutsceneNext)
         long _endedMs = -1;
         float _rate = 1f;
 
@@ -225,7 +226,7 @@ namespace RDR2Coop.Mod
                     given.Add(p.Key);
                 }
                 ANIMSCENE.LOAD_ANIM_SCENE(_scene);
-                _createdMs = now; _started = false; _rate = 1f; _playing = _madeWith = _last.List; _madeParts = _last.Parts.Count; _requested.Clear(); _endedMs = -1;
+                _createdMs = now; _started = false; _rate = 1f; _playing = _madeWith = _last.List; _madeParts = _last.Parts.Count; _requested.Clear(); _triedNext.Clear(); _endedMs = -1;
                 CoopScript.Log($"cutscene: playing the host's {_label} here, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count})");
                 return;
             }
@@ -272,13 +273,20 @@ namespace RDR2Coop.Mod
                 if (n != _playing && _requested.Add(n)) ANIMSCENE.REQUEST_ANIM_SCENE_PLAY_LIST(_scene, n);
             if (ANIMSCENE.IS_ANIM_SCENE_FINISHED(_scene, false) || ANIMSCENE.HAS_ANIM_SCENE_EXITED(_scene, false))
             {
-                string next = _last.Next.Concat(new[] { _last.List }).FirstOrDefault(n => n != _playing && ANIMSCENE._IS_ANIM_SCENE_PLAYBACK_LIST_PHASE_LOADED(_scene, n));
-                if (next != null && _endedMs < 0)
+                // Just switched: give the new list a moment before judging it (a finished flag can lag a frame).
+                if (_triedNext.Count > 0 && now - _endedMs < 500) return;
+                float endedAt = ANIMSCENE._GET_ANIM_SCENE_TIME(_scene);
+                // A follow-on list that ended at once played nothing in this story (MUD3_INT's "2-IfMUD2NotComplete" when
+                // the host's save has done mudtown2): the next queued one gets its turn (CutsceneNext).
+                string next = CutsceneNext.Pick(_last.Next.Concat(new[] { _last.List }), _playing, _triedNext,
+                                                n => ANIMSCENE._IS_ANIM_SCENE_PLAYBACK_LIST_PHASE_LOADED(_scene, n), _triedNext.Count > 0, endedAt);
+                if (next != null)
                 {
                     ANIMSCENE.SET_ANIM_SCENE_PLAY_LIST(_scene, next, true);
-                    CoopScript.Log($"cutscene: {_label} '{_playing}' over here, on to '{next}' (the host at {hostTime:0.0} s)");
+                    CoopScript.Log($"cutscene: {_label} '{_playing}' over here{(_triedNext.Count > 0 ? $" at {endedAt:0.0} s (it played nothing here)" : "")}, on to '{next}' (the host at {hostTime:0.0} s)");
+                    _triedNext.Add(_playing); _triedNext.Add(next);   // never back to one that ended here
                     _playing = next;
-                    _endedMs = now;   // once: if it's still over after this, the black screen
+                    _endedMs = now;   // if nothing else is left when this one is over, the black screen
                     return;
                 }
                 if (_endedMs < 0) _endedMs = now;   // the host's next list may still be on its way
