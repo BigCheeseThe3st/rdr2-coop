@@ -79,6 +79,9 @@ namespace RDR2Coop.Mod
         readonly DoublesSync _doubles = new DoublesSync();
         readonly BubbleCrowd _crowd = new BubbleCrowd();
         byte _owner;                 // whose game runs our area (our own id when ours)
+        readonly Authority.OwnerHold _ownerHold = new Authority.OwnerHold();   // no flip-flop away from the host (11 Dec)
+        long _ownerHoldLogMs;
+        bool _cutsceneHeldLogged;
         string _status = "";
         uint _appearAs;
         Keys _teleportKey, _statusKey, _spawnWagonKey, _spawnTrainKey, _partyKey, _clockKey, _pokerFoldKey, _pokerDeckKey, _pokerAwayKey;
@@ -784,6 +787,15 @@ namespace RDR2Coop.Mod
                                                                                 // spawning our own people into it and theirs back on top (Kaz's "two of each NPC")
                                                                                 && !((kv.Value.Last.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0 && now - kv.Value.HeardMs < Authority.CutsceneAwayMs) };
             byte owner = Authority.Pick(myId, myPos, _link.HostId, others, _owner == 0 ? myId : _owner);
+            bool hostHidden = _remotes.TryGetValue(_link.HostId, out var hh) && hh.HasLast && (hh.Last.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0
+                              && now - hh.HeardMs < Authority.CutsceneAwayMs;
+            byte picked = owner;
+            owner = _ownerHold.Decide(owner, _owner, _link.HostId, hostHidden, now);
+            if (owner != picked && now - _ownerHoldLogMs > 10000)
+            {
+                _ownerHoldLogMs = now;
+                Log($"area owner: kept {_link.NameOf(owner)}'s ({(hostHidden ? "the host is in a cutscene or a fade" : "waiting " + Authority.OwnerHold.SettleMs / 1000 + " s to be sure")}; {Authority.WhyOwn(myPos, _link.HostId, others, _owner)}; we at {myPos.X:0} {myPos.Y:0} {myPos.Z:0}, the host at {(others.TryGetValue(_link.HostId, out var ho) ? $"{ho.Position.X:0} {ho.Position.Y:0} {ho.Position.Z:0}" : "?")})");
+            }
             if (Activities.Busy && !Tables.Seated) owner = myId;   // in a mini-game or activity our own game runs our area (a mod table keeps the shared world)
 
             // Bubbles: our own world always runs; linked players' worlds show next to it. The old area owner stays only
@@ -1034,7 +1046,7 @@ namespace RDR2Coop.Mod
             _party.Tick(_link, TableGames.Busy ? null : hostState, now);   // at a table: no fading or fetching us
             Trace("tick: cutscenes");
             if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
-            else _cutscenes.GuestTick(_party.IsMember && _party.Near, bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now);
+            else _cutscenes.GuestTick(_party.IsMember && _party.Near && !CutsceneHeldForJoin(now), bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now);
             if (_link.IAmHost) _dialogue.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
             else _dialogue.GuestTick(Sync.MissionDialogue && (_hostWorld?.InHostStory == true && !HostWorld.Swapping) && _party.IsMember && _party.Near && !Cutscenes.Playing && !MissionProbe.InMissionScene,
                                      bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var dr) && dr.Puppet != null && dr.Puppet.Exists ? dr.Puppet.Handle : 0, _link.HostId, now);
@@ -1491,6 +1503,16 @@ namespace RDR2Coop.Mod
         internal static Vector3 ToGame(Vec3 v) => new Vector3(v.X, v.Y, v.Z);
 
         internal static void Say(string text) { if (!TableGames.Hold(text)) Screen.DisplaySubtitle(text); }
+
+        // A guest whose join into the host's story is still waiting doesn't play the host's story cutscene in its own
+        // world (11 Dec: MUD3_INT played among the guest's own people while the join waited for the Y/N answer).
+        bool CutsceneHeldForJoin(long now)
+        {
+            bool held = _hostWorld?.JoinWaiting == true;
+            if (held && !_cutsceneHeldLogged && _cutscenes.HostHasOne(now)) { _cutsceneHeldLogged = true; Log("cutscene: the host's cutscene isn't played here: our join into the host's story is still waiting"); }
+            if (!held) _cutsceneHeldLogged = false;
+            return held;
+        }
 
         // [Testing] TraceJoins=Yes: for 20 s after anyone joins or leaves, or a
         // story cutscene starts or ends, log a marker before each step of the

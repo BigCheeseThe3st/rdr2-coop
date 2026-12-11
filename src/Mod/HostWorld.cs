@@ -99,6 +99,8 @@ namespace RDR2Coop.Mod
         public HostWorld(Func<byte, PlayerState?> stateOf) { _stateOf = stateOf; }
 
         public bool InHostStory => _guard != null;
+        /// <summary>A guest whose join into the host's story is still waiting (asking for the world, or queued).</summary>
+        public bool JoinWaiting => On && !InHostStory && (_g == G.Asking || _queue.Kind == WorldMoveKind.Join || _queue.Kind == WorldMoveKind.CharacterSwitch);
         public bool StoryPullTimedOut { get; private set; }
         public bool RestartingOwnMission { get; private set; }
         public string Status => _queue.StatusText(_lastHostName);

@@ -47,6 +47,7 @@ namespace RDR2Coop.Mod
         long _createdMs;
         bool _hidMe;
         string _failedLabel, _playing, _madeWith;
+        int _madeParts;   // parts the host's notice had when we made the scene
         readonly HashSet<string> _requested = new HashSet<string>();
         long _endedMs = -1;
         float _rate = 1f;
@@ -188,6 +189,9 @@ namespace RDR2Coop.Mod
             return sb.ToString();
         }
 
+        /// <summary>The host has a cutscene on (a fresh notice).</summary>
+        public bool HostHasOne(long now) => _last != null && !_last.End && now - _lastAtMs < CutsceneMsg.StaleMs;
+
         public void OnNotice(byte from, string text, ServerLink link, long now)
         {
             if (from != link.HostId) return;
@@ -221,7 +225,7 @@ namespace RDR2Coop.Mod
                     given.Add(p.Key);
                 }
                 ANIMSCENE.LOAD_ANIM_SCENE(_scene);
-                _createdMs = now; _started = false; _rate = 1f; _playing = _madeWith = _last.List; _requested.Clear(); _endedMs = -1;
+                _createdMs = now; _started = false; _rate = 1f; _playing = _madeWith = _last.List; _madeParts = _last.Parts.Count; _requested.Clear(); _endedMs = -1;
                 CoopScript.Log($"cutscene: playing the host's {_label} here, parts given: {(given.Count == 0 ? "none" : string.Join(", ", given))} (of {_last.Parts.Count})");
                 return;
             }
@@ -230,6 +234,12 @@ namespace RDR2Coop.Mod
             {
                 // the host found its real list late (an intro cutscene starts before the mission is known)
                 if (!_started) { Stop($"the host's playback list is '{_last.List}', not '{_madeWith}': making it again"); return; }
+                float hostAt = _last.Time + (now - _lastAtMs) / 1000f;
+                if (CutsceneRecast.Remake(_started, _madeParts, _last.Parts.Count, hostAt))
+                {
+                    Stop($"the host's playback list is '{_last.List}' with {_last.Parts.Count} parts, made with '{_madeWith}' and {_madeParts}: making it again with every part (the host at {hostAt:0.0} s)");
+                    return;
+                }
                 if (_last.List != _playing && _requested.Add(_last.List)) ANIMSCENE.REQUEST_ANIM_SCENE_PLAY_LIST(_scene, _last.List);
                 if (_last.List == _playing || ANIMSCENE._IS_ANIM_SCENE_PLAYBACK_LIST_PHASE_LOADED(_scene, _last.List))
                 {
