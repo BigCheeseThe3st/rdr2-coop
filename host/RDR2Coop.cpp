@@ -451,6 +451,97 @@ extern "C" __declspec(dllexport) int RDR2Coop_scriptInfo(uint32_t hash, uint32_t
     return (int)h.id;
 }
 
+// ---- the player's model as the story expects (0.9.1-beta.36: Online and other characters in story missions) ----
+// The game's scripts ask GET_ENTITY_MODEL whether the player is the story character (79 missions gate their start on it,
+// and medium_update puts the player back otherwise). While the player wears another body, the scripts' own entry for
+// that native answers the story character's model for the player's ped. Everything else, and the mod's own calls
+// (ScriptHookRDR2 looks natives up in the game's table, not in a script's list), get the real answer. Each loaded script
+// program (rage::scrProgram, 160 slots) keeps its natives' handlers in a list (+0x40, count +0x2C): ours goes in those
+// lists while it's on and the real one goes back after. Layout and patterns: public RDR2 research (RDR-Classes,
+// HorseMenu): the native lookup "E8 ? ? ? ? 42 8B 9C FE" (call target), the program array "C1 EF 0E 85 FF 74 21"
+// (-0x16, rip at +3, +0xC8). Every read and write goes through Peek/Poke.
+namespace {
+struct NativeCtx { uint64_t* ret; uint32_t argCount; uint64_t* args; };
+typedef void (*NativeHandler)(NativeCtx*);
+typedef NativeHandler (*GetNativeHandlerFn)(int64_t hash);
+NativeHandler g_modelReal = nullptr;
+uint8_t** g_programs = nullptr;
+int g_fakeScan = 0;   // 0 not searched yet, 1 ready, -1 not available in this build
+volatile int32_t g_fakePed = 0;
+volatile uint32_t g_fakeWorn = 0, g_fakeStory = 0;
+volatile long g_fakeAnswers = 0;
+
+volatile long g_fakeCalls = 0;
+volatile int32_t g_seenPed = 0;
+volatile uint32_t g_seenModel = 0;
+
+void FakeModel(NativeCtx* c)
+{
+    // The script VM's return slot is its first argument's slot: read the entity before the real handler overwrites it.
+    int32_t asked = c->args ? (int32_t)c->args[0] : 0;
+    g_modelReal(c);
+    InterlockedIncrement(&g_fakeCalls);
+    if (c->ret && *(uint32_t*)c->ret == g_fakeWorn) { g_seenPed = asked; g_seenModel = *(uint32_t*)c->ret; }
+    int32_t ped = g_fakePed;
+    if (ped && c->ret && asked == ped && *(uint32_t*)c->ret == g_fakeWorn) {
+        *(uint32_t*)c->ret = g_fakeStory;
+        InterlockedIncrement(&g_fakeAnswers);
+    }
+}
+
+void SearchFake()
+{
+    g_fakeScan = -1;
+    uint8_t* hits[4];
+    if (FindPattern(ParsePattern("E8 ? ? ? ? 42 8B 9C FE"), hits, 4) < 1) { Log("model fake: no native lookup in this game build: off"); return; }
+    auto lookup = (GetNativeHandlerFn)Rip(hits[0], 1);
+    if (FindPattern(ParsePattern("C1 EF 0E 85 FF 74 21"), hits, 4) < 1) { Log("model fake: no script program list in this game build: off"); return; }
+    g_programs = (uint8_t**)(Rip(hits[0] - 0x16, 3) + 0xC8);
+    g_modelReal = lookup((int64_t)0xDA76A9F39210D365ULL);   // GET_ENTITY_MODEL
+    if (!g_modelReal) { Log("model fake: the game has no GET_ENTITY_MODEL handler: off"); return; }
+    g_fakeScan = 1;
+    Log("model fake: ready (handler %p, program list %p)", (void*)g_modelReal, (void*)g_programs);
+}
+
+// Swaps `from` for `to` in every loaded program's native list; how many entries changed.
+int Sweep(NativeHandler from, NativeHandler to)
+{
+    static NativeHandler list[4096];
+    int changed = 0;
+    for (int i = 0; i < 160; i++) {
+        uint8_t* prog = nullptr;
+        uint32_t count = 0;
+        uint8_t* at = nullptr;
+        if (!Peek(g_programs + i, prog) || !prog) continue;
+        if (!Peek(prog + 0x2C, count) || !Peek(prog + 0x40, at) || !at || count == 0 || count > 4096) continue;
+        if (!Peek(at, list, count * sizeof(NativeHandler))) continue;
+        for (uint32_t k = 0; k < count; k++)
+            if (list[k] == from && Poke(at + k * sizeof(NativeHandler), &to, sizeof to)) changed++;
+    }
+    return changed;
+}
+} // namespace
+
+// While ped wears `worn`, the game's scripts see `story` as its model (ped 0: off, everything put back). Call it about
+// once a second while on: programs that loaded since get it too. Returns how many list entries changed, -1 when this
+// game build doesn't allow it; answers: how many times a script was told the story model so far.
+extern "C" __declspec(dllexport) int RDR2Coop_modelFake(int32_t ped, uint32_t worn, uint32_t story, int32_t* answers)
+{
+    if (g_fakeScan == 0) SearchFake();
+    if (g_fakeScan != 1) return -1;
+    if (answers) *answers = (int32_t)g_fakeAnswers;
+    bool on = ped != 0 && worn != 0 && story != 0 && worn != story;
+    if (!on) { g_fakePed = 0; return Sweep(FakeModel, g_modelReal); }
+    g_fakeWorn = worn; g_fakeStory = story; g_fakePed = ped;
+    static long loggedCalls = -1;
+    static int logs = 0;
+    if (g_fakeCalls != loggedCalls && logs < 30) {
+        logs++; loggedCalls = g_fakeCalls;
+        Log("model fake: %ld calls, %ld answered; last ped asked wearing %08X: %d (ours %d)", (long)g_fakeCalls, (long)g_fakeAnswers, g_seenModel, g_seenPed, ped);
+    }
+    return Sweep(g_modelReal, FakeModel);
+}
+
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_DETACH) {
