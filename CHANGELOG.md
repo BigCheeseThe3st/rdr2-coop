@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.34 (beta, 11 Dec 2026) - protocol 14
+- **Pause for everyone (#114):** opening the map (M) or the journal (J) now pauses every player's game too, the same
+  as Esc. Before, only Esc and P were watched, so a pause through the map reached no one.
+- **A game address that can't be found** (a typo, or a room whose host went offline) no longer throws an error inside
+  the game: the screen says it couldn't find that address. It showed up 320 times in players' logs.
+- Version picker: F10 twice > More > "Pick a version" installs any version
+  from 0.9.0 on, newer or older (signed by the mod, like an update; your
+  settings stay). Handy for going back to a version that worked better.
+
 ## 0.9.1-beta.33 (beta, 10 Dec 2026) - protocol 14
 - The new guest features are now on by default: the host's mission
   objectives on your map and the mission name and objective text (beta.32),

@@ -1970,6 +1970,17 @@ static class NetTests
     // ---- update check ----
     static void UpdateVersions()
     {
+        string json = "[{\"url\":\"a\",\"tag_name\":\"v0.9.1-beta.33\",\"prerelease\":true,\"assets\":[{\"name\":\"RDR2Coop.net9.dll\"}]},"
+                    + "{\"tag_name\":\"beta-channel\",\"assets\":[{\"name\":\"latest.txt\"}]},"
+                    + "{\"tag_name\":\"v0.9.1-beta.32\",\"assets\":[{\"name\":\"RDR2Coop.dll\"}]},"
+                    + "{\"tag_name\":\"v0.9.0\",\"assets\":[{\"name\":\"RDR2Coop.dll\"},{\"name\":\"RDR2Coop.net9.dll\"}]},"
+                    + "{\"tag_name\":\"v0.9.0-beta.8.14\",\"assets\":[{\"name\":\"RDR2Coop.net9.dll\"}]},"
+                    + "{\"tag_name\":\"v0.8.2\",\"assets\":[{\"name\":\"RDR2Coop.net9.dll\"}]}]";
+        var vs = UpdateCheck.Versions(json, "RDR2Coop.net9.dll");
+        Check(string.Join(",", vs) == "0.9.1-beta.33,0.9.0", "picker: 0.9.0 on, with the asset, no channels: " + string.Join(",", vs));
+        Check(string.Join(",", UpdateCheck.Versions(json, "RDR2Coop.dll")) == "0.9.1-beta.32,0.9.0", "picker: the other build's asset");
+        Check(string.Join(",", UpdateCheck.Versions(json, "RDR2Coop.net9.dll", 1)) == "0.9.1-beta.33,0.9.0", "picker: past the cap, stable still listed");
+        Check(UpdateCheck.Versions("not json", "x").Count == 0 && UpdateCheck.Versions(null, "x").Count == 0, "picker: junk gives none");
         Check(UpdateCheck.Newer("0.6.10", "0.6.9"), "0.6.10 after 0.6.9");
         Check(UpdateCheck.Newer("0.7.0", "0.6.6"), "0.7.0 after 0.6.6");
         Check(UpdateCheck.Newer("1.0", "0.9.9"), "1.0 after 0.9.9");

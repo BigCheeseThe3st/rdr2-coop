@@ -98,8 +98,17 @@ namespace RDR2Coop.Mod
             }
         }
 
+        // The version picker (players asked to choose any version, e.g. go back to one that worked better). Fetched once.
+        volatile System.Collections.Generic.List<string> _versions;
+        public System.Collections.Generic.IList<string> Versions => _versions;
+        public bool Busy => _busy;
+        public void InstallVersion(string v) => Install(v, "switch");
+
         void Check()
         {
+            if (_versions == null)
+                try { _versions = UpdateCheck.Versions(Encoding.UTF8.GetString(Get("https://api.github.com/repos/BigCheeseThe3st/rdr2-coop/releases?per_page=100", 8 << 20)), Asset); CoopScript.Log($"version picker: {_versions.Count} versions"); }
+                catch (Exception e) { CoopScript.Log("version picker: " + e.Message); }
             string v = Offered("/latest/download/latest.txt");
             if (v == null && IsBeta) v = Offered("/download/beta-channel/latest.txt");
             if (v == null && IsRc) v = Offered(RcChannel);

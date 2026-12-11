@@ -217,6 +217,9 @@ namespace RDR2Coop.Mod
             ServerBrowser.Extras.Add(new MenuExtra(() => _emotes.MenuLabel(_link), () => _emotes.Open(), help: () => "Wave, tip your hat, point, clap and more. Your partners see it."));
             // Not while we're in the host's story as a guest: our own story comes back through this version's leave.
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.SwitchLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.Switch(); }, MenuExtra.More, () => _updater?.SwitchHelp));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true || _updater?.Versions == null || _updater.Versions.Count == 0 ? null : $"Pick a version (you have {BuildInfo.Version})",
+                () => { if (_hostWorld?.InHostStory != true) PickVersion(); }, MenuExtra.More,
+                () => "Install any version from 0.9.0 on, newer or older: for example to go back to one that worked better for you. It downloads it, checks it's signed by the mod and puts it in place; press Insert after. Your settings stay. Partners on other versions can still join, but newer features need everyone on them."));
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.RcLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.SwitchRc(); }, MenuExtra.More, () => _updater?.RcHelp));
             ServerBrowser.Extras.Add(new MenuExtra(() => _logs?.MenuLabel, () => _logs?.Toggle(), MenuExtra.More, () => "Sends your co-op logs to the developer so bugs get found and fixed sooner. Addresses and folders are removed first. Enter switches it on or off."));
             Contests.Register("race", () => new Race(), Races.Setup, Races.View);
@@ -370,7 +373,16 @@ namespace RDR2Coop.Mod
 
         void Connect(string server, int port, string password)
         {
-            _link = new ServerLink(_name, _preferHost, password, server, port, _listServer.Length > 0 ? _listServer : null, Log) { Build = BuildInfo.Version + " " + LogSender.Build };
+            try { _link = new ServerLink(_name, _preferHost, password, server, port, _listServer.Length > 0 ? _listServer : null, Log) { Build = BuildInfo.Version + " " + LogSender.Build }; }
+            catch (System.Net.Sockets.SocketException e)
+            {
+                // An address that doesn't resolve threw inside the game tick (320 logs, 11 Dec): say so instead.
+                _link = null;
+                _status = $"Co-op: couldn't find '{server}'. Check the address, or pick a game in the server browser (F10 twice)";
+                Say(_status);
+                Log($"couldn't reach {server}:{port}: {e.Message}");
+                return;
+            }
 
             _link.Joined += () =>
             {
@@ -1264,6 +1276,23 @@ namespace RDR2Coop.Mod
         }
 
         // The weapon in our hand (unarmed, or one in a holster, counts as none).
+        void PickVersion()
+        {
+            var vs = _updater?.Versions;
+            if (vs == null || vs.Count == 0) return;
+            if (_updater.Busy) { Say("Co-op is already installing a version: wait for it to finish."); return; }
+            string stable = null;
+            foreach (var v in vs) if (!v.Contains("-")) { stable = v; break; }
+            var rows = new List<(string, Action)>();
+            foreach (var v in vs)
+            {
+                string pick = v, what = v == vs[0] ? " (newest)" : v == stable ? " (stable)" : v.Contains("-") ? "" : " (older stable)";
+                if (v == BuildInfo.Version) rows.Add((v + what + ": you have this", () => Say($"You already have {pick}.")));
+                else rows.Add((v + what, () => { Say($"Co-op: installing {pick}..."); _updater.InstallVersion(pick); }));
+            }
+            PickList.Open("Pick a version", rows, null, "Up/Down to scroll, Enter to install it, Esc to keep yours. Press Insert after it's installed.");
+        }
+
         static unsafe uint WeaponInHand(int ped, int hand = 0)
         {
             uint w = 0;

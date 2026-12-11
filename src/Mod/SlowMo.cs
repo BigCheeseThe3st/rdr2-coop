@@ -189,7 +189,9 @@ namespace RDR2Coop.Mod
 
         // The pause menu freezes our ticks (#114): a pause key in the last tick, then a timer thread (sockets only, no
         // natives) sends "1" every second while the ticks stay stopped; the first tick back sends "0".
-        static readonly uint[] PauseKeys = { 0xD82E0BD2, 0x4A903C11 };   // INPUT_FRONTEND_PAUSE, INPUT_FRONTEND_PAUSE_ALTERNATE
+        // INPUT_FRONTEND_PAUSE, INPUT_FRONTEND_PAUSE_ALTERNATE, and the other ways into the same paused menu (#114, 11 Dec:
+        // a pause that reached no one): INPUT_MAP (M), INPUT_OPEN_JOURNAL (J), INPUT_FRONTEND_MAP. Hashes are joaat of the names.
+        static readonly uint[] PauseKeys = { 0xD82E0BD2, 0x4A903C11, 0xE31C6A41, 0xF3830D8E, 0xBB4664E4 };
         static volatile int _pressAt, _lastTickAt;
         static volatile bool _stallSent;
         static volatile ServerLink _stallLink;

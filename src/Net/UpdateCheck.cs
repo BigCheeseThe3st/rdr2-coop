@@ -73,6 +73,26 @@ namespace RDR2Coop.Net
 
         static int[] Parts(string v) => (v ?? "").Split('-')[0].Split('.').Select(s => int.TryParse(s, out int n) ? n : 0).ToArray();
 
+        // The version picker's list from GitHub's releases JSON (newest first, as GitHub sends it): every release from
+        // 0.9.0 on (older ones speak an older protocol) that has `asset` to install. Each release's fields follow its
+        // "tag_name" up to the next one, its assets among them.
+        public static System.Collections.Generic.List<string> Versions(string releasesJson, string asset, int max = 30)
+        {
+            var list = new System.Collections.Generic.List<string>();
+            var parts = (releasesJson ?? "").Split(new[] { "\"tag_name\":" }, StringSplitOptions.None);
+            for (int i = 1; i < parts.Length; i++)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(parts[i], "^\\s*\"v(\\d+\\.\\d+\\.\\d+(?:-[a-z]+(?:\\.\\d+)+)?)\"");
+                if (!m.Success) continue;   // beta-channel, rc-channel: not versions
+                string v = m.Groups[1].Value;
+                int[] p = Parts(v);
+                if (p[0] == 0 && (p[1] < 9 || (p[1] == 9 && p.Length > 2 && p[2] == 0 && v.Contains("-")))) continue;   // before 0.9.0, or its own betas (0.9.0 replaced them)
+                if (parts[i].IndexOf("\"name\":\"" + asset + "\"", StringComparison.Ordinal) < 0) continue;
+                if (!list.Contains(v) && (list.Count < max || !v.Contains("-"))) list.Add(v);   // stable versions always; betas up to max
+            }
+            return list;
+        }
+
         // DigestInfo for SHA-256, as it sits in front of the hash in a PKCS#1 v1.5 signature.
         static readonly byte[] Sha256Info = { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 };
 
