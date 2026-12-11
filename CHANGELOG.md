@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.35 (beta, 11 Dec 2026) - protocol 14
+- **Fewer crashes:** 27 of the last 28 crashes on betas 30 to 33 happened while the mod looked for the people
+  around a point (a game "volume" and "itemset"). Matching the other player's people to ours made one such search
+  per person, so a busy mission scene made dozens every tick. Now it's one search per frame, and each search checks
+  that the game really gave it a volume and an itemset before using them (it falls back to the game's own list).
+  If a crash still happens there, the log now names the exact game call.
+
 ## 0.9.1-beta.34 (beta, 11 Dec 2026) - protocol 14
 - **Pause for everyone (#114):** opening the map (M) or the journal (J) now pauses every player's game too, the same
   as Esc. Before, only Esc and P were watched, so a pause through the map reached no one.

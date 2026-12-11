@@ -1136,7 +1136,7 @@ namespace RDR2Coop.Mod
             var at = CoopScript.ToGame(e.Position);
             var me = Game.Player.Character;
             var cands = new List<AdoptCandidate>();
-            foreach (int h in EntityScan.Peds(new[] { at }, Adoption.MaxDistance))
+            foreach (int h in EntityScan.PedsNear(at, Adoption.MaxDistance))
             {
                 if (!Peds.Exists(h) || PED.IS_PED_A_PLAYER(h) || ENTITY.IS_ENTITY_DEAD(h)) continue;
                 if (Peds.Ours.Contains(h) || IsCopyGroup(h) || _hidden.Contains(h)) continue;
