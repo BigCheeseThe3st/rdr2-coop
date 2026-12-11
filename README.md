@@ -4,6 +4,7 @@ Play Red Dead Redemption 2's story mode with up to 3 friends (unofficial mod,
 early access). The host's world, missions and save are shared: ride together,
 fight side by side, join mission parties and revive each other. Built on
 ScriptHookRDR2DotNet V2, so it runs alongside other script mods such as enRage.
+Website: https://rdr2coop.com (open games right now, install video, FAQ)
 Nexus page: https://www.nexusmods.com/reddeadredemption2/mods/11238
 Source (GPL-3.0): this repository, the released version only (the downloads are under Releases).
 
