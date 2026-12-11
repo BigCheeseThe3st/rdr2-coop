@@ -509,7 +509,9 @@ namespace RDR2Coop.Mod
             if (ownMission && move == WorldMoveKind.Join && !(EndsOwnMissions && !StoryPullTimedOut))
                 return WorldBlocker.OwnMission;
             if (Activities.Busy) return WorldBlocker.Activity;
-            if (move != WorldMoveKind.Leave && (_askRecoverMs >= 0 || _autosaveAt >= 0))
+            if (move != WorldMoveKind.Leave && _askRecoverMs >= 0)
+                return WorldBlocker.Question;   // a Y brings our own story back first, so the join waits for the answer
+            if (move != WorldMoveKind.Leave && _autosaveAt >= 0)
                 return WorldBlocker.Saving;
             return WorldBlocker.None;
         }
@@ -530,6 +532,7 @@ namespace RDR2Coop.Mod
             bool loading = !ready || !pedOk || (MissionProbe.GlobalsOk && (g35 != Game.Player.Character.Handle || spMode != -1));
             IsPrologueIntroNow(out bool winIntro, out bool hasCtrl);
             return $"cutscene={(cutscene ? 1 : 0)}, fade={(fade ? 1 : 0)}, dead={(dead ? 1 : 0)}, saving={(saving ? 1 : 0)}, " +
+                   $"question={(_askRecoverMs >= 0 ? 1 : 0)}, autosave={(_autosaveAt >= 0 ? 1 : 0)}, " +
                    $"ownMission={ownMission} (stageRecord={stageRecord}, spMode={spMode}, intro={(winIntro ? 1 : 0)}, ctrl={(hasCtrl ? 1 : 0)}), activity={(activity ? 1 : 0)}, loading={(loading ? 1 : 0)}, swap={(Swapping ? 1 : 0)}, ready={(ready ? 1 : 0)}";
         }
 
@@ -834,9 +837,11 @@ namespace RDR2Coop.Mod
             if (ok) CoopScript.Say("Co-op: your own story saved, with what you bought in the host's story");
         }
 
+        const long RecoverAskMs = 120000;
+
         void AskRecover(long now)
         {
-            if (now - _askRecoverMs > 120000)
+            if (now - _askRecoverMs > RecoverAskMs)
             {
                 _askRecoverMs = -1;
                 // Aside, as a decline keeps it: the next join would write over it.
@@ -844,7 +849,26 @@ namespace RDR2Coop.Mod
                 CoopScript.Log("host world: no answer about the last session's checkpoint: left as it is (kept aside in RDR2Coop\\backup)");
                 return;
             }
-            if (now - _lastRecoverSay > 3000) { _lastRecoverSay = now; CoopScript.Say("Co-op: you left the host's story without saving. Bring back your money, horse and items from it? Y / N"); }
+            bool joinWaits = _queue.Kind == WorldMoveKind.Join || _queue.Kind == WorldMoveKind.CharacterSwitch || _queue.Kind == WorldMoveKind.Reswap;
+            string host = _lastHostName.Length > 0 ? _lastHostName : "the host";
+            long left = Math.Max(0, (RecoverAskMs - (now - _askRecoverMs)) / 1000);
+            if (now - _lastRecoverSay > 3000)
+            {
+                _lastRecoverSay = now;
+                CoopScript.Say(joinWaits ? $"Co-op: answer Y or N to join {host}: bring back your money, horse and items from the last session?"
+                                         : "Co-op: you left the host's story without saving. Bring back your money, horse and items from it? Y / N");
+            }
+            // The subtitle alone went unseen (11 Dec): a panel too, top centre, every frame while the question is up.
+            if (HUD.IS_PAUSE_MENU_ACTIVE() || CAM.IS_SCREEN_FADED_OUT()) return;
+            Ui.Panel(new List<(string, System.Drawing.Color)>
+            {
+                ("Co-op: answer Y or N", System.Drawing.Color.FromArgb(255, 230, 190, 60)),
+                ("Your last session in the host's story wasn't saved.", System.Drawing.Color.White),
+                ("Bring back the money, horse and items you had there?", System.Drawing.Color.White),
+                ("Y = bring them back      N = leave it as it is", System.Drawing.Color.White),
+                (joinWaits ? $"Joining {host} waits for your answer ({left} s, then: left as it is)" : $"{left} s, then: left as it is",
+                 System.Drawing.Color.FromArgb(255, 200, 200, 200)),
+            }, 560f, 652f - 280f, 120f);
         }
 
         /// <summary>Y or N while the checkpoint question is up. True when the key was ours.</summary>

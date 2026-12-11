@@ -7,7 +7,8 @@ namespace RDR2Coop.Net
 {
     public enum WorldMoveKind { None, Join, Leave, Reswap, CharacterSwitch }
 
-    public enum WorldBlocker { None, Swap, Loading, Intro, Cutscene, Fade, Dead, Saving, OwnMission, Activity }
+    // Question: our own Y/N about the last session's checkpoint is up (it showed as Saving until 11 Dec).
+    public enum WorldBlocker { None, Swap, Loading, Intro, Cutscene, Fade, Dead, Saving, OwnMission, Activity, Question }
 
     public static class WorldBlockerInfo
     {
@@ -24,6 +25,7 @@ namespace RDR2Coop.Net
                 case WorldBlocker.Saving: return "saving";
                 case WorldBlocker.OwnMission: return "own-mission";
                 case WorldBlocker.Activity: return "activity";
+                case WorldBlocker.Question: return "question";
                 default: return "none";
             }
         }
@@ -41,6 +43,7 @@ namespace RDR2Coop.Net
                 case WorldBlocker.Saving: return "save";
                 case WorldBlocker.OwnMission: return "mission";
                 case WorldBlocker.Activity: return "activity";
+                case WorldBlocker.Question: return "Y/N question";
                 default: return "";
             }
         }
@@ -174,6 +177,8 @@ namespace RDR2Coop.Net
             if (Kind == WorldMoveKind.None || LastBlocker == WorldBlocker.None) return null;
             if (LastBlocker == WorldBlocker.Intro) return "Co-op: joining after the prologue intro";
             string host = string.IsNullOrEmpty(hostName) ? "the host" : hostName;
+            if (LastBlocker == WorldBlocker.Question && Kind != WorldMoveKind.Leave)
+                return $"Co-op: answer Y or N first, then you join {host}'s story";
             string label = WorldBlockerInfo.Label(LastBlocker);
             switch (Kind)
             {
@@ -195,6 +200,8 @@ namespace RDR2Coop.Net
                 case WorldMoveKind.CharacterSwitch: action = $"switching to {host}'s character"; break;
                 default: action = $"joining {host}'s story"; break;
             }
+            if (LastBlocker == WorldBlocker.Question)
+                return $"host world: {action} (answer Y or N first)";
             if (LastBlocker != WorldBlocker.None)
                 return $"host world: {action} (waiting for {WorldBlockerInfo.Slug(LastBlocker)})";
             return $"host world: {action}";
