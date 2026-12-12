@@ -3,6 +3,20 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.37 (beta, 12 Dec 2026) - protocol 14
+- **Crash fix, part two:** beta.35's search for nearby people crashed less, but a few games still crashed while
+  making the "volume" or "itemset" for it (the new log lines named the exact call). The mod now makes one of each and
+  moves it, instead of making and deleting new ones several times per tick. If the game won't move them, it goes back
+  to the old way and the log says so. Not tested in game yet.
+- The version picker (F10 > More) also lists stable 0.9.0.1.
+- **Online characters work without an unlocker:** pick "Online man" or "Online woman" in "Appear as" and restart the
+  game: the mod's loader has the game load the Online character packs Rockstar already allows for Director Mode.
+  Nothing is replaced on disk, and Online-only content (scripts, audio) stays off: that's what breaks story missions
+  with the file-replacing unlockers (no need for one any more). [Coop] OnlineClothing=No turns it off.
+- Online characters are now dressed the way Rockstar's own Online character creator does it (reset, body type, then
+  each piece), so they have a full body and face: before, even with an unlocker, parts could be missing or float.
+  Head, upper and lower body and eyes default to their first piece; each list starts with the game's named pieces.
+
 ## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
 - **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
   Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and

@@ -46,15 +46,25 @@ namespace RDR2Coop.Mod
             return changed;
         }
 
-        /// <summary>Dresses an Online character: the model's first outfit as the base, then every choice on top.</summary>
+        // The body outfits Rockstar's Online character creator (net_char_creator) equips before any piece:
+        // "neutral" body type (func_293's default) and the creator's base outfit (Global_1956875.f_1431.f_106).
+        const uint BodyNeutral = 0xE9FC31A2, CreatorBase = 0x68109C55;
+
+        /// <summary>Dresses an Online character the way Rockstar's creator does: reset, body outfits, every piece, update.</summary>
         public static void Dress(int ped, bool female)
         {
-            if (PED.GET_NUM_META_PED_OUTFITS(ped) > 0) PED._EQUIP_META_PED_OUTFIT_PRESET(ped, 0, false);
-            else PED._SET_RANDOM_OUTFIT_VARIATION(ped, true);
+            PED._RESET_PED_COMPONENTS(ped);
+            PED._EQUIP_META_PED_OUTFIT(ped, BodyNeutral);
+            PED._EQUIP_META_PED_OUTFIT(ped, CreatorBase);
             var picks = female ? _female : _male;
             int applied = 0;
             foreach (var c in Categories)
-                if (picks.TryGetValue(c.Key, out int v) && Wear(ped, c, female, v)) applied++;
+            {
+                // The outfit presets leave Online bodies without a head or body: the body parts default to their first piece.
+                int v = picks.TryGetValue(c.Key, out int p) ? p : c.CanRemove ? -1 : 1;
+                if (Wear(ped, c, female, v)) applied++;
+            }
+            PED._0xAAB86462966168CE(ped, true);
             PED._UPDATE_PED_VARIATION(ped, false, true, true, true, false);
             CoopScript.Log($"online character: {(female ? "woman" : "man")} dressed, {applied} chosen pieces");
         }
@@ -65,14 +75,14 @@ namespace RDR2Coop.Mod
             var pieces = c.Of(female);
             if (v == 0 && c.CanRemove) { PED.REMOVE_TAG_FROM_META_PED(ped, c.Hash, 0); return true; }
             if (v < 1 || v > pieces.Length) return false;
-            PED._APPLY_SHOP_ITEM_TO_PED(ped, pieces[v - 1], true, true, false);
+            PED._APPLY_SHOP_ITEM_TO_PED(ped, pieces[v - 1], false, true, false);   // as the creator does; callers update the ped
             return true;
         }
 
         static string Describe(Category c, bool female)
         {
             var picks = female ? _female : _male;
-            if (!picks.TryGetValue(c.Key, out int v)) return "as it came";
+            if (!picks.TryGetValue(c.Key, out int v)) return c.CanRemove ? "as it came" : $"1 of {c.Of(female).Length}";
             return v == 0 ? "none" : $"{v} of {c.Of(female).Length}";
         }
 

@@ -1440,6 +1440,7 @@ namespace RDR2Coop.Mod
             _modTables.Clear(_link);   // we get up; the table we host closes
             _chat.Clear();
             if (_down != null && _down.IsDown) _down.GetUp(null, "co-op stopped");
+            EntityScan.Drop();
             _link?.Dispose();
             _builtIn?.Dispose();
             _updater?.Stop();

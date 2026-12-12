@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 
@@ -542,6 +543,59 @@ extern "C" __declspec(dllexport) int RDR2Coop_modelFake(int32_t ped, uint32_t wo
     return Sweep(g_modelReal, FakeModel);
 }
 
+// ---- Online clothing in story mode ----
+// The game loads each content change set only when its condition text holds, e.g. "$mp=true|$dirMode=true". Online
+// characters' bodies and clothes are in change sets Rockstar also allows for Director Mode ($dirMode=true), so when the
+// player asks for it we treat those as allowed. Change sets for Online only ("$mp=true", Online audio, scripts) and
+// level-specific ones stay off: those are what break story missions with file-replacing unlockers.
+// One function checks every change set (rdx = its conditions; +0x10 is the condition text's id); a 14-byte jump
+// at its start sends it through CheckChangeSet first.
+namespace {
+typedef bool (*CheckFn)(void*, uint8_t*);
+typedef const char* (*TextFn)(int, uint32_t);
+CheckFn g_checkReal = nullptr;
+TextFn g_text = nullptr;
+volatile long g_unlocked = 0;
+
+bool CheckChangeSet(void* a, uint8_t* cond)
+{
+    bool r = g_checkReal(a, cond);
+    if (r || !g_text) return r;
+    uint32_t id = 0;
+    if (!Peek(cond + 0x10, id) || !id) return r;
+    const char* text = g_text(1, id);
+    if (!text || !strstr(text, "$dirMode=true") || strstr(text, "$level")) return r;
+    if (InterlockedIncrement(&g_unlocked) <= 60) Log("online clothing: loading a Director Mode change set ('%s')", text);
+    return true;
+}
+
+DWORD WINAPI UnlockOnlineClothing(LPVOID)
+{
+    // The code is decrypted shortly after start: look every 50 ms, 2 min at most; the pattern must be unique.
+    uint8_t* hits[2]; uint8_t* f = nullptr;
+    for (int i = 0; i < 2400 && !f; i++) {
+        if (FindPattern(ParsePattern("48 89 5C 24 08 48 89 6C 24 18 56 57 41 56 48 83 EC 20 0F B7 6A 08 33 FF 48 8B F2"), hits, 2) == 1) f = hits[0];
+        else Sleep(50);
+    }
+    if (!f) { Log("online clothing: no change set check in this game build: off"); return 0; }
+    // The condition text lookup is the call 0x53 bytes in: mov edx,[rsi+10h]; mov ecx,1; call text.
+    static const uint8_t expect[] = {0x8B, 0x56, 0x10, 0xB9, 0x01, 0x00, 0x00, 0x00, 0xE8};
+    uint8_t got[sizeof expect];
+    if (!Peek(f + 0x53, got) || memcmp(got, expect, sizeof expect)) { Log("online clothing: unexpected code at %p: off", (void*)f); return 0; }
+    g_text = (TextFn)Rip(f + 0x53, 9);
+    uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp) return 0;
+    memcpy(tramp, f, 14);                                  // the original first four instructions, whole
+    uint8_t jmp[14] = {0xFF, 0x25, 0, 0, 0, 0};             // jmp [rip+0]; then the 8-byte address
+    uint8_t* back = f + 14; memcpy(jmp + 6, &back, 8);
+    memcpy(tramp + 14, jmp, 14);
+    g_checkReal = (CheckFn)tramp;
+    void* to = (void*)CheckChangeSet; memcpy(jmp + 6, &to, 8);
+    Log("online clothing: change set check at %p: %s", (void*)f, Poke(f, jmp, 14) ? "on" : "COULDN'T WRITE: off");
+    return 0;
+}
+} // namespace
+
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_DETACH) {
@@ -551,6 +605,21 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
     }
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(h);
+    // Online clothing only for players who appear as an Online character ([Coop] AppearAs=mp_male or mp_female), read
+    // before the game loads its content, so picking one takes a game restart. [Coop] OnlineClothing=No turns it off.
+    {
+        char ini[MAX_PATH]; DWORD n = GetModuleFileNameA(h, ini, MAX_PATH);
+        char* slash = n ? strrchr(ini, '\\') : nullptr;
+        if (slash && (size_t)(slash - ini) + 30 < MAX_PATH) {
+            strcpy(slash + 1, "scripts\\RDR2Coop.ini");
+            char v[8] = "", as[64] = "";
+            GetPrivateProfileStringA("Coop", "OnlineClothing", "Yes", v, sizeof v, ini);
+            GetPrivateProfileStringA("Coop", "AppearAs", "", as, sizeof as, ini);
+            if (_strnicmp(as, "mp_", 3) != 0) {}
+            else if (_stricmp(v, "No") == 0) Log("online clothing: off in the settings");
+            else if (HANDLE t = CreateThread(nullptr, 0, UnlockOnlineClothing, nullptr, 0, nullptr)) CloseHandle(t);
+        }
+    }
 
     wchar_t path[1024];
     GetModuleFileNameW(h, path, 1024);

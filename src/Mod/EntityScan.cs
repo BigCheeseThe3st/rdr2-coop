@@ -49,35 +49,66 @@ namespace RDR2Coop.Mod
         }
 
         static bool _warned;
+        static int _volume, _set, _made;
+        static bool _reuse = true;
 
-        // Every native crash on beta.30-33 (27 of 28) ended in "scan: volumes". The scan now checks the volume and the
-        // itemset were really made (a full pool hands back an invalid one) and traces each call, to name it if it recurs.
+        // The crashes left on beta.35/36 end inside CREATE_VOLUME_SPHERE or CREATE_ITEMSET themselves, 20-50 minutes
+        // into busy sessions that made several of each per tick. So one volume and one itemset are kept and moved to
+        // each search; they're made again only when the game dropped them (loading a save).
         static void InVolume(Vector3 centre, float radius, int type, HashSet<int> into)
         {
             float d = radius * 2f;   // volume scale is the full size, not the radius
-            CoopScript.Trace("scan: volume create");
-            int volume = VOLUME.CREATE_VOLUME_SPHERE(centre, new Vector3(0f, 0f, 0f), new Vector3(d, d, d));
-            CoopScript.Trace("scan: itemset create");
-            int set = ITEMSET.CREATE_ITEMSET(true);
+            var size = new Vector3(d, d, d);
             try
             {
-                if (volume == 0 || !VOLUME.DOES_VOLUME_EXIST(volume) || !ITEMSET.IS_ITEMSET_VALID(set))
+                if (!Ready(centre, size))
                 {
-                    if (!_warned) { _warned = true; CoopScript.Log($"scan: the game gave no volume or itemset (volume {volume}, set {set}): using the pool list only for now"); }
+                    if (!_warned) { _warned = true; CoopScript.Log($"scan: the game gave no volume or itemset (volume {_volume}, set {_set}): using the pool list only for now"); }
+                    Drop();
                     return;
                 }
                 CoopScript.Trace("scan: entities in volume");
-                ENTITY._GET_ENTITIES_IN_VOLUME(volume, set, type);
+                ENTITY._GET_ENTITIES_IN_VOLUME(_volume, _set, type);
                 CoopScript.Trace("scan: itemset read");
-                int n = ITEMSET.GET_ITEMSET_SIZE(set);
-                for (int i = 0; i < n; i++) into.Add(ITEMSET.GET_INDEXED_ITEM_IN_ITEMSET(i, set));
+                int n = ITEMSET.GET_ITEMSET_SIZE(_set);
+                for (int i = 0; i < n; i++) into.Add(ITEMSET.GET_INDEXED_ITEM_IN_ITEMSET(i, _set));
             }
-            finally
+            finally { if (!_reuse) Drop(); }
+        }
+
+        // Our volume at `centre` and our itemset empty; false when the game gives none.
+        static bool Ready(Vector3 centre, Vector3 size)
+        {
+            CoopScript.Trace("scan: volume move");
+            if (_volume != 0 && VOLUME.DOES_VOLUME_EXIST(_volume) && ITEMSET.IS_ITEMSET_VALID(_set))
             {
-                CoopScript.Trace("scan: volume delete");
-                if (ITEMSET.IS_ITEMSET_VALID(set)) ITEMSET.DESTROY_ITEMSET(set);
-                if (volume != 0 && VOLUME.DOES_VOLUME_EXIST(volume)) VOLUME.DELETE_VOLUME(volume);
+                VOLUME.SET_VOLUME_COORDS(_volume, centre);
+                VOLUME.SET_VOLUME_SCALE(_volume, size);
+                ITEMSET._CLEAR_ITEMSET(_set);
+                var at = VOLUME.GET_VOLUME_COORDS(_volume);
+                var scale = VOLUME.GET_VOLUME_SCALE(_volume);
+                int left = ITEMSET.GET_ITEMSET_SIZE(_set);
+                if (at.DistanceTo(centre) < 0.5f && scale.DistanceTo(size) < 0.5f && left == 0) return true;
+                _reuse = false;
+                CoopScript.Log($"scan: the game didn't move our volume or empty our itemset (at {at}, wanted {centre}; size {scale.X:0.#}, wanted {size.X:0.#}; {left} left): a new one for every search, as before");
             }
+            Drop();
+            CoopScript.Trace("scan: volume create");
+            _volume = VOLUME.CREATE_VOLUME_SPHERE(centre, new Vector3(0f, 0f, 0f), size);
+            CoopScript.Trace("scan: itemset create");
+            _set = ITEMSET.CREATE_ITEMSET(true);
+            if (_volume == 0 || !VOLUME.DOES_VOLUME_EXIST(_volume) || !ITEMSET.IS_ITEMSET_VALID(_set)) return false;
+            if (_reuse && (++_made <= 20 || _made % 100 == 0)) CoopScript.Log($"scan: made volume {_volume} and itemset {_set} for the nearby searches (time {_made} since the mod started)");
+            return true;
+        }
+
+        /// <summary>Gives our volume and itemset back to the game (also when the mod stops).</summary>
+        public static void Drop()
+        {
+            CoopScript.Trace("scan: volume delete");
+            if (_set != 0 && ITEMSET.IS_ITEMSET_VALID(_set)) ITEMSET.DESTROY_ITEMSET(_set);
+            if (_volume != 0 && VOLUME.DOES_VOLUME_EXIST(_volume)) VOLUME.DELETE_VOLUME(_volume);
+            _set = _volume = 0;
         }
     }
 }
