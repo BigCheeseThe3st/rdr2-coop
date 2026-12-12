@@ -1036,7 +1036,7 @@ namespace RDR2Coop.Mod
             if (_link.IAmHost) _cutscenes.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
             else _cutscenes.GuestTick(_party.IsMember && _party.Near, bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var cr) && cr.Puppet != null && cr.Puppet.Exists ? cr.Puppet.Handle : 0, _link.HostId, now);
             if (_link.IAmHost) _dialogue.HostTick(_link, _owned, _missionProbe.Running ?? MissionProbe.TestMission, _party.IsHosting, now);
-            else _dialogue.GuestTick(Sync.MissionDialogue && (_hostWorld?.InHostStory == true && !HostWorld.Swapping) && _party.IsMember && _party.Near && !Cutscenes.Playing && !MissionProbe.InMissionScene,
+            else _dialogue.GuestTick(Sync.MissionDialogue && (_hostWorld?.InHostStory == true && !HostWorld.Swapping) && _party.IsMember && (_party.Near || MissionDialogue.TalkAnywhere) && !Cutscenes.Playing && !MissionProbe.InMissionScene,
                                      bubble ? BubbleMirror(_link.HostId) : _mirror, id => _remotes.TryGetValue(id, out var dr) && dr.Puppet != null && dr.Puppet.Exists ? dr.Puppet.Handle : 0, _link.HostId, now);
             Trace("tick: enRage link");
             _enrage.Tick(_link, _down.IsDown, now);

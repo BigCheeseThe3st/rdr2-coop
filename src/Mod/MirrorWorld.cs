@@ -1024,6 +1024,7 @@ namespace RDR2Coop.Mod
         {
             var me = Game.Player.Character;
             var keep = new HashSet<int>(_mirrors.Values.Select(m => m.Ped)) { me.Handle };
+            keep.UnionWith(MissionDialogue.Proxies);   // StoryTalkAnywhere's invisible speakers
             foreach (var p in puppets) { keep.Add(p.Handle); keep.Add(p.HorseHandle); }
             if (me.IsOnMount && me.CurrentMount != null) keep.Add(me.CurrentMount.Handle);
             var horse = Game.Player.ActiveHorse;
