@@ -64,6 +64,7 @@ namespace RDR2Coop.Mod
         Keys _browserKey;          // None: the status key pressed twice opens the browser
         int _lastStatusKey;
         string _iniPath, _name = "", _password = "";
+        string _setupNote;   // the one-time setup's message, shown once the player is in the world
         LogSender _logs;   // beta builds: opt-in log uploads (Net/LogShare.cs)
         bool _preferHost;
         // Our own server's settings, kept for "Host your own game here" after joining someone else's.
@@ -156,6 +157,20 @@ namespace RDR2Coop.Mod
             if (!File.Exists(iniPath)) Log("settings file not found next to the game or in scripts\\; using defaults");
             var ini = Ini.Load(iniPath);
             _iniPath = iniPath;
+            // Once per install (beta.38): passwords saved from old games made friends' joins fail with "wrong password"
+            // even when nobody meant to set one (Dot, 12 Dec 2026), and joining is now by join code: start clean.
+            if (File.Exists(iniPath) && ini.Get("Coop", "SetupDone", "") != "38")
+            {
+                try
+                {
+                    bool had = ini.Get("Coop", "Password", "").Length > 0 || ini.Get("Coop", "HostPassword", "").Length > 0;
+                    Ini.SetCoop(iniPath, new Dictionary<string, string> { { "Password", "" }, { "HostPassword", "" }, { "SetupDone", "38" } });
+                    ini = Ini.Load(iniPath);
+                    Log("settings: one-time setup for join codes" + (had ? ": saved passwords cleared" : ""));
+                    if (had) _setupNote = "Co-op: your saved game password was cleared (old ones made friends' joins fail). Friends now join with your join code. Want a password? Set one when you host (F10 twice > Session).";
+                }
+                catch (Exception e) { Log("settings: one-time setup failed: " + e.Message); }
+            }
             string name = ini.Get("Coop", "Name", Environment.UserName);
             string server = ini.Get("Coop", "Server", "127.0.0.1");
             int port = ini.Get("Coop", "Port", ServerLink.DefaultPort);
@@ -729,6 +744,7 @@ namespace RDR2Coop.Mod
             if (note != null) Say(note);
             var meNow = Game.Player.Character;
             if (meNow != null && meNow.Exists()) { string un = _updater?.TakeNote(); if (un != null) Say(un); }   // not over a loading screen
+            if (meNow != null && meNow.Exists() && System.Threading.Interlocked.Exchange(ref _setupNote, null) is string sn) Say(sn);
             if (meNow != null && meNow.Exists() && !PickList.IsOpen && _updater?.TakeMoved() == true)   // the new loader is in place
                 PickList.Open("Co-op: restart the game", new List<(string, Action)> { ("OK, I'll restart the game", null) }, null,
                               "Co-op moved to its new loader. Close the game and start it again (Insert isn't enough). Settings stay.", 5000);

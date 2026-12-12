@@ -29,6 +29,7 @@ namespace RDR2Coop.Net
         int _punches;
 
         public IPEndPoint Mapped => _mapped;
+        public string Code { get; private set; }   // friends type this in Direct join instead of our address (beta.38 lists)
         public bool Waiting { get; private set; }   // the list knows us: players can join without port forwarding
         public int Punches => _punches;
 
@@ -103,7 +104,7 @@ namespace RDR2Coop.Net
                 if (ws.State != WebSocketState.Open) { var e = new Exception("the room list didn't take our line"); ListAddress.GiveUp(http, e); throw e; }
                 Waiting = true;
                 _log("rendezvous: waiting for players (no port forwarding needed)");
-                var told = _mapped;
+                IPEndPoint told = null;   // say our address once right away: the list answers with our join code
                 var buf = new ArraySegment<byte>(new byte[2048]);
                 var receive = ws.ReceiveAsync(buf, CancellationToken.None);
                 long nextStun = Environment.TickCount + StunEveryMs;
@@ -130,6 +131,11 @@ namespace RDR2Coop.Net
             }
         }
 
+        static readonly Regex CodeRx = new Regex("\"code\"\\s*:\\s*\"([A-Z0-9]{16})\"");
+
+        /// <summary>The join code in a room-list message, else null.</summary>
+        public static string ParseCode(string json) { var m = CodeRx.Match(json ?? ""); return m.Success ? m.Groups[1].Value : null; }
+
         static readonly Regex PunchRx = new Regex("\"punch\"\\s*:\\s*\"(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{1,5})\"");
 
         public static IPEndPoint ParsePunch(string json)
@@ -141,6 +147,11 @@ namespace RDR2Coop.Net
 
         void OnMessage(string text)
         {
+            if (ParseCode(text) is string code)
+            {
+                if (code != Code) { Code = code; _tell($"Co-op: friends join you with the code {RoomList.ShowCode(code)} (F10 twice > Session > Direct join). No port forwarding or IP needed."); }
+                return;
+            }
             var to = ParsePunch(text);
             if (to == null) return;
             Interlocked.Increment(ref _punches);

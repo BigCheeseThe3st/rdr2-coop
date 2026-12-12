@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.38 (beta, 12 Dec 2026) - protocol 14
+- **Join codes:** a host is now told a 16-character code like K7QX-2MRT-9PLA-B3CD (on screen when hosting starts, and
+  in F10's status line). A friend picks Session > Direct join and types the code instead of an IP. It works without port forwarding, UPnP or
+  "Public": the room list turns the code into the host's address and the mod connects them as usual. The same host
+  keeps the same code while their internet address stays the same. Direct join still takes an address too.
+- **The online games list is for show:** it shows who's playing, but you join a game with the host's join code
+  (Session > Direct join), not from the list. Games on your home network still join from the list.
+- **Saved passwords cleared, once:** passwords saved from old games made joins fail with "wrong password" even when
+  nobody meant to set one. The first time this version runs, it clears them (and says so in game if there was one).
+  Set a new one when you host if you want one.
+
 ## 0.9.1-beta.37 (beta, 12 Dec 2026) - protocol 14
 - **Crash fix, part two:** beta.35's search for nearby people crashed less, but a few games still crashed while
   making the "volume" or "itemset" for it (the new log lines named the exact call). The mod now makes one of each and

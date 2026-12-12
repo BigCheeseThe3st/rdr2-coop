@@ -11,6 +11,7 @@ using System.Net.Sockets;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace RDR2Coop.Net
 {
@@ -92,6 +93,47 @@ namespace RDR2Coop.Net
                 t = t.Substring(0, colon);
             }
             return ServerLink.UsableServer(t) && ServerLink.UsablePort(port) && t.IndexOf(':') < 0 ? (t, port) : ((string, int)?)null;
+        }
+
+        const string CodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+        public const int CodeLength = 16;
+
+        /// <summary>A typed join code (16 of the code letters; case, spaces and dashes ignored), else null. Addresses have dots.</summary>
+        public static string AsJoinCode(string text)
+        {
+            var t = new string((text ?? "").ToUpperInvariant().Where(c => c != ' ' && c != '-').ToArray());
+            return t.Length == CodeLength && t.All(c => CodeLetters.IndexOf(c) >= 0) ? t : null;
+        }
+
+        /// <summary>A join code as people read it: groups of 4 (K7QX-2MRT-9PLA-B3CD).</summary>
+        public static string ShowCode(string code) =>
+            string.Join("-", Enumerable.Range(0, (code.Length + 3) / 4).Select(i => code.Substring(i * 4, Math.Min(4, code.Length - i * 4))));
+
+        /// <summary>The address and room port the room list has for a join code. Throws with the list's words when it has none.</summary>
+        public static (string Host, int Port) LookUpCode(string listServer, string code)
+        {
+            string url = ListAddress.Map(listServer.TrimEnd('/') + "/v1/code?c=" + code);
+            try { return Get(url); }
+            catch (Exception e) when (!(e is WebException w && w.Response != null) && ListAddress.GiveUp(url, e)) { return Get(ListAddress.Map(url)); }
+
+            (string, int) Get(string u)
+            {
+                var req = (HttpWebRequest)WebRequest.Create(u);
+                req.Timeout = req.ReadWriteTimeout = 5000;
+                string body;
+                try { using (var resp = req.GetResponse()) using (var r = new StreamReader(resp.GetResponseStream())) body = r.ReadToEnd(); }
+                catch (WebException e) when (e.Response != null)
+                {
+                    using (var r = new StreamReader(e.Response.GetResponseStream())) body = r.ReadToEnd();
+                    var why = Regex.Match(body, "\"error\"\\s*:\\s*\"([^\"]*)\"");
+                    throw new Exception(why.Success ? why.Groups[1].Value : e.Message);
+                }
+                var ip = Regex.Match(body, "\"ip\"\\s*:\\s*\"([0-9.]+)\"");
+                var port = Regex.Match(body, "\"port\"\\s*:\\s*(\\d+)");
+                if (!ip.Success || !port.Success) throw new Exception("the room list's answer made no sense");
+                return (ip.Groups[1].Value, int.Parse(port.Groups[1].Value));
+            }
         }
 
         public static string CleanSearch(string text, int max)

@@ -250,6 +250,11 @@ static class NetTests
         Check(RoomList.ParseAddress("example.org:30814", 27460) == ("example.org", 30814), "direct join: address and port");
         Check(RoomList.ParseAddress("1.2.3.4:99999", 27460) == null && RoomList.ParseAddress("", 27460) == null
               && RoomList.ParseAddress("1.2.3.4:abc", 27460) == null, "direct join: typos refused");
+        Check(RoomList.AsJoinCode(" k7qx-2mrt 9pla-b3cd ") == "K7QX2MRT9PLAB3CD" && RoomList.AsJoinCode("86.12.34.56") == null
+              && RoomList.AsJoinCode("K7QX-2MRT-9PLA-B3C0") == null && RoomList.AsJoinCode("K7QX-2MRT-9PLA") == null, "direct join: join codes told from addresses");
+        Check(RoomList.ShowCode("K7QX2MRT9PLAB3CD") == "K7QX-2MRT-9PLA-B3CD", "join codes shown in groups of 4");
+        Check(HostRendezvous.ParseCode("{\"code\":\"K7QX2MRT9PLAB3CD\"}") == "K7QX2MRT9PLAB3CD" && HostRendezvous.ParseCode("{\"punch\":\"1.2.3.4:5\"}") == null
+              && HostRendezvous.ParsePunch("{\"code\":\"K7QX2MRT9PLAB3CD\"}") == null, "rendezvous: the room list's join code message");
         ListAddress.Reset();
         string roomsUrl = ListAddress.Primary + "/v1/rooms";
         Check(ListAddress.Map(roomsUrl) == roomsUrl, "online services: the domain first");

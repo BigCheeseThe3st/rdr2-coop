@@ -186,6 +186,8 @@ namespace RDR2Coop.Mod
                     if (room.Update) { _update(); return true; }
                     if (!room.HostHere && room.Version != Protocol.Version) { _message = $"'{room.Name}' runs another co-op version (protocol {room.Version}, yours {Protocol.Version})."; return true; }
                     if (!room.HostHere && room.Players >= room.Max) { _message = $"'{room.Name}' is full."; return true; }
+                    // The online list is for show (beta.38): games are joined with the host's join code.
+                    if (!room.HostHere && !room.Lan) { _message = $"'{room.Name}': {JoinByCode}"; return true; }
                     _picked = room;
                     _mode = Mode.Password;
                     _keyboardSince = Environment.TickCount;
@@ -196,10 +198,20 @@ namespace RDR2Coop.Mod
             return false;
         }
 
+        const string JoinByCode = "To join, ask the host for their join code, then Session > Direct join.";
+
         // Every tick while open. A room to join (and its password) once picked, else null.
         public Room Tick(string fallbackPassword, out string password)
         {
             password = null;
+            if (_mode == Mode.List && Interlocked.Exchange(ref _codeRoom, null) is Room byCode)
+            {
+                _picked = byCode;
+                _mode = Mode.Password;
+                _keyboardSince = Environment.TickCount;
+                MISC.DISPLAY_ONSCREEN_KEYBOARD(KeyboardPassword, "", "", "", "", "", "", 64);
+                return null;
+            }
             if (_mode == Mode.List)
             {
                 PAD.DISABLE_ALL_CONTROL_ACTIONS(0);
@@ -243,12 +255,14 @@ namespace RDR2Coop.Mod
             DrawLines(new List<(string, Color)>
             {
                 ("Direct join", Color.FromArgb(255, 200, 40, 40)),
-                ("Type the host's address, e.g. 86.12.34.56 or 86.12.34.56:27460, then Enter (Esc goes back)", Color.White),
+                ("Type the host's join code (their F10 shows it, e.g. K7QX-2MRT-9PLA-B3CD) or address (86.12.34.56), then Enter (Esc goes back)", Color.White),
             });
             int status = MISC.UPDATE_ONSCREEN_KEYBOARD();
             if (status == 1)
             {
-                var a = RoomList.ParseAddress(MISC.GET_ONSCREEN_KEYBOARD_RESULT(), ServerLink.DefaultPort);
+                var typed = MISC.GET_ONSCREEN_KEYBOARD_RESULT();
+                if (RoomList.AsJoinCode(typed) is string code && _listServer.Length > 0) { LookUpCode(code); return; }
+                var a = RoomList.ParseAddress(typed, ServerLink.DefaultPort);
                 if (a == null) { _message = "That isn't an address: numbers like 86.12.34.56, or a name, optionally :port."; _mode = Mode.List; return; }
                 _picked = new Room { Name = a.Value.Host + (a.Value.Port == ServerLink.DefaultPort ? "" : ":" + a.Value.Port), Address = a.Value.Host,
                                      Port = a.Value.Port, Version = Protocol.Version, Max = 4 };
@@ -258,6 +272,25 @@ namespace RDR2Coop.Mod
             }
             else if (status == 2) _mode = Mode.List;
             else if (status == 3 && Environment.TickCount - _keyboardSince > 1000) { _message = "The game's keyboard didn't open: put the address in F10 > Settings > Join by address."; _mode = Mode.List; }
+        }
+
+        // A join code to the host's address, off the game thread; Tick asks for the room's password once it's known.
+        volatile Room _codeRoom;
+        void LookUpCode(string code)
+        {
+            _mode = Mode.List;
+            _message = $"Looking up join code {RoomList.ShowCode(code)}...";
+            new Thread(() =>
+            {
+                try
+                {
+                    var (host, port) = RoomList.LookUpCode(_listServer, code);
+                    CoopScript.Log($"browser: join code {code} is a game on port {port}");
+                    _message = null;
+                    _codeRoom = new Room { Name = "join code " + RoomList.ShowCode(code), Address = host, Port = port, Version = Protocol.Version, Max = 4 };
+                }
+                catch (Exception e) { _message = $"Join code {code}: " + RoomList.Why(e); CoopScript.Log("browser: join code " + code + ": " + RoomList.Why(e)); }
+            }) { IsBackground = true, Name = "RDR2Coop.Code" }.Start();
         }
 
         // The search keyboard: what's typed becomes the filter (empty shows everything again).
@@ -463,7 +496,7 @@ namespace RDR2Coop.Mod
             string where = r.Lan ? "on your home network" : "online";
             string can = r.Version != Protocol.Version ? $"It runs another co-op version (protocol {r.Version}, yours {Protocol.Version}): you can't join it."
                        : r.Players >= r.Max ? "It's full right now."
-                       : "Enter joins it (you'll be asked for the room's password).";
+                       : r.Lan ? "Enter joins it (you'll be asked for the room's password)." : JoinByCode;
             return (r.Name.Length > 28 ? r.Name.Substring(0, 26) + "..." : r.Name, $"{r.Players} of {r.Max} players, {where}.\n{can}");
         }
 

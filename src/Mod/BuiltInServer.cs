@@ -23,7 +23,8 @@ namespace RDR2Coop.Mod
         readonly HostRendezvous _rendezvous;   // joining without port forwarding
         volatile string _note;
 
-        public string Status { get; private set; }
+        string _status;
+        public string Status { get => _status + (_rendezvous?.Code is string c ? $", join code {RoomList.ShowCode(c)}" : ""); private set => _status = value; }
         public string ListedAs { get; private set; }   // our address in the online list, once listed
         public int Port => _port;
 
