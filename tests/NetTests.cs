@@ -253,6 +253,9 @@ static class NetTests
         Check(RoomList.AsJoinCode(" k7qx-2mrt 9pla-b3cd ") == "K7QX2MRT9PLAB3CD" && RoomList.AsJoinCode("86.12.34.56") == null
               && RoomList.AsJoinCode("K7QX-2MRT-9PLA-B3C0") == null && RoomList.AsJoinCode("K7QX-2MRT-9PLA") == null, "direct join: join codes told from addresses");
         Check(RoomList.ShowCode("K7QX2MRT9PLAB3CD") == "K7QX-2MRT-9PLA-B3CD", "join codes shown in groups of 4");
+        var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("81.2.3.4"), 5000);
+        Check(HostRendezvous.Hello(ep, null) == "{\"mapped\":\"81.2.3.4:5000\"}"
+              && HostRendezvous.Hello(ep, "a\"b\\c") == "{\"mapped\":\"81.2.3.4:5000\",\"pw\":\"a\\\"b\\\\c\"}", "host line hello: address and escaped room password");
         Check(HostRendezvous.ParseCode("{\"code\":\"K7QX2MRT9PLAB3CD\"}") == "K7QX2MRT9PLAB3CD" && HostRendezvous.ParseCode("{\"punch\":\"1.2.3.4:5\"}") == null
               && HostRendezvous.ParsePunch("{\"code\":\"K7QX2MRT9PLAB3CD\"}") == null, "rendezvous: the room list's join code message");
         ListAddress.Reset();

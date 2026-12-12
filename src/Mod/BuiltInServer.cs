@@ -24,16 +24,17 @@ namespace RDR2Coop.Mod
         volatile string _note;
 
         string _status;
+        public string Code => _rendezvous?.Code;   // our join code, once the room list gave it
         public string Status { get => _status + (_rendezvous?.Code is string c ? $", join code {RoomList.ShowCode(c)}" : ""); private set => _status = value; }
         public string ListedAs { get; private set; }   // our address in the online list, once listed
         public int Port => _port;
 
-        BuiltInServer(RelayHost host, int port, bool upnp, string roomName, string listServer, string rendezvous)
+        BuiltInServer(RelayHost host, int port, bool upnp, string roomName, string listServer, string rendezvous, string password)
         {
             _host = host;
             if (!string.IsNullOrEmpty(rendezvous))
             {
-                _rendezvous = new HostRendezvous(rendezvous, port, host.SendRaw, CoopScript.Log, Note);
+                _rendezvous = new HostRendezvous(rendezvous, port, host.SendRaw, CoopScript.Log, Note, password);
                 host.Intercept = _rendezvous.OnDatagram;
             }
             _port = port;
@@ -49,7 +50,7 @@ namespace RDR2Coop.Mod
         {
             why = null;
             if (string.IsNullOrEmpty(password)) { why = "Co-op: set a Password in RDR2Coop.ini to run the server"; return null; }
-            try { return new BuiltInServer(new RelayHost(port, password, l => CoopScript.Log("server: " + l), roomName), port, upnp, roomName, listServer, rendezvous); }
+            try { return new BuiltInServer(new RelayHost(port, password, l => CoopScript.Log("server: " + l), roomName), port, upnp, roomName, listServer, rendezvous, password); }
             catch (SocketException e)
             {
                 why = $"Co-op: can't run the server, UDP {port} is in use ({e.SocketErrorCode}); joining whatever runs there";

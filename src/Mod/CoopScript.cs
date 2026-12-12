@@ -190,6 +190,14 @@ namespace RDR2Coop.Mod
             _hostPort = runServer ? port : ini.Get("Coop", "HostPort", ServerLink.DefaultPort);
             if (!ServerLink.UsablePort(_hostPort)) { Log($"settings: HostPort {_hostPort} isn't a port (1-65535): using {ServerLink.DefaultPort}"); _hostPort = ServerLink.DefaultPort; }
             _hostPassword = runServer ? password : ini.Get("Coop", "HostPassword", "");
+            if (runServer && password.Length == 0)
+            {
+                // beta.38 cleared saved passwords, and the server needs one: make one. Friends never type it: the join
+                // code carries it (the room list hands it to whoever has the code).
+                _hostPassword = password = NewRoomPassword();
+                try { Ini.SetCoop(iniPath, new Dictionary<string, string> { { "Password", password }, { "HostPassword", password } }); } catch (Exception e) { Log("couldn't save the room password: " + e.Message); }
+                Log("settings: made a room password for hosting (friends join with the join code)");
+            }
             if (runServer)
             {
                 _builtIn = StartOwnServer(password);
@@ -253,6 +261,13 @@ namespace RDR2Coop.Mod
             Tables.Register("dominoes", () => new Dominoes());
             Tables.Register("blackjack", () => new Blackjack());
             Tables.Register("poker", () => new Poker());
+            // Session tab: copy our join code to paste to friends (Discord, Steam chat). Only while we host and have one.
+            string copied = null;
+            ServerBrowser.Extras.Add(new MenuExtra(() => _builtIn?.Code is string jc
+                    ? (copied == jc ? $"Join code copied: {RoomList.ShowCode(jc)}" : $"Copy my join code: {RoomList.ShowCode(jc)}") : null,
+                () => { if (_builtIn?.Code is string jc && CopyText(RoomList.ShowCode(jc))) copied = jc; }, MenuExtra.PlayTogether,
+                () => "Puts your join code on the clipboard: paste it to your friends. They open F10 twice > Session > Direct join and type or paste it.",
+                keepOpen: true));
             SettingsTab.Register(_iniPath, fresh =>   // F10 > Settings: on/off ones now; name and hosting ones at the next join or host
             {
                 Visuals.Load(fresh); Sync.Load(fresh); Extras.Load(fresh); Games.Load(fresh);
@@ -304,7 +319,7 @@ namespace RDR2Coop.Mod
             _sendEveryMs = 1000 / sendHz;
             Log($"settings {iniPath} (exists {File.Exists(iniPath)}): name {name}, server {server}:{port}, " +
                 $"prefer host {preferHost}, send {sendHz} Hz, world {worldHz} Hz, smoothing {_smoothingMs} ms, retask {Peds.RetaskEveryMs} ms");
-            if (password.Length == 0) Log("no Password set in RDR2Coop.ini; the server will refuse us");
+            if (password.Length == 0 && !runServer) Log("no Password set in RDR2Coop.ini: joining a game by address asks for it (a join code doesn't)");
             try
             {
                 string gameDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName), shr = Path.Combine(gameDir, "ScriptHookRDR2.dll");
@@ -572,12 +587,49 @@ namespace RDR2Coop.Mod
             return b;
         }
 
+        /// <summary>Text to the Windows clipboard (the Win32 calls: the .NET 9 build has no Windows Forms clipboard).</summary>
+        static bool CopyText(string text)
+        {
+            if (!OpenClipboard(IntPtr.Zero)) { Log("clipboard: busy"); return false; }
+            try
+            {
+                EmptyClipboard();
+                var h = GlobalAlloc(0x0002 /* GMEM_MOVEABLE */, (UIntPtr)((text.Length + 1) * 2));
+                if (h == IntPtr.Zero) return false;
+                var at = GlobalLock(h);
+                System.Runtime.InteropServices.Marshal.Copy(text.ToCharArray(), 0, at, text.Length);
+                System.Runtime.InteropServices.Marshal.WriteInt16(at, text.Length * 2, 0);
+                GlobalUnlock(h);
+                if (SetClipboardData(13 /* CF_UNICODETEXT */, h) != IntPtr.Zero) return true;   // the clipboard owns it now
+                GlobalFree(h);
+                return false;
+            }
+            finally { CloseClipboard(); }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EmptyClipboard();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool CloseClipboard();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr data);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr h);
+
+        /// <summary>A random room password: 16 letters and digits. Nobody types it: the join code carries it.</summary>
+        static string NewRoomPassword()
+        {
+            const string abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+            var b = new byte[16];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(b);
+            return new string(b.Select(x => abc[x % abc.Length]).ToArray());
+        }
+
         // From the server browser: leave the room we're in and host our own
         // game again (our server, our story world).
         void HostOwn(string password)
         {
             if (string.IsNullOrEmpty(password)) password = _hostPassword;   // Enter on an empty box keeps the saved one
-            if (string.IsNullOrEmpty(password)) { Say("Co-op: your game needs a room password to host"); return; }
+            if (string.IsNullOrEmpty(password)) password = NewRoomPassword();   // friends join with the join code, which carries it
             Log("browser: hosting our own game again");
             _link?.Dispose();
             ClearSession();

@@ -101,7 +101,7 @@ namespace RDR2Coop.Mod
             if (_updateLabel() != null) actions.Add(new Room { Name = "Update", Version = Protocol.Version, Max = 4, Update = true });
             if (_partyLabel() != null) actions.Add(new Room { Name = "Mission party", Version = Protocol.Version, Max = 4, Party = true });
             actions.Add(new Room { Name = "Server browser", Version = Protocol.Version, Max = 4, Browse = true });
-            actions.Add(new Room { Name = "Direct join (type an address)", Version = Protocol.Version, Max = 4, Direct = true });
+            actions.Add(new Room { Name = "Direct join (join code or address)", Version = Protocol.Version, Max = 4, Direct = true });
             if (_canHost()) actions.Add(new Room { Name = "Host your own game here", Version = Protocol.Version, Max = 4, HostHere = true });
             else actions.Add(new Room { Name = "Stop hosting", Version = Protocol.Version, Max = 4, StopHost = true });
             foreach (var section in new[] { MenuExtra.PlayTogether, MenuExtra.Settings, MenuExtra.More })   // grouped under their headings
@@ -206,6 +206,7 @@ namespace RDR2Coop.Mod
             password = null;
             if (_mode == Mode.List && Interlocked.Exchange(ref _codeRoom, null) is Room byCode)
             {
+                if (Interlocked.Exchange(ref _codePassword, null) is string codePw) { password = codePw; _mode = Mode.Closed; return byCode; }   // the code carries it
                 _picked = byCode;
                 _mode = Mode.Password;
                 _keyboardSince = Environment.TickCount;
@@ -276,6 +277,7 @@ namespace RDR2Coop.Mod
 
         // A join code to the host's address, off the game thread; Tick asks for the room's password once it's known.
         volatile Room _codeRoom;
+        volatile string _codePassword;   // from the room list with the code (null: an older host, so ask for it)
         void LookUpCode(string code)
         {
             _mode = Mode.List;
@@ -284,9 +286,10 @@ namespace RDR2Coop.Mod
             {
                 try
                 {
-                    var (host, port) = RoomList.LookUpCode(_listServer, code);
-                    CoopScript.Log($"browser: join code {code} is a game on port {port}");
+                    var (host, port, pw) = RoomList.LookUpCode(_listServer, code);
+                    CoopScript.Log($"browser: join code {code} is a game on port {port}" + (pw == null ? " (no password with it: asking)" : ""));
                     _message = null;
+                    _codePassword = pw;
                     _codeRoom = new Room { Name = "join code " + RoomList.ShowCode(code), Address = host, Port = port, Version = Protocol.Version, Max = 4 };
                 }
                 catch (Exception e) { _message = $"Join code {code}: " + RoomList.Why(e); CoopScript.Log("browser: join code " + code + ": " + RoomList.Why(e)); }

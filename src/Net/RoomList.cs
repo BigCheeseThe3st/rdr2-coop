@@ -111,13 +111,13 @@ namespace RDR2Coop.Net
             string.Join("-", Enumerable.Range(0, (code.Length + 3) / 4).Select(i => code.Substring(i * 4, Math.Min(4, code.Length - i * 4))));
 
         /// <summary>The address and room port the room list has for a join code. Throws with the list's words when it has none.</summary>
-        public static (string Host, int Port) LookUpCode(string listServer, string code)
+        public static (string Host, int Port, string Password) LookUpCode(string listServer, string code)
         {
             string url = ListAddress.Map(listServer.TrimEnd('/') + "/v1/code?c=" + code);
             try { return Get(url); }
             catch (Exception e) when (!(e is WebException w && w.Response != null) && ListAddress.GiveUp(url, e)) { return Get(ListAddress.Map(url)); }
 
-            (string, int) Get(string u)
+            (string, int, string) Get(string u)
             {
                 var req = (HttpWebRequest)WebRequest.Create(u);
                 req.Timeout = req.ReadWriteTimeout = 5000;
@@ -132,7 +132,8 @@ namespace RDR2Coop.Net
                 var ip = Regex.Match(body, "\"ip\"\\s*:\\s*\"([0-9.]+)\"");
                 var port = Regex.Match(body, "\"port\"\\s*:\\s*(\\d+)");
                 if (!ip.Success || !port.Success) throw new Exception("the room list's answer made no sense");
-                return (ip.Groups[1].Value, int.Parse(port.Groups[1].Value));
+                var pw = Regex.Match(body, "\"pw\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                return (ip.Groups[1].Value, int.Parse(port.Groups[1].Value), pw.Success ? Regex.Unescape(pw.Groups[1].Value) : null);
             }
         }
 

@@ -29,12 +29,14 @@ namespace RDR2Coop.Net
         int _punches;
 
         public IPEndPoint Mapped => _mapped;
-        public string Code { get; private set; }   // friends type this in Direct join instead of our address (beta.38 lists)
+        public string Code { get; private set; }
+        public readonly string Password;   // given to the room list with our address: a join code lets a friend in without typing it   // friends type this in Direct join instead of our address (beta.38 lists)
         public bool Waiting { get; private set; }   // the list knows us: players can join without port forwarding
         public int Punches => _punches;
 
-        public HostRendezvous(string listServer, int port, Action<byte[], IPEndPoint> send, Action<string> log, Action<string> tell = null)
+        public HostRendezvous(string listServer, int port, Action<byte[], IPEndPoint> send, Action<string> log, Action<string> tell = null, string password = null)
         {
+            Password = password;
             _tell = tell ?? log;
             _listServer = listServer.TrimEnd('/');
             _port = port;
@@ -123,12 +125,19 @@ namespace RDR2Coop.Net
                     if (now != null && !now.Equals(told))   // the router gave us a new address: say so
                     {
                         told = now;
-                        ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes("{\"mapped\":\"" + now + "\"}")), WebSocketMessageType.Text, true, CancellationToken.None).Wait(5000);
+                        ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Hello(now, Password))), WebSocketMessageType.Text, true, CancellationToken.None).Wait(5000);
                     }
                 }
                 _log("rendezvous: the room list's line dropped (" + (ws.CloseStatusDescription ?? ws.State.ToString()) + ")");
                 return TakenOver(ws.CloseStatusDescription);
             }
+        }
+
+        /// <summary>Our address (and room password) for the room list, as JSON.</summary>
+        public static string Hello(IPEndPoint mapped, string password)
+        {
+            var pw = (password ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return "{\"mapped\":\"" + mapped + "\"" + (pw.Length > 0 ? ",\"pw\":\"" + pw + "\"" : "") + "}";
         }
 
         static readonly Regex CodeRx = new Regex("\"code\"\\s*:\\s*\"([A-Z0-9]{16})\"");

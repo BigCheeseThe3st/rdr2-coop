@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.1-beta.39 (beta, 12 Dec 2026) - protocol 14
+- **Fix: hosting after beta.38 cleared your password.** The game's server needs a room password, so beta.38 hosts
+  couldn't host. Now, with none set, the mod makes one and keeps it. You never type it: the join code carries it, so
+  a friend with your code goes straight in, and nobody without the code can.
+- **Copy your join code:** F10 twice > Session > "Copy my join code" puts it on the clipboard to paste to friends.
+- Session's "Direct join" row now says it takes a join code or an address.
+
 ## 0.9.1-beta.38 (beta, 12 Dec 2026) - protocol 14
 - **Join codes:** a host is now told a 16-character code like K7QX-2MRT-9PLA-B3CD (on screen when hosting starts, and
   in F10's status line). A friend picks Session > Direct join and types the code instead of an IP. It works without port forwarding, UPnP or
