@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.2 (stable, 12 Dec 2026) - protocol 14
+Stable: everything from 0.9.1-beta.36 to beta.39 below, plus:
+- **Character tab in F10:** "Appear as", the outfit, and every part of an Online character (hair, beard, hat, shirt,
+  coat and the rest) now have their own tab, next to Session. Each part is a row: Enter, scroll to see the pieces on
+  you, Enter keeps one. (They used to be under Settings, inside a popup.)
+- **Restart notice:** picking the Online man or woman now pops up "Restart the game now to enable full customisation"
+  (their clothes load when the game starts), and the Character tab says so at the top until you do.
+- **Join with the code I copied:** a new Session row joins with the join code on your clipboard, so you can paste
+  the code a friend sent you instead of typing it.
+
 ## 0.9.1-beta.39 (beta, 12 Dec 2026) - protocol 14
 - **Fix: hosting after beta.38 cleared your password.** The game's server needs a room password, so beta.38 hosts
   couldn't host. Now, with none set, the mod makes one and keeps it. You never type it: the join code carries it, so

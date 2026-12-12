@@ -591,7 +591,9 @@ DWORD WINAPI UnlockOnlineClothing(LPVOID)
     memcpy(tramp + 14, jmp, 14);
     g_checkReal = (CheckFn)tramp;
     void* to = (void*)CheckChangeSet; memcpy(jmp + 6, &to, 8);
-    Log("online clothing: change set check at %p: %s", (void*)f, Poke(f, jmp, 14) ? "on" : "COULDN'T WRITE: off");
+    bool on = Poke(f, jmp, 14);
+    if (on) SetEnvironmentVariableA("RDR2COOP_ONLINE_CLOTHING", "1");   // the mod: no "restart to enable full customisation" note
+    Log("online clothing: change set check at %p: %s", (void*)f, on ? "on" : "COULDN'T WRITE: off");
     return 0;
 }
 } // namespace

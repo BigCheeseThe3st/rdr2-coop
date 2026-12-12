@@ -29,7 +29,7 @@ namespace RDR2Coop.Net
         public bool Party;      // the browser's mission party row (host only)
         public bool Update;     // the browser's "Update to x" row
         public int Extra = -1;  // a row a feature added (its index in ServerBrowser.Extras), else -1
-        public bool Browse, Direct, StopHost;   // the Session tab's own rows: go to the Games tab, type an address, stop hosting
+        public bool Browse, Direct, StopHost, Paste;   // Paste: join with the code (or address) on the clipboard   // the Session tab's own rows: go to the Games tab, type an address, stop hosting
 
         // The online list is read with DataContractJsonSerializer, which skips field initialisers:
         // without this every online room had Extra 0 and Enter on it ran the first feature row
@@ -64,7 +64,7 @@ namespace RDR2Coop.Net
         public static List<Room> Filter(List<Room> rooms, string text)
         {
             if (string.IsNullOrEmpty(text)) return rooms;
-            return rooms.Where(r => r.HostHere || r.Party || r.Update || r.Browse || r.Direct || r.StopHost || r.Extra >= 0 || (r.Name ?? "").IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            return rooms.Where(r => r.HostHere || r.Party || r.Update || r.Browse || r.Direct || r.Paste || r.StopHost || r.Extra >= 0 || (r.Name ?? "").IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         }
 
         // Server= in the ini holding a room's name instead of an address (players type the name they see in the

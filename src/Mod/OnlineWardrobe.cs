@@ -86,21 +86,32 @@ namespace RDR2Coop.Mod
             return v == 0 ? "none" : $"{v} of {c.Of(female).Length}";
         }
 
-        /// <summary>F10 > Settings > "Online character": the categories, then a category's pieces (seen as you scroll).</summary>
-        public static void Open(Func<string, string, string, bool> save)
+        /// <summary>The Online clothes weren't loaded at game start (the loader sets RDR2COOP_ONLINE_CLOTHING when they are),
+        /// but "Appear as" is now an Online character: a restart enables full customisation.</summary>
+        public static bool NeedsRestart => Environment.GetEnvironmentVariable("RDR2COOP_ONLINE_CLOTHING") != "1"
+                                           && SettingsTab.AppearAs.StartsWith("mp_", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>F10 > Character: a restart reminder when needed, then one row per part while wearing an Online
+        /// character (a part's pieces show on you as you scroll).</summary>
+        public static void AddRows(Func<string, string, string, bool> save)
         {
-            int ped = PLAYER.PLAYER_PED_ID();
-            uint model = ENTITY.GET_ENTITY_MODEL(ped);
-            if (!IsOnline(model)) { CoopScript.Say("Pick \"Online man\" or \"Online woman\" in \"Appear as\" first (outside a story mission), then come back here."); return; }
-            bool female = model == FemaleModel;
-            var rows = new List<(string, Action)>();
+            ServerBrowser.Extras.Add(new MenuExtra(() => NeedsRestart ? "Restart the game to enable full customisation" : null,
+                () => CoopScript.Say("Restart the game: the Online clothes load when the game starts. Then come back to F10 > Character."), MenuExtra.Character,
+                () => "You picked an Online character. Their clothes load when the game starts, so restart the game once, then change your look here."));
             foreach (var c in Categories)
             {
-                if (c.Of(female).Length == 0) continue;
                 var cat = c;
-                rows.Add(($"{c.Label}: {Describe(c, female)}", () => Browse(cat, female, save)));
+                ServerBrowser.Extras.Add(new MenuExtra(() =>
+                {
+                    uint model = ENTITY.GET_ENTITY_MODEL(PLAYER.PLAYER_PED_ID());
+                    bool female = model == FemaleModel;
+                    return IsOnline(model) && cat.Of(female).Length > 0 ? $"{cat.Label}: {Describe(cat, female)}" : null;
+                }, () =>
+                {
+                    uint model = ENTITY.GET_ENTITY_MODEL(PLAYER.PLAYER_PED_ID());
+                    if (IsOnline(model)) Browse(cat, model == FemaleModel, save);
+                }, MenuExtra.Character, () => $"Change your {cat.Label.ToLowerInvariant()}: scroll to see each one on you, Enter keeps it. Your partners see it too."));
             }
-            PickList.Open("Online character", rows, null, "Pick a part to change it. Your partners see it too.");
         }
 
         static void Browse(Category c, bool female, Func<string, string, string, bool> save)
@@ -110,12 +121,12 @@ namespace RDR2Coop.Mod
             var picks = female ? _female : _male;
             var values = new List<string>();   // what each row saves ("" = as it came)
             var rows = new List<(string, Action)>();
-            void Row(string label, string value) { string v = value; values.Add(v); rows.Add((label, () => { if (save(Section(female), c.Key, v)) Open(save); })); }
+            void Row(string label, string value) { string v = value; values.Add(v); rows.Add((label, () => save(Section(female), c.Key, v))); }
             Row("As it came", "");
             if (c.CanRemove) Row("None", "0");
             for (int i = 1; i <= pieces.Length; i++) Row($"{c.Label} {i} of {pieces.Length}", i.ToString());
             int start = picks.TryGetValue(c.Key, out int cur) ? values.IndexOf(cur.ToString()) : 0;
-            PickList.Open(c.Label, rows, () => { Dress(ped, female); Open(save); },
+            PickList.Open(c.Label, rows, () => Dress(ped, female),
                 "Up/Down: next one, Left/Right: 10 at a time, Enter: keep it, Esc: put back what you had", 0,
                 onMove: i =>
                 {

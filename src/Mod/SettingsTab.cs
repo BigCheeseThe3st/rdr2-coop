@@ -138,13 +138,17 @@ namespace RDR2Coop.Mod
                 })));
                 CoopScript.Log($"settings: appear-as list: {rows.Count - 2} characters in this game");
                 PickList.Open("Appear as", rows, null, "Up/Down to scroll, Enter to pick, Esc to keep the current one");
-            }, MenuExtra.Settings, () => help));
+            }, MenuExtra.Character, () => help));
         }
 
         static void SaveAppear(string model)
         {
             Save("Coop", "AppearOutfit", "0");   // a new character starts in its first outfit
-            if (Save("Coop", "AppearAs", model)) CoopScript.Say("Appear as: " + (model.Length == 0 ? "your own character" : model) + ".");
+            if (!Save("Coop", "AppearAs", model)) return;
+            CoopScript.Say("Appear as: " + (model.Length == 0 ? "your own character" : model) + ".");
+            if (OnlineWardrobe.NeedsRestart)   // the Online clothes only load at game start
+                PickList.Open("Restart the game", new List<(string, Action)> { ("OK, I'll restart the game", () => { }) }, null,
+                    "Restart the game now to enable full customisation: the Online clothes load when the game starts. Then open F10 > Character to change your look.");
         }
 
         // The worn character's clothes (#131: the game's wardrobe dresses the story character, not a worn model).
@@ -162,7 +166,7 @@ namespace RDR2Coop.Mod
                 var rows = new List<(string, Action)>();
                 for (int i = 0; i < count; i++) { int k = i; rows.Add(($"Outfit {i + 1}", () => { if (Save("Coop", "AppearOutfit", k.ToString())) CoopScript.Say($"Outfit {k + 1} of {count}."); })); }
                 PickList.Open("Outfit", rows, null, "Up/Down to scroll, Enter to wear it, Esc to keep the current one");
-            }, MenuExtra.Settings, () => help));
+            }, MenuExtra.Character, () => help));
         }
 
         static string Number(string v, int min, int max) => int.TryParse(v, out int n) && n >= min && n <= max ? null : $"a number from {min} to {max}";
@@ -179,6 +183,7 @@ namespace RDR2Coop.Mod
         static Func<bool> _inSession;
 
         public const int NameChars = 24, RoomChars = 40;
+        public static string AppearAs => _ini?.Get("Coop", "AppearAs", "").Trim() ?? "";
 
         /// <summary>Adds the rows. apply: re-reads the on/off settings into the mod (CoopScript's Visuals/Sync/Extras/Games.Load).</summary>
         public static void Register(string iniPath, Action<Ini> apply, Func<bool> inSession)
@@ -194,8 +199,7 @@ namespace RDR2Coop.Mod
             }
             AppearRow();   // ("Coop", "AppearAs") for the settings test
             OutfitRow();   // ("Coop", "AppearOutfit")
-            ServerBrowser.Extras.Add(new MenuExtra(() => "Online character: change your look", () => OnlineWardrobe.Open(Save), MenuExtra.Settings,
-                () => "When you appear as an Online man or woman: their head, body, hair, beard and every piece of clothing. Scroll to see each one on you; your partners see it too."));
+            OnlineWardrobe.AddRows(Save);   // F10 > Character: one row per part of an Online character
             foreach (var t in Texts) { var r = t; Text(r.Section, r.Key, r.Label, r.Max, () => r.Help, r.Check, r.Section == "Gameplay" && r.Key == "SaveFolder"); }
             foreach (var k in KeyRows) { var r = k; Text("Keys", r.Key, r.Label + (r.Default.Length > 0 ? " (" + r.Default + ")" : ""), 16, () => "A key name like F7, T or NumPad5; empty = " + (r.Default.Length > 0 ? r.Default : "none (use the menu)") + "." + Start, KeyName, false); }
         }

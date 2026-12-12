@@ -588,6 +588,23 @@ namespace RDR2Coop.Mod
         }
 
         /// <summary>Text to the Windows clipboard (the Win32 calls: the .NET 9 build has no Windows Forms clipboard).</summary>
+        /// <summary>The clipboard's text, or null (nothing there, or not text).</summary>
+        internal static string ReadText()
+        {
+            if (!OpenClipboard(IntPtr.Zero)) return null;
+            try
+            {
+                var h = GetClipboardData(13 /* CF_UNICODETEXT */);
+                if (h == IntPtr.Zero) return null;
+                var at = GlobalLock(h);
+                if (at == IntPtr.Zero) return null;
+                try { var t = System.Runtime.InteropServices.Marshal.PtrToStringUni(at); return t != null && t.Length > 200 ? t.Substring(0, 200) : t; }
+                finally { GlobalUnlock(h); }
+            }
+            finally { CloseClipboard(); }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+
         static bool CopyText(string text)
         {
             if (!OpenClipboard(IntPtr.Zero)) { Log("clipboard: busy"); return false; }
