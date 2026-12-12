@@ -182,6 +182,8 @@ namespace RDR2Coop.Mod
             }
             _appearAs = string.IsNullOrWhiteSpace(appearAs) ? 0 : MISC.GET_HASH_KEY(appearAs.Trim());
             SelfLook.WantOutfit(ini.Get("Coop", "AppearOutfit", 0));
+            OnlineWardrobe.Load(ini);
+            ModelFake.Enabled = ini.Get("Coop", "AppearInMissions", "Yes") != "No";
             SelfLook.Want(_appearAs);
             _teleportKey = ParseKey(ini.Get("Keys", "TeleportToPartner", "F9"), Keys.F9);
             _statusKey = ParseKey(ini.Get("Keys", "ShowStatus", "F10"), Keys.F10);
@@ -247,6 +249,8 @@ namespace RDR2Coop.Mod
                 string appear = fresh.Get("Coop", "AppearAs", "").Trim();   // now: the others see it and we wear it
                 _appearAs = appear.Length == 0 ? 0 : MISC.GET_HASH_KEY(appear);
                 SelfLook.WantOutfit(fresh.Get("Coop", "AppearOutfit", 0));
+                if (OnlineWardrobe.Load(fresh)) SelfLook.Redress();
+                ModelFake.Enabled = fresh.Get("Coop", "AppearInMissions", "Yes") != "No";
                 SelfLook.Want(_appearAs);
             }, () => _link != null && _link.State == LinkState.Connected);
             ServerBrowser.Extras.Add(new MenuExtra(() => "Support the mod (ko-fi.com/rdr2_coop)",

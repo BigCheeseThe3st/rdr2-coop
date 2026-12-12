@@ -66,8 +66,13 @@ namespace RDR2Coop.Mod
             if (_on != 0) Dress(PLAYER.PLAYER_PED_ID());
         }
 
+        /// <summary>Dresses the worn character again (an Online character's choices changed).</summary>
+        public static void Redress() { if (_on != 0) Dress(PLAYER.PLAYER_PED_ID()); }
+
         static void Dress(int ped)
         {
+            uint model = ENTITY.GET_ENTITY_MODEL(ped);
+            if (OnlineWardrobe.IsOnline(model)) { OnlineWardrobe.Dress(ped, model == OnlineWardrobe.FemaleModel); return; }
             int count = PED.GET_NUM_META_PED_OUTFITS(ped);
             if (count <= 0) { PED._SET_RANDOM_OUTFIT_VARIATION(ped, true); CoopScript.Log("appear as: this model has no outfits of its own: a random one"); return; }
             int pick = System.Math.Min(_outfit, count - 1);
@@ -111,7 +116,11 @@ namespace RDR2Coop.Mod
                 }
                 CoopScript.Log($"appear as: the game made us {now_:X8} again {after} ms after we wore {was:X8} (story character global {(uint)MissionProbe.GInt(StoryCharacter):X8}; ped {me}): wearing it again outside story missions");
             }
-            string hold = MissionProbe.StoryMission ? "a story mission" : MissionProbe.InMissionScene ? "a story cutscene" : null;
+            // With the model fake on, missions and cutscenes see the story character and we stay as we are (no swap at a
+            // mission's start: each swap is a new player ped, and a running mission losing its ped failed it, lominsa 11 Dec).
+            bool faked = _on != 0 && ModelFake.Set(me, _on, (uint)MissionProbe.GInt(StoryCharacter));
+            string hold = faked || (_on == 0 && ModelFake.Enabled && ModelFake.Available) ? null
+                        : MissionProbe.StoryMission ? "a story mission" : MissionProbe.InMissionScene ? "a story cutscene" : null;
             uint target = hold != null || _want == _failed ? 0 : _want;
             if (target == _on) return;
             if (_on != 0) Back(hold ?? (_want == 0 ? "picked our own character" : "another model picked"));
@@ -142,15 +151,32 @@ namespace RDR2Coop.Mod
                 return;
             }
             Dress(ped);   // a story model has no clothes until given an outfit: one of its own (random ones had no hair)
+            // The model fake answers the game's check itself; the hold (medium_update skips its check) is the fallback.
+            if (!ModelFake.Set(ped, model, (uint)MissionProbe.GInt(StoryCharacter))) HoldModel(true);
             _on = model; _woreMs = now;
             if (story) CoopScript.Log($"appear as: the game now has us as story character {model:X8} too (was {storyBefore:X8}; put back when we go back)");
             CoopScript.Log($"appear as: we're {model:X8} now (own model {_own:X8}, ped {me} -> {ped} is {took:X8}, {_ownLook.Tags.Count} outfit pieces kept; story character global {storyBefore:X8}; weapon in hand {gunBefore:X8} -> {Peds.CurrentWeapon(ped):X8})");
+        }
+
+        // The game's medium_update script puts the player back to the story character's model whenever they differ
+        // ("the game made us Arthur again 1 s after", lominsa's 11 Dec log). It skips that check while this global is
+        // set; no story script ever sets it (read only there and in the pause-menu replay launcher's copy of the check).
+        const int HoldModelGlobal = 1835009;
+        static int _holdWas = -1;
+        static unsafe void HoldModel(bool on)
+        {
+            int* p = (int*)Game.GetGlobalPtr(HoldModelGlobal).MemoryAddress;
+            if (p == null) return;
+            if (on) { if (_holdWas < 0) _holdWas = *p; *p = 1; }
+            else if (_holdWas >= 0) { *p = _holdWas; _holdWas = -1; }
         }
 
         static void Back(string why)
         {
             uint was = _on;
             _on = 0;
+            ModelFake.Set(0, 0, 0);
+            HoldModel(false);
             UnsetStory();
             if (was != 0) STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(was);
             if (_own == 0 || !Peds.Load(_own)) { CoopScript.Log($"appear as: couldn't load our own model {_own:X8} back ({why})"); return; }
