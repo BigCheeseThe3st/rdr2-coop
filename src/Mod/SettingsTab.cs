@@ -56,7 +56,6 @@ namespace RDR2Coop.Mod
             T("Convenience", "Spectate", "Watch a partner when down", "Watch a partner while you're down or dead.", true, false),
             T("Convenience", "EmoteMenu", "Emotes (wave, tip hat...)", "The mod's emotes. Off: you don't see your partners' either.", true, false),
             T2("Coop", "UpdateCheck", "Check for updates", "Tells you in game when a newer version is out.", true, Start),
-            T2("Coop", "AppearInMissions", "Appear as: in story missions too", "Stay the character you appear as through story missions and cutscenes. Off: you're yourself again for missions.", true, ""),
             T2("Visuals", "GameFont", "Menu in the game's fonts", "Off: a plain font, if the menu's text looks wrong.", true, ""),
             T2("Gameplay", "HostWorld", "Play in the host's world", "As a guest playing the host's character: their story, camp and missions while you're in their session; your own saves are kept safe and come back when you leave.", true, "", true),
             T2("Gameplay", "StoryPull", "Join from chapter 1 or a mission", "Let a guest whose own save is in Chapter 1 or a story mission join the host's story cleanly.", true, "", true),
@@ -96,7 +95,6 @@ namespace RDR2Coop.Mod
         // left out when the list opens, so a wrong guess here only means a missing row.
         static readonly (string Name, string Model)[] Characters =
         {
-            ("Online man (your own look: \"Online character\")", "mp_male"), ("Online woman (your own look: \"Online character\")", "mp_female"),
             ("Arthur Morgan", "PLAYER_ZERO"), ("John Marston", "PLAYER_THREE"), ("Dutch van der Linde", "CS_dutch"), ("Hosea Matthews", "CS_hoseamatthews"),
             ("Sadie Adler", "CS_mrsadler"), ("Charles Smith", "CS_charlessmith"), ("Javier Escuella", "CS_javierescuella"), ("Bill Williamson", "CS_billwilliamson"),
             ("Micah Bell", "CS_micahbell"), ("Lenny Summers", "CS_lenny"), ("Sean MacGuire", "CS_sean"), ("Sean MacGuire", "CS_seanmacguire"),
@@ -194,8 +192,6 @@ namespace RDR2Coop.Mod
             }
             AppearRow();   // ("Coop", "AppearAs") for the settings test
             OutfitRow();   // ("Coop", "AppearOutfit")
-            ServerBrowser.Extras.Add(new MenuExtra(() => "Online character: change your look", () => OnlineWardrobe.Open(Save), MenuExtra.Settings,
-                () => "When you appear as an Online man or woman: their head, body, hair, beard and every piece of clothing. Scroll to see each one on you; your partners see it too."));
             foreach (var t in Texts) { var r = t; Text(r.Section, r.Key, r.Label, r.Max, () => r.Help, r.Check, r.Section == "Gameplay" && r.Key == "SaveFolder"); }
             foreach (var k in KeyRows) { var r = k; Text("Keys", r.Key, r.Label + (r.Default.Length > 0 ? " (" + r.Default + ")" : ""), 16, () => "A key name like F7, T or NumPad5; empty = " + (r.Default.Length > 0 ? r.Default : "none (use the menu)") + "." + Start, KeyName, false); }
         }

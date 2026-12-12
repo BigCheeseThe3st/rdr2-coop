@@ -27,7 +27,6 @@ namespace RDR2Coop.Mod
         readonly Action _cancel;
         readonly int _readyAt;   // Environment.TickCount from which keys answer it (a notice that must be read first)
         readonly bool _confirm;
-        Action<int> _onMove;   // the selection moved (a live preview)
         int _selected;
 
         PickList(string title, IList<(string, Action)> rows, Action cancel, string hint, int waitMs, bool confirm = false)
@@ -37,18 +36,10 @@ namespace RDR2Coop.Mod
 
         /// <summary>Open a list. Each row's action runs after the list closes; onCancel on Esc. The label can carry ~codes~: they're stripped.</summary>
         /// <summary>waitMs: no key answers it before then (the author, 31 Oct: "forced to read it").</summary>
-        public static void Open(string title, IList<(string label, Action act)> rows, Action onCancel = null, string hint = null, int waitMs = 0,
-                                Action<int> onMove = null, int start = 0)
+        public static void Open(string title, IList<(string label, Action act)> rows, Action onCancel = null, string hint = null, int waitMs = 0)
         {
             if (rows == null || rows.Count == 0) return;
-            Current = new PickList(title, rows, onCancel, hint, waitMs) { _onMove = onMove, _selected = Math.Max(0, Math.Min(start, rows.Count - 1)) };
-        }
-
-        void Move(int by)
-        {
-            int was = _selected;
-            _selected = Math.Abs(by) == 1 ? (_selected + by + _rows.Count) % _rows.Count : Math.Max(0, Math.Min(_rows.Count - 1, _selected + by));
-            if (_selected != was) try { _onMove?.Invoke(_selected); } catch (Exception e) { CoopScript.Log("pick-list move: " + e.Message); }
+            Current = new PickList(title, rows, onCancel, hint, waitMs);
         }
 
         /// <summary>Opens a Y/N confirmation prompt backed by PickList (safe from other in-game Y/N handlers).</summary>
@@ -73,10 +64,8 @@ namespace RDR2Coop.Mod
             if (p.SecondsLeft > 0) return true;   // still to be read
             switch (key)
             {
-                case Keys.Up: p.Move(-1); return true;
-                case Keys.Down: p.Move(1); return true;
-                case Keys.Left: if (p._onMove != null) p.Move(-10); return true;
-                case Keys.Right: if (p._onMove != null) p.Move(10); return true;
+                case Keys.Up: p._selected = (p._selected + p._rows.Count - 1) % p._rows.Count; return true;
+                case Keys.Down: p._selected = (p._selected + 1) % p._rows.Count; return true;
                 case Keys.Escape: Current = null; try { p._cancel?.Invoke(); } catch (Exception e) { CoopScript.Log("pick-list cancel: " + e.Message); } return true;
                 case Keys.Enter:
                     Current = null;

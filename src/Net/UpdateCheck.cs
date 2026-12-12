@@ -82,7 +82,7 @@ namespace RDR2Coop.Net
             var parts = (releasesJson ?? "").Split(new[] { "\"tag_name\":" }, StringSplitOptions.None);
             for (int i = 1; i < parts.Length; i++)
             {
-                var m = System.Text.RegularExpressions.Regex.Match(parts[i], "^\\s*\"v(\\d+\\.\\d+\\.\\d+(?:-[a-z]+(?:\\.\\d+)+)?)\"");
+                var m = System.Text.RegularExpressions.Regex.Match(parts[i], "^\\s*\"v(\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[a-z]+(?:\\.\\d+)+)?)\"");
                 if (!m.Success) continue;   // beta-channel, rc-channel: not versions
                 string v = m.Groups[1].Value;
                 int[] p = Parts(v);

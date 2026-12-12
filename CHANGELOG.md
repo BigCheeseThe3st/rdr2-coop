@@ -3,17 +3,25 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
-## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
-- **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
-  Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and
-  lower body, eyes, hair, beard, and every piece of clothing (28 parts, about 12,500 pieces from the game's Online
-  wardrobe). Scroll a part to see each piece on you, Enter keeps it, Esc puts back what you had. Your partners see
-  it too.
-- **"Appear as" in story missions (new, please test):** whoever you appear as (an Online character, John, anyone),
-  the game's own scripts are now told you're your story character. So the game stops swapping you back, and story
-  missions and cutscenes no longer need to make you yourself first. Tried in camp: no flip-back, camp works as usual.
-  Not yet tried through a whole mission or cutscene: if one breaks, turn off F10 > Settings > "Appear as: in story
-  missions too" and send your log.
+## 0.9.0.1 (stable, 12 Dec 2026) - protocol 14
+The betas since 0.9.0 (0.9.1-beta.1 to beta.35) made stable. The beta line carries on as 0.9.1-beta.N.
+- **Missions together:** guests get up to 192 of the host's people from 424 m away (was 48), mission enemies fight
+  guests too, and guests hear mission dialogue with subtitles in their own language. Guests can join from Chapter 1
+  or in the middle of a mission, and see the host's mission name, objectives and map markers.
+- **Pause and slow motion:** any player's pause menu, map, journal or photo mode pauses everyone. Slow motion (Dead
+  Eye and the rest) is everyone's or no one's (F10 > Settings).
+- **Your partners look right:** their guns, dual wielding, cover, doors, wagons and bodies match; running into a
+  partner no longer knocks them over in only your game.
+- **Appear as:** pick any character from a list (John, Sadie, Dutch...) in their own outfits, chosen in F10 > Settings.
+- **Joining:** F10 shows how joining is going; the mod's online services moved to rdr2coop.com (fewer blocked
+  connections); relay joins keep their place; stable and beta players play together; a game address that can't be
+  found is said plainly.
+- **The co-op menu:** the Session tab is a start page (server browser, direct join, host), the game list loads only
+  when you open it, every setting is in F10 > Settings, and you can pick any version to install (F10 > More).
+- **Installer:** always asks which game folder (no more C: only), clearer messages, a proper uninstaller that keeps
+  your save backups, and updating with the game in Program Files asks Windows for permission.
+- **Fewer crashes:** in cutscenes, firefights, riding near Valentine, and when copying the host's people. In logs
+  sent from players since beta.35, its crash rate is in line with 0.9.0's.
 
 ## 0.9.1-beta.35 (beta, 11 Dec 2026) - protocol 14
 - **Fewer crashes:** 27 of the last 28 crashes on betas 30 to 33 happened while the mod looked for the people
