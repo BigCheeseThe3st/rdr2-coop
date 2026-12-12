@@ -18,6 +18,7 @@ static class NetTests
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
         Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
+        Run("join question: the Y/N checkpoint question is its own blocker, named in the log, subtitle and F10", JoinQuestionBlocker);
         Run("story pull: Chapter 1 join permission, SetSpawn preserving upper bits, HoldParty and NeedsPlacing", StoryPullRules);
         Run("mission IPL sync: known Ch.1 table, wire format/parse, diff calculation", MissionIplSync);
         Run("ch1->ch2 story pull: chapter detection, Horseshoe bounds and post-leave auto-restart rules", Chapter1ToChapter2Tests);
@@ -4060,6 +4061,24 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void JoinQuestionBlocker()
+    {
+        var q = new HostWorldQueue();
+        q.Request(WorldMoveKind.Join, "session joined", 1000);
+        Check(!q.Evaluate(WorldBlocker.Question, 1500, out bool changed, out _, out _) && changed, "a join waits for the Y/N answer");
+        Check(WorldBlockerInfo.Slug(WorldBlocker.Question) == "question" && WorldBlockerInfo.Label(WorldBlocker.Question) == "Y/N question",
+            "named question, not saving");
+        Check(q.SubtitleText("Arthur") == "Co-op: answer Y or N first, then you join Arthur's story", "subtitle asks for Y or N");
+        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (answer Y or N first)", "F10 says answer Y or N");
+        Check(!WorldBlockerInfo.IsLongWait(WorldBlocker.Question), "the question has its own 2-minute timeout, no 3-minute stuck log");
+        Check(!q.Evaluate(WorldBlocker.Question, 2000 + HostWorldQueue.StuckWaitMs, out _, out bool stuck, out _) && !stuck, "never logged as stuck");
+        Check(q.Evaluate(WorldBlocker.None, 3000 + HostWorldQueue.StuckWaitMs, out _, out _, out _), "joins once answered");
+        var s = new HostWorldQueue();
+        s.Request(WorldMoveKind.Join, "session joined", 1000);
+        s.Evaluate(WorldBlocker.Saving, 1500, out _, out _, out _);
+        Check(s.StatusText("Arthur") == "host world: joining Arthur's story (waiting for saving)", "a real save still reads saving");
     }
 
     static void HostWorldQueueAndEpochs()

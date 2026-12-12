@@ -3,6 +3,12 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Joining: the "bring back the last session's money, horse and items? Y / N" question held a guest's join for
+  2 minutes while the log, F10 and the subtitle all said "waiting for saving" (11 Dec), and the guest never saw it.
+  It is its own blocker now ("question": "answer Y or N first" in F10 and the subtitle), the wait log names it,
+  and a panel at the top of the screen asks it every frame with the seconds left.
+
 ## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
 - **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
   Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and
