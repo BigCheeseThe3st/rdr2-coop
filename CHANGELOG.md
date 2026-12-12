@@ -3,6 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Intro cutscenes on guests (11 Dec, Polite Society's MUD3_INT): the guest's scene started with the 1-part list a
+  second before the host sent the real 6-part one, and only switched lists, so Uncle, the ladies and the wagon
+  were never in it. A list with more parts within the first 30 s now makes the scene again with every part.
+- Intro cutscenes on guests when the host's save has done the previous mission (11 Dec, MUD3_INT after mudtown2):
+  the guest's first list ended before the host's and it went on to "2-IfMUD2NotComplete", which plays nothing in
+  that story, so the guest got a black screen. A follow-on list that ends at once now gives the next queued one
+  ("1-IfMUD2Complete") its turn.
+- A guest whose join into the host's story is still waiting no longer plays the host's story cutscene in its own
+  world.
+- The area owner flipped host -> guest -> host in the same second 5 times in a minute while the host watched a
+  cutscene ("the host is 301 m away"), and every flip spawned all ~40 copies again: people jumped. The host now
+  stays the area owner while in a cutscene or a fade, and otherwise a change away from the host must stand for 3 s.
+  When it holds, the log gives both positions.
+
 ## 0.9.1-beta.36 (beta, 11 Dec 2026) - protocol 14
 - **Online characters** (Rahhmi's idea): "Appear as" now has **Online man** and **Online woman** (the game's own
   Online character bodies). Make it your own in F10 > Settings > "Online character: change your look": head, upper and

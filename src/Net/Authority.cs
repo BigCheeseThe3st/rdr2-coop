@@ -44,6 +44,29 @@ namespace RDR2Coop.Net
             return others.TryGetValue(best, out var end) && end.Away ? me : best;
         }
 
+        /// <summary>Holds the host as our area owner while the host is in a cutscene or a fade, and otherwise until
+        /// a change away from the host has stood for SettleMs. 11 Dec 2026: "area owner 1 -> 2 (the host is 301 m
+        /// away)" then "2 -> 1" in the same second, 5 times in a minute while the host watched MUD3_INT; each change
+        /// cleared and spawned again all ~40 copies, so the guest saw people jump.</summary>
+        public sealed class OwnerHold
+        {
+            public const long SettleMs = 3000;
+            long _awaySinceMs = -1;
+
+            public byte Decide(byte picked, byte current, byte host, bool hostInCutscene, long nowMs)
+            {
+                if (current == 0 || current != host || picked == host) { _awaySinceMs = -1; return picked; }
+                if (hostInCutscene) { _awaySinceMs = -1; return current; }
+                if (_awaySinceMs < 0) _awaySinceMs = nowMs;
+                if (nowMs - _awaySinceMs < SettleMs) return current;
+                _awaySinceMs = -1;
+                return picked;
+            }
+
+            /// <summary>A change away from the host is waiting to settle.</summary>
+            public bool Holding => _awaySinceMs >= 0;
+        }
+
         public static bool Better(byte a, byte b, byte host) => a == host || (b != host && a < b);
 
         /// <summary>Why Pick left us running our own area although the host is on the server, for the log (bug #4: guests'
