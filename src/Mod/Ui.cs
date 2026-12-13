@@ -10,8 +10,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using RDR2.Native;
-using Keys = System.Windows.Forms.Keys;
-using Input = RDR2.eInputType;
 
 namespace RDR2Coop.Mod
 {
@@ -114,24 +112,6 @@ namespace RDR2Coop.Mod
             return _aspect;
         }
 
-        // Use the same commands as the keyboard while gameplay controls are disabled.
-        public static Keys? MenuKey(bool games = false)
-        {
-            if (PAD.IS_USING_KEYBOARD_AND_MOUSE(0)) return null;
-            bool Pressed(Input button) => PAD.IS_DISABLED_CONTROL_JUST_PRESSED(0, (uint)button);
-            if (Pressed(Input.FrontendUp)) return Keys.Up;
-            if (Pressed(Input.FrontendDown)) return Keys.Down;
-            if (Pressed(Input.FrontendLeft)) return Keys.Left;
-            if (Pressed(Input.FrontendRight)) return Keys.Right;
-            if (Pressed(Input.FrontendLB)) return Keys.Q;
-            if (Pressed(Input.FrontendRB)) return Keys.E;
-            if (games && Pressed(Input.FrontendX)) return Keys.F;
-            if (games && Pressed(Input.FrontendY)) return Keys.R;
-            if (Pressed(Input.FrontendAccept)) return Keys.Enter;
-            if (Pressed(Input.FrontendCancel)) return Keys.Escape;
-            return null;
-        }
-
         // A filled box on the 1280x720 layout grid: x, y its top left, in pixels.
         public static void Box(float x, float y, float w, float h, Color c) =>
             GRAPHICS.DRAW_RECT(X(x + w / 2f), (y + h / 2f) / 720f, Wd(w), h / 720f, c.R, c.G, c.B, c.A, true, false);
@@ -169,17 +149,11 @@ namespace RDR2Coop.Mod
         // A panel of lines, laid out on a 1280x720 screen like the old ScaledDraw; x: where its text starts (the
         // box begins 12 px left of it), y: its first line. The top left (40, 60) unless given: the co-op menu and
         // enRage's lists; the party list sits top right, chat lower on the left (Chat.Top).
-        public static void Panel(IList<(string text, Color color)> lines, float width = 640f, float x = 40f, float y = 60f, int selectedLine = -1)
+        public static void Panel(IList<(string text, Color color)> lines, float width = 640f, float x = 40f, float y = 60f)
         {
             const float line = 22f;
             float h = line * lines.Count + 20f;
             GRAPHICS.DRAW_RECT((x - 12f + width / 2f) / 1280f, (y - 10f + h / 2f) / 720f, width / 1280f, h / 720f, 0, 0, 0, 190, true, false);
-            if (selectedLine >= 0)
-            {
-                float top = y + selectedLine * line;
-                Box(x - 12f, top, width, line, Color.FromArgb(220, 58, 55, 50));
-                Box(x - 12f, top, 4f, line, Color.FromArgb(255, 186, 34, 31));
-            }
             for (int i = 0; i < lines.Count; i++)
                 Text(lines[i].text, x / 1280f, (y + i * line) / 720f, i == 0 ? 0.40f : 0.36f, lines[i].color);
         }

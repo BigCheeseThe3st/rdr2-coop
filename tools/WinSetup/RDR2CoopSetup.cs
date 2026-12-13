@@ -34,19 +34,7 @@ static class Setup
             string v = Path.Combine(Here, "VERSION.txt");
             Console.WriteLine("RDR2 Co-op " + (File.Exists(v) ? File.ReadAllText(v).Trim() : "?") + " setup\n");
             // The copy kept in the game folder ("RDR2Coop Uninstall.exe"): from there it can only uninstall.
-            bool inGame = File.Exists(Path.Combine(Here, "RDR2.exe"));
-            string me = Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location);
-            // The zip unpacked straight into the game folder: this is the setup, not the uninstall copy. It used to
-            // offer to remove the mod ("all the setup does is run the uninstaller?", 2 players, 12 Dec).
-            if (inGame && !me.Equals(UninstallExe, StringComparison.OrdinalIgnoreCase))
-            {
-                Console.WriteLine("RDR2CoopSetup.exe is inside the game folder (" + Here + ").");
-                Console.WriteLine("Unpack the zip somewhere else instead (for example Downloads): right-click RDR2-Coop-<version>.zip >");
-                Console.WriteLine("Extract All..., then run RDR2CoopSetup.exe from the extracted RDR2-Coop folder. It finds the game itself.");
-                Console.WriteLine("Nothing was changed.");
-                return 1;
-            }
-            if (inGame)
+            if (File.Exists(Path.Combine(Here, "RDR2.exe")))
             {
                 string here = Path.GetFullPath(Here).TrimEnd('\\');
                 Console.WriteLine("Remove RDR2 Co-op from your game?\n");
@@ -110,11 +98,19 @@ static class Setup
     {
         Console.WriteLine("A few questions (Enter keeps the suggestion):");
         string name = Ask("Your name, shown to the other players", Environment.UserName);
-        // 0.9.2 on: friends join with the host's join code (F10 > Session), which carries the room password, so the
-        // installer asks no address, port or password. Joining players just start the game.
-        bool host = Yes("Will you host (friends join your game and play your story)? Joining a friend: press Enter", false);
-        bool runServer = host;
-        string server = runServer ? "127.0.0.1" : "", port = "27460";
+        bool runServer = Yes("Run the co-op server in your game (friends connect to you; no separate server needed)?", false);
+        string server = runServer ? "127.0.0.1" : "";
+        while (server.Length == 0) server = Ask("Co-op server address (ask whoever runs the server)", "");
+        string port = Ask("Server port", "27460");
+        string password = ReadSecret("Room password (" + (runServer ? "pick one and tell your friends" : "ask whoever runs the server") + "; not shown as you type): ");
+        if (password.Length == 0 || password != ReadSecret("Room password again: "))
+        {
+            // Some keyboards (number pad with Num Lock off, some layouts) type nothing into the hidden prompt: show it instead.
+            Console.WriteLine("  The two didn't match (or were empty). Type it once more; this time it shows as you type.");
+            do password = Ask("Room password", ""); while (password.Length == 0);
+        }
+        bool host = Yes("Do you usually host (your story, missions and enRage world are the shared ones)?", runServer);
+        bool listed = runServer && Yes("List your game in the online server browser (anyone can find it; they still need the password)?", false);
 
         string scripts = Path.Combine(game, "scripts");
         string nem = Path.Combine(scripts, "NemesisMod.dll");
@@ -152,14 +148,15 @@ static class Setup
         if (!File.Exists(ini) || !File.ReadAllText(ini).Contains("Server="))
             File.Copy(Path.Combine(Here, "scripts", "RDR2Coop.ini"), ini, true);
         SetIni(ini, new Dictionary<string, string> { { "Name", name }, { "Server", server }, { "Port", port },
-                                                     { "Password", "" }, { "PreferHost", host ? "Yes" : "No" },   // a host's game makes its own
-                                                     { "RunServer", runServer ? "Yes" : "No" } });
+                                                     { "Password", password }, { "PreferHost", host ? "Yes" : "No" },
+                                                     { "RunServer", runServer ? "Yes" : "No" }, { "Public", listed ? "Yes" : "No" } });
         Console.WriteLine("  co-op mod installed; settings in " + ini);
         if (runServer)
         {
             AllowThroughFirewall(game, port);
-            Console.WriteLine("  Your game hosts when it starts. No port forwarding needed. In game, press F10 twice:");
-            Console.WriteLine("  Session > \"Copy my join code\", and send the code to your friends.");
+            Console.WriteLine("  The server starts with your game and opens UDP " + port + " on your router by itself (UPnP);");
+            Console.WriteLine("  F10 in game shows the address to give your friends. No UPnP on your router: friends still");
+            Console.WriteLine("  get in (the mod goes through both routers, or a relay); no port forwarding needed.");
         }
 
         if (useEnrage)
@@ -175,8 +172,7 @@ static class Setup
                 Console.WriteLine("  enRage switched off (uninstalling switches it back on)");
             }
         }
-        Console.WriteLine(runServer ? "\nDone. Start the game and load a story save; friends join with your join code."
-                                    : "\nDone. Start the game, load a story save, then F10 twice > Session > \"Join with the code I copied\"\n(or Direct join to type it).");
+        Console.WriteLine("\nDone. Start the game as usual; a subtitle says when you've joined.");
         Console.WriteLine("In game: Insert reloads the mod, F10 shows co-op status.");
         Console.WriteLine("\nRDR2 Co-op is free and always will be. Enjoying it? Optional tips: ko-fi.com/rdr2_coop");
     }
@@ -498,6 +494,22 @@ static class Setup
             if (a == "y" || a == "yes") return true;
             if (a == "n" || a == "no") return false;
         }
+    }
+
+    static string ReadSecret(string prompt)
+    {
+        Console.Write(prompt);
+        if (Console.IsInputRedirected) return (Console.ReadLine() ?? "").Trim();
+        var sb = new StringBuilder();
+        while (true)
+        {
+            var k = Console.ReadKey(true);
+            if (k.Key == ConsoleKey.Enter) break;
+            if (k.Key == ConsoleKey.Backspace) { if (sb.Length > 0) sb.Length--; continue; }
+            if (!char.IsControl(k.KeyChar)) sb.Append(k.KeyChar);
+        }
+        Console.WriteLine();
+        return sb.ToString().Trim();
     }
 
     // key=value lines set in place, comments and other settings kept; values literal.

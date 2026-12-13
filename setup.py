@@ -364,12 +364,23 @@ def main():
 
     say("A few questions (Enter keeps the suggestion):")
     name = ask("Your name, shown to the other players", getpass.getuser())
-    # 0.9.2 on: friends join with the host's join code (F10 > Session), which carries the room password, so no
-    # address, port or password questions. A host's game makes its own password.
-    host = yes("Will you host (friends join your game and play your story)? Joining a friend: press Enter", default=False)
-    run_server, port = host, "27460"
-    settings = {"Name": name, "Server": "127.0.0.1" if run_server else "", "Port": port, "Password": "",
-                "PreferHost": "Yes" if host else "No", "RunServer": "Yes" if run_server else "No"}
+    run_server = yes("Run the co-op server in your game (friends connect to you; no separate server needed)?", default=False)
+    server = "127.0.0.1" if run_server else ""
+    while not server:
+        server = ask("Co-op server address (ask whoever runs the server)")
+    port = ask("Server port", "27460")
+    who = "pick one and tell your friends" if run_server else "ask whoever runs the server"
+    while True:   # typed blind, so twice
+        password = getpass.getpass(f"Room password ({who}; not shown as you type): ").strip()
+        if password and password == getpass.getpass("Room password again: ").strip():
+            break
+        say("  The two didn't match (or were empty); try again.")
+    host = yes("Do you usually host (your story, missions and enRage world are the shared ones)?", default=run_server)
+    public = run_server and yes("List your game in the online server browser (anyone can find it; they still need the password)?", default=False)
+
+    settings = {"Name": name, "Server": server, "Port": port, "Password": password,
+                "PreferHost": "Yes" if host else "No", "RunServer": "Yes" if run_server else "No",
+                "Public": "Yes" if public else "No"}
     scripts = game / "scripts"
     nem = scripts / "NemesisMod.dll"
     use_enrage = host and PATCH_DIR.is_dir() and yes(   # the optional enRage co-op patch download is unpacked here
@@ -379,10 +390,9 @@ def main():
     install_scripthook(game)
     install_coop(game, settings)
     if run_server:
-        say("  Your game hosts when it starts. No port forwarding needed. In game, press F10 twice:\n"
-            "  Session > \"Copy my join code\", and send the code to your friends.")
-    else:
-        say("  In game: F10 twice > Session > \"Join with the code I copied\" (or Direct join to type the code).")
+        say(f"  The server starts with your game and opens UDP {port} on your router by itself (UPnP);\n"
+            "  F10 in game shows the address to give your friends. No UPnP on your router: forward UDP\n"
+            f"  {port} to this PC by hand.")
 
     if use_enrage:
         install_enrage_patch(scripts)

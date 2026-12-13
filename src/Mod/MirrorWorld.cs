@@ -155,7 +155,6 @@ namespace RDR2Coop.Mod
         static uint _neutralGroup, _hostileGroup;   // the joaat of fixed names: the same for every instance; made on first use, owner or follower
         byte _myId;
 
-        public void SetSmoothing(int delayMs) => _buffer.DelayMs = delayMs;
         public MirrorWorld(int smoothingMs) { _buffer = new WorldBuffer(smoothingMs); }
 
         public void Push(WorldSnapshot w, long at) => _buffer.Push(w, at);
@@ -352,12 +351,11 @@ namespace RDR2Coop.Mod
                     ped = Adopt(e);   // a matching ambient ped of ours: bound, not deleted + spawned
                     if (ped == 0)
                     {
-                        if (now < _noRoomUntil || !ModelReady(e.Model, now)) return;
+                        if (!ModelReady(e.Model, now)) return;
                         CoopScript.Trace($"mirror {e.Id}: spawn {e.Model:X8}");
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {
-                            _noRoomUntil = now + 5000;   // no room for anyone: every copy waits, not one retry per model (JayBird, 13 Dec)
                             if (_retry.Failed(e.Model, now, 5000))
                                 CoopScript.Log($"cannot spawn model {e.Model:X8} right now (the game holds {World.GetAllPeds().Length} people, {_hidden.Count} of ours hidden): trying again in 5 s");
                             return;
@@ -534,8 +532,6 @@ namespace RDR2Coop.Mod
 
         // Busy towns stream dozens of models in at once, often slower than a
         // few frames: keep asking on later ticks and only give up after 15 s.
-        long _noRoomUntil;
-
         bool ModelReady(uint model, long now)
         {
             if (_missingModels.Contains(model) || !_retry.CanTry(model, now)) return false;
@@ -778,10 +774,6 @@ namespace RDR2Coop.Mod
                 mt = new MirrorTrain { Train = train, Config = t.Config };
                 int cars = VEHICLE._GET_TRAIN_CARRIAGE_TRAILER_NUMBER(train);
                 for (int i = 0; i < cars; i++) { int c = VEHICLE.GET_TRAIN_CARRIAGE(train, i); if (c != 0 && c != train) mt.Cars.Add(c); }
-                // A fresh copy keeps the config's default locks, while the owner's mission opened its cabins
-                // (12 Dec: train robbery cabins closed for everyone but the host). Guests can always get in.
-                VEHICLE.SET_VEHICLE_DOORS_LOCKED(train, 1);
-                foreach (int c in mt.Cars) VEHICLE.SET_VEHICLE_DOORS_LOCKED(c, 1);
                 _trains[t.Id] = mt;
                 CoopScript.Log($"train {t.Id}: created config {t.Config:X8} with {t.Cars} cars");
             }
@@ -1032,7 +1024,6 @@ namespace RDR2Coop.Mod
         {
             var me = Game.Player.Character;
             var keep = new HashSet<int>(_mirrors.Values.Select(m => m.Ped)) { me.Handle };
-            keep.UnionWith(MissionDialogue.Proxies);   // StoryTalkAnywhere's invisible speakers
             foreach (var p in puppets) { keep.Add(p.Handle); keep.Add(p.HorseHandle); }
             if (me.IsOnMount && me.CurrentMount != null) keep.Add(me.CurrentMount.Handle);
             var horse = Game.Player.ActiveHorse;

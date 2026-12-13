@@ -45,7 +45,7 @@ namespace RDR2Coop.Mod
             _scene = ANIMSCENE._CREATE_ANIM_SCENE(dict, 256 | 2048, _list, false, true);
             if (_scene == 0 || !ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)) { CoopScript.Log($"cutscene test: couldn't create {dict}"); CoopScript.Say("Co-op test: no such cutscene " + dict); _scene = 0; return true; }
             if (_bindPlayer)
-                foreach (var n in _names) ANIMSCENE.SET_ANIM_SCENE_ENTITY(_scene, n, PLAYER.PLAYER_PED_ID(), 0);
+                foreach (var n in new[] { "ARTHUR", "player_zero" }) ANIMSCENE.SET_ANIM_SCENE_ENTITY(_scene, n, PLAYER.PLAYER_PED_ID(), 0);
             var me = Game.Player.Character;
             foreach (var (part, model) in _spawn)
             {
@@ -56,12 +56,6 @@ namespace RDR2Coop.Mod
                 if (ped == 0) continue;
                 _made.Add(ped);
                 ANIMSCENE.SET_ANIM_SCENE_ENTITY(_scene, part, ped, 0);
-            }
-            foreach (var n in _names)   // did the engine take them straight away? (Online man stood still in story cutscenes, 13 Dec)
-            {
-                int got = ANIMSCENE._GET_ANIM_SCENE_PED(_scene, n, false);
-                CoopScript.Log($"cutscene test: part {n} exists {ANIMSCENE._DOES_ENTITY_WITH_ID_EXIST_IN_ANIM_SCENE(_scene, n)}, holds {got}" +
-                               (got > 0 ? $" (model {ENTITY.GET_ENTITY_MODEL(got):X8}{(got == PLAYER.PLAYER_PED_ID() ? ", us" : "")})" : ""));
             }
             ANIMSCENE.LOAD_ANIM_SCENE(_scene);
             _step = 1; _stepMs = now;

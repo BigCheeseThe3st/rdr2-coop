@@ -12,29 +12,21 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using RDR2.Native;
+using RDR2.UI;
 using RDR2Coop.Net;
 
 namespace RDR2Coop.Mod
 {
-    // A null label hides a row. Switches and values with a change action can be edited in place.
+    // A row a feature adds to the co-op menu: its label now (null = not shown) and what Enter does (the menu closes first).
     sealed class MenuExtra
     {
         public const string PlayTogether = "Play together", More = "More", Settings = "Settings", Character = "Character";
-        public readonly Func<string> Label, Help, Value;
-        public readonly Func<bool> IsOn;
+        public readonly Func<string> Label;
         public readonly Action Act;
-        public readonly Action<int> Change;
-        public readonly string Section, Group;
-        public readonly bool KeepOpen;
-
-        public MenuExtra(Func<string> label, Action act, string section = PlayTogether, Func<string> help = null,
-                         bool keepOpen = false, string group = null, Func<string> value = null,
-                         Action<int> change = null, Func<bool> isOn = null)
-        {
-            Label = label; Act = act; Section = section; Help = help; Group = group; Value = value; IsOn = isOn;
-            Change = isOn == null ? change : new Action<int>(_ => act());
-            KeepOpen = keepOpen || Change != null;
-        }
+        public readonly string Section;   // the tab it's listed under
+        public readonly Func<string> Help;  // what it does, for the menu's details panel (null: the label says it)
+        public readonly bool KeepOpen;      // Enter acts and the menu stays open, the row's label redrawn (an on/off setting)
+        public MenuExtra(Func<string> label, Action act, string section = PlayTogether, Func<string> help = null, bool keepOpen = false) { Label = label; Act = act; Section = section; Help = help; KeepOpen = keepOpen; }
     }
 
     sealed class ServerBrowser
@@ -44,7 +36,7 @@ namespace RDR2Coop.Mod
         const string Session = "Session", Games = "Games";
 
         enum Mode { Closed, List, Password, Search, Address }
-        const int Rows = 10;
+        const int Rows = 12;
         const int KeyboardPassword = 2;   // KTEXTTYPE_PASSWORD
         const int KeyboardText = 0;       // KTEXTTYPE_DEFAULT
         const int SearchChars = 30;
@@ -53,34 +45,32 @@ namespace RDR2Coop.Mod
         readonly Func<Room, bool> _isOwn;     // our own built-in server, left out
         readonly Func<bool> _canHost;         // not running our own server: offer to
         readonly Func<string> _hostPassword;  // our own room's password, offered again
+        readonly Func<string> _partyLabel;    // the mission party row's text, null when we don't host
         readonly Func<string> _updateLabel;   // the update row's text, null when there is none
         readonly Action _update;
+        readonly Action _toggleParty;
         readonly Action _stopHost;
+        readonly Keys _closeKey;
         Mode _mode;
-        // A lookup writes to its own result so a late reply cannot replace newer rows.
-        sealed class Search
-        {
-            public volatile List<Room> Rooms = new List<Room>();
-            public volatile string Note = "Searching for games...";
-        }
-        Search _search;
+        volatile List<Room> _rooms;
         volatile string _message;
-        int _tab;
-        readonly MenuCursor[] _positions = Tabs.Select(t => new MenuCursor()).ToArray();
-        MenuCursor Cursor => _positions[_tab];
-        string Tab => Tabs[_tab];
-        readonly List<Room> _actions = new List<Room>();
-        bool _returning;
+        int _selected;
+        int _tab;   // index into Tabs
         string _filter = "";
         Room _picked;
         long _keyboardSince;
+        List<Room> _actions = new List<Room>();   // this opening's own rows; the games are added once looked up
+        bool _looked;                             // the games list was looked up since the menu opened
 
         public ServerBrowser(string listServer, Func<Room, bool> isOwn, Func<bool> canHost, Func<string> hostPassword,
-                             Func<string> updateLabel, Action update, Action stopHost)
+                             Func<string> partyLabel, Action toggleParty, Keys closeKey, Func<string> updateLabel, Action update, Action stopHost)
         {
             _stopHost = stopHost;
+            _partyLabel = partyLabel;
             _updateLabel = updateLabel;
             _update = update;
+            _toggleParty = toggleParty;
+            _closeKey = closeKey;
             _listServer = listServer ?? "";
             _isOwn = isOwn;
             _canHost = canHost;
@@ -93,49 +83,52 @@ namespace RDR2Coop.Mod
         {
             if (IsOpen) { Close(); return; }
             _mode = Mode.List;
-            _search = null;
+            _filter = "";
+            _tab = 0;
             Refresh();
         }
 
         void Close()
         {
-            if (_mode == Mode.Password || _mode == Mode.Search || _mode == Mode.Address) MISC.CANCEL_ONSCREEN_KEYBOARD();
+            if (_mode == Mode.Password || _mode == Mode.Search) MISC.CANCEL_ONSCREEN_KEYBOARD();
             _mode = Mode.Closed;
         }
 
         void Refresh()
         {
-            _message = null;
-            _returning = false;
-            _actions.Clear();
-            if (Tab == Games) { if (_search == null) LookUp(); return; }
-            if (Tab == Session)
-            {
-                if (_updateLabel() != null) _actions.Add(new Room { Name = "Update", Update = true });
-                _actions.Add(new Room { Name = "Server browser", Browse = true });
-                _actions.Add(new Room { Name = "Direct join", Direct = true });
-                _actions.Add(new Room { Name = "Join with copied code", Paste = true });
-                _actions.Add(_canHost() ? new Room { Name = "Host a game", HostHere = true, Version = Protocol.Version, Max = 4 }
-                                        : new Room { Name = "Stop hosting", StopHost = true });
-            }
-            if (Tab == MenuExtra.Character) OnlineWardrobe.RefreshModel();
-            for (int i = 0; i < Extras.Count; i++)
-            {
-                var extra = Extras[i];
-                if (extra.Section != (Tab == Session ? MenuExtra.PlayTogether : Tab)) continue;
-                try
+            // The menu rows (decided here, on the game's thread) show at once; servers once found.
+            var actions = new List<Room>();
+            if (_updateLabel() != null) actions.Add(new Room { Name = "Update", Version = Protocol.Version, Max = 4, Update = true });
+            if (_partyLabel() != null) actions.Add(new Room { Name = "Mission party", Version = Protocol.Version, Max = 4, Party = true });
+            actions.Add(new Room { Name = "Server browser", Version = Protocol.Version, Max = 4, Browse = true });
+            actions.Add(new Room { Name = "Direct join (join code or address)", Version = Protocol.Version, Max = 4, Direct = true });
+            actions.Add(new Room { Name = "Join with the code I copied", Version = Protocol.Version, Max = 4, Paste = true });
+            if (_canHost()) actions.Add(new Room { Name = "Host your own game here", Version = Protocol.Version, Max = 4, HostHere = true });
+            else actions.Add(new Room { Name = "Stop hosting", Version = Protocol.Version, Max = 4, StopHost = true });
+            foreach (var section in new[] { MenuExtra.PlayTogether, MenuExtra.Character, MenuExtra.Settings, MenuExtra.More })   // grouped under their headings
+                for (int i = 0; i < Extras.Count; i++)
                 {
-                    string label = extra.Label();
-                    if (label != null) _actions.Add(new Room { Name = label, Extra = i });
+                    if (Extras[i].Section != section) continue;
+                    string label = null;
+                    try { label = Extras[i].Label(); } catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
+                    if (label != null) actions.Add(new Room { Name = label, Version = Protocol.Version, Max = 4, Extra = i });
                 }
-                catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
-            }
+            _actions = actions;
+            _rooms = actions;
+            _message = null;
+            _looked = false;
+            _selected = FirstIn(_tab);
+            if (Tabs[_tab] == Games) LookUp();
         }
 
+        // The games on the home network and online: looked up only when the Games tab is opened (or R), not every time
+        // the menu opens, so opening F10 sends nothing over the network.
         void LookUp()
         {
-            _message = null;
-            var result = _search = new Search();
+            var actions = _actions;
+            _looked = true;
+            _rooms = actions;
+            _message = "Searching for games...";
             new Thread(() =>
             {
                 var rooms = new List<Room>();
@@ -148,8 +141,8 @@ namespace RDR2Coop.Mod
                 }
                 else note = "Online list is off (ListServer= in RDR2Coop.ini).";
                 rooms = rooms.Where(r => !_isOwn(r)).ToList();
-                result.Note = note ?? (rooms.Count == 0 ? "No games found. Refresh to look again." : null);
-                result.Rooms = rooms;
+                _message = note ?? (rooms.Count == 0 ? "No games found. R looks again." : null);
+                _rooms = actions.Concat(rooms).ToList();
             }) { IsBackground = true, Name = "RDR2Coop.Browser" }.Start();
         }
 
@@ -157,25 +150,14 @@ namespace RDR2Coop.Mod
         public bool OnKey(Keys key)
         {
             if (_mode != Mode.List) return _mode == Mode.Password || _mode == Mode.Search || _mode == Mode.Address;
-            var rows = Shown();
-            if (key == Keys.Up || key == Keys.Down)
-            {
-                Cursor.Select(rows, Rows, key == Keys.Up ? -1 : 1);
-                _message = null;
-                return true;
-            }
-            var room = Cursor.Select(rows, Rows);
-            var extra = Extra(room);
+            var rooms = Shown();
             switch (key)
             {
-                case Keys.Left: case Keys.Right:
-                    int step = key == Keys.Left ? -1 : 1;
-                    if (extra?.Change == null) SwitchTab(step);
-                    else try { extra.Change(step); } catch (Exception e) { CoopScript.Log("menu change: " + e.Message); }
-                    return true;
-                case Keys.Q: SwitchTab(-1); return true;
-                case Keys.E: case Keys.Tab: SwitchTab(1); return true;
-                case Keys.R: if (Tab == Games) LookUp(); else Refresh(); return true;
+                case Keys.Up: Step(-1); return true;
+                case Keys.Down: Step(1); return true;
+                case Keys.Left: case Keys.Q: SwitchTab(-1); return true;
+                case Keys.Right: case Keys.E: case Keys.Tab: SwitchTab(1); return true;
+                case Keys.R: if (Tabs[_tab] == Games) LookUp(); else Refresh(); return true;
                 case Keys.F:
                     _mode = Mode.Search;
                     _keyboardSince = Environment.TickCount;
@@ -183,8 +165,10 @@ namespace RDR2Coop.Mod
                     return true;
                 case Keys.Escape: Close(); return true;
                 case Keys.Enter:
-                    if (room == null) return true;
-                    if (room.Browse) { OpenGames(); return true; }
+                    if (rooms == null || _selected < 0 || _selected >= rooms.Count || SectionOf(rooms[_selected]) != Tabs[_tab]) return true;
+                    var room = rooms[_selected];
+                    if (room.Party) { Close(); _toggleParty(); return true; }
+                    if (room.Browse) { _tab = Array.IndexOf(Tabs, Games); _selected = FirstIn(_tab); if (!_looked) LookUp(); return true; }
                     if (room.StopHost) { Close(); _stopHost(); return true; }
                     if (room.Paste) { JoinText(CoopScript.ReadText(), true); return true; }
                     if (room.Direct)
@@ -194,18 +178,13 @@ namespace RDR2Coop.Mod
                         MISC.DISPLAY_ONSCREEN_KEYBOARD(KeyboardText, "", "", "", "", "", "", 81);
                         return true;
                     }
-                    if (extra != null)
+                    if (room.Extra >= 0 && room.Extra < Extras.Count && Extras[room.Extra].KeepOpen)
                     {
-                        if (!extra.KeepOpen) Close();
-                        try
-                        {
-                            extra.Act();
-                            _returning = PickList.IsOpen;
-                            if (extra.KeepOpen && !_returning) room.Name = extra.Label() ?? room.Name;
-                        }
-                        catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
+                        var x = Extras[room.Extra];
+                        try { x.Act(); room.Name = x.Label() ?? room.Name; } catch (Exception e) { CoopScript.Log("menu row: " + e.Message); }
                         return true;
                     }
+                    if (room.Extra >= 0) { Close(); if (room.Extra < Extras.Count) Extras[room.Extra].Act(); return true; }
                     if (room.Update) { _update(); return true; }
                     if (!room.HostHere && room.Version != Protocol.Version) { _message = $"'{room.Name}' runs another co-op version (protocol {room.Version}, yours {Protocol.Version})."; return true; }
                     if (!room.HostHere && room.Players >= room.Max) { _message = $"'{room.Name}' is full."; return true; }
@@ -221,7 +200,7 @@ namespace RDR2Coop.Mod
             return false;
         }
 
-        const string JoinByCode = "To join, ask the host for their join code, then Direct join on the Session tab.";
+        const string JoinByCode = "To join, ask the host for their join code, then Session > Direct join.";
 
         // Every tick while open. A room to join (and its password) once picked, else null.
         public Room Tick(string fallbackPassword, out string password)
@@ -239,8 +218,7 @@ namespace RDR2Coop.Mod
             if (_mode == Mode.List)
             {
                 PAD.DISABLE_ALL_CONTROL_ACTIONS(0);
-                if (Ui.MenuKey(Tab == Games) is Keys key) OnKey(key);
-                if (_mode == Mode.List && !PickList.IsOpen) Draw();
+                Draw();
                 return null;
             }
             if (_mode == Mode.Search) { TickSearch(); return null; }
@@ -343,45 +321,92 @@ namespace RDR2Coop.Mod
             if (status == 1)
             {
                 _filter = RoomList.CleanSearch(MISC.GET_ONSCREEN_KEYBOARD_RESULT(), SearchChars);
-                OpenGames();
+                _tab = Array.IndexOf(Tabs, Games);   // a search is for games
+                _selected = FirstIn(_tab);
+                if (!_looked) LookUp();
                 _mode = Mode.List;
             }
             else if (status == 2) _mode = Mode.List;   // cancelled: the filter stays as it was
             else if (status == 3 && Environment.TickCount - _keyboardSince > 1000) { _message = "The game's keyboard didn't open."; _mode = Mode.List; }
         }
 
-        static readonly string[] Tabs = { Session, MenuExtra.Character, Games, MenuExtra.Settings, MenuExtra.More };
-        static MenuExtra Extra(Room r) => r != null && r.Extra >= 0 && r.Extra < Extras.Count ? Extras[r.Extra] : null;
+        List<Room> Shown() => RoomList.Filter(_rooms ?? new List<Room>(), _filter);
 
-        List<Room> Shown()
+        // The menu's tabs, left to right; each row sits in the one SectionOf names.
+        // (27 Oct: no "Play together" tab: the mod's own mini-games are gone from the menu; future ones are the game's own,
+        // like its poker. Rows that still say PlayTogether, the partner actions, are listed under Session.)
+        static readonly string[] Tabs = { Session, MenuExtra.Character, Games, MenuExtra.Settings, MenuExtra.More };
+
+        static string SectionOf(Room r) => r.Update || r.Party || r.HostHere || r.Browse || r.Direct || r.Paste || r.StopHost ? Session
+            : r.Extra >= 0 && r.Extra < Extras.Count ? (Extras[r.Extra].Section == MenuExtra.PlayTogether ? Session : Extras[r.Extra].Section) : Games;
+
+        // rooms: the list the caller draws from (the server search swaps _rooms from its own thread: a list read again
+        // here could be shorter, and drawing it threw "index out of range", a tester's game 30 Oct).
+        List<int> RowsIn(int tab, List<Room> rooms = null)
         {
-            // Model changes land on a later tick. Rebuild the visible categories once they do.
-            if (_returning || (Tab == MenuExtra.Character && OnlineWardrobe.RefreshModel())) Refresh();
-            return Tab == Games ? RoomList.Filter(_search.Rooms, _filter) : _actions;
+            rooms = rooms ?? Shown();
+            var rows = new List<int>();
+            for (int i = 0; i < rooms.Count; i++) if (SectionOf(rooms[i]) == Tabs[tab]) rows.Add(i);
+            return rows;
         }
 
-        void OpenGames() { _tab = Array.IndexOf(Tabs, Games); Refresh(); }
-        void SwitchTab(int by) { _tab = MenuValue.Cycle(_tab, by, Tabs.Length); Refresh(); }
+        int FirstIn(int tab) { var rows = RowsIn(tab); return rows.Count > 0 ? rows[0] : -1; }
 
-        // Leave the centre of the screen clear for the live character preview.
-        const float X0 = 110f, Y0 = 56f, W = 1060f, H = 608f, Pad = 30f, RowH = 32f;
-        static readonly Color Cream = Color.FromArgb(255, 237, 233, 223), Text = Color.FromArgb(255, 220, 216, 206),
-                              Dim = Color.FromArgb(255, 176, 170, 159), Red = Color.FromArgb(255, 186, 34, 31),
-                              Back = Color.FromArgb(238, 10, 9, 8), Ink = Color.FromArgb(248, 8, 7, 6),
-                              Glass = Color.FromArgb(155, 10, 9, 8), Chosen = Color.FromArgb(220, 58, 55, 50),
-                              RuleC = Color.FromArgb(255, 95, 90, 83);
+        void Step(int by)
+        {
+            var rows = RowsIn(_tab);
+            if (rows.Count == 0) { _selected = -1; return; }
+            int at = rows.IndexOf(_selected);
+            _selected = rows[at < 0 ? 0 : (at + by + rows.Count) % rows.Count];
+        }
+
+        void SwitchTab(int by)
+        {
+            _tab = (_tab + by + Tabs.Length) % Tabs.Length;
+            _selected = FirstIn(_tab);
+            if (Tabs[_tab] == Games && !_looked) LookUp();
+        }
+
+        // Layout on the 1280x720 grid, in the game's own pause-menu style: a framed panel on its ink texture, the game's
+        // title and body fonts, tabs along the top, the list on the left, what the chosen row does on the right, and
+        // the keys along the bottom. Colours: near-black panel, cream text, dimmer grey for the secondary, Rockstar red.
+        const float X0 = 110f, Y0 = 56f, W = 1060f, H = 608f, Pad = 30f, RowH = 30f, ListW = 560f;
+        const int MaxRows = 12;
+        static readonly Color Cream = Color.FromArgb(255, 237, 233, 223), Text = Color.FromArgb(255, 220, 216, 206),   // bone
+                              Dim = Color.FromArgb(255, 148, 143, 134), Faint = Color.FromArgb(255, 104, 100, 94),     // ash
+                              Red = Color.FromArgb(255, 176, 26, 24), Back = Color.FromArgb(238, 10, 9, 8),             // Rockstar red, ink
+                              Ink = Color.FromArgb(248, 8, 7, 6), Glass = Color.FromArgb(140, 10, 9, 8), Card = Color.FromArgb(170, 26, 25, 23),
+                              Chosen = Color.FromArgb(200, 58, 55, 50), KeyCap = Color.FromArgb(255, 214, 211, 204),   // parchment
+                              KeyText = Color.FromArgb(255, 22, 21, 19), RuleC = Color.FromArgb(255, 79, 75, 69);       // smoke
         const string InkDict = "pausemenu_textures", InkTexture = "menu_ink_large1";
 
-        // Approximate widths on the game's 1280x720 grid, as for the tab strip.
-        static float Width(string text, float scale) => text.Length * scale * (Visuals.GameFont ? 22f : 25f);
+        // Rough text widths on the grid, per character at scale 1 (the game has no text measuring native we use): for right
+        // alignment and the tab strip.
+        const float BodyEm = 22f, TitleEm = 19f;
+        static float Width(string text, float scale, float em) => (text ?? "").Length * em * scale;
 
-        static void Right(string text, float x, float y, float scale, Color color) =>
-            Ui.TextAt(text, x - Width(text, scale), y, scale, color, Ui.BodyFont);
-
-        static void Panel(float x, float width, float height)
+        // A key cap (parchment, dark letters); returns its width.
+        static float Cap(string key, float x, float y)
         {
-            bool ink = Ui.Sprite(InkDict, InkTexture, x - 24f, Y0 - 16f, width + 48f, height + 32f, Ink);
-            Ui.Box(x, Y0, width, height, ink ? Glass : Back);
+            float s = key.Length == 1 ? 0.34f : 0.26f;   // a single letter reads better a little bigger
+            float em = Visuals.GameFont ? BodyEm : BodyEm * 1.25f;   // the plain font's capitals are wider (ENTER ran off its cap)
+            float w = Math.Max(26f, 12f + Width(key, s, em));
+            Ui.Box(x, y, w, 24f, KeyCap);
+            Ui.TextAt(key, x + (w - Width(key, s, em)) / 2f, y + (key.Length == 1 ? 0f : 2f), s, KeyText, Ui.TitleFont);
+            return w;
+        }
+
+        // The frame every screen of the menu uses: the panel on its ink, the title, the status line.
+        void Frame(float height, bool status)
+        {
+            // The pause menu's ink brush behind the panel gives it the game's rough edges; a plain box until it has loaded.
+            bool ink = Ui.Sprite(InkDict, InkTexture, X0 - 24f, Y0 - 16f, W + 48f, height + 32f, Ink);
+            Ui.Box(X0, Y0, W, height, ink ? Glass : Back);
+            Ui.TextAt("RDR2 Co-op", X0 + Pad, Y0 + 14f, 0.80f, Cream, Ui.TitleFont);
+            if (!status) return;
+            string line = null;
+            try { line = Status?.Invoke(); } catch (Exception e) { CoopScript.Log("menu status: " + e.Message); }
+            if (line != null) Ui.TextAt(line, X0 + Pad, Y0 + 62f, 0.30f, Dim, Ui.BodyFont);
         }
 
         void Draw()
@@ -392,138 +417,123 @@ namespace RDR2Coop.Mod
 
         void DrawList()
         {
-            var rows = Shown();
-            Room selected = Cursor.Select(rows, Rows);
-            bool preview = Tab == MenuExtra.Character;
-            if (preview) CharacterCam.Want(selected?.Name);
-            float x = preview ? 58f : X0 + Pad, w = preview ? 504f : W - 2 * Pad;
-            float height = preview ? Math.Min(H, 252f + rows.Count * RowH) : H;
-            Panel(x - Pad, w + 2 * Pad, height);
-            bool pad = !PAD.IS_USING_KEYBOARD_AND_MOUSE(0);
-            if (!preview)
+            var rooms = Shown();
+            Frame(H, true);
+
+            // The tab strip, as the game's own menus have it: top right, Q and E caps either side, the open tab bright
+            // with a red line under it.
+            float ty = Y0 + 24f, gap = 30f, total = 0f;
+            foreach (var t in Tabs) total += Width(t, 0.40f, TitleEm) + gap;
+            float tx = X0 + W - Pad - total - 2 * 30f;
+            tx += Cap("Q", tx, ty + 4f) + 14f;
+            for (int t = 0; t < Tabs.Length; t++)
             {
-                Ui.TextAt("RDR2 Co-op", x, Y0 + 12f, 0.76f, Cream, Ui.TitleFont);
-                string status = null;
-                try { status = Status?.Invoke(); } catch (Exception e) { CoopScript.Log("menu status: " + e.Message); }
-                Ui.TextAt(MenuValue.Fit(status, 122), x, Y0 + 60f, 0.29f, Dim, Ui.BodyFont);
+                bool on = t == _tab;
+                float w = Width(Tabs[t], 0.40f, TitleEm);
+                Ui.TextAt(Tabs[t], tx, ty, 0.40f, on ? Cream : Dim, Ui.TitleFont);
+                if (on) Ui.Box(tx, ty + 31f, w, 3f, Red);
+                tx += w + gap;
             }
-            float tx = preview ? x : x + w - 550f, ty = Y0 + 22f;
-            float slot = (x + w - tx) / Tabs.Length;
-            for (int i = 0; i < Tabs.Length; i++, tx += slot)
+            Cap("E", tx - gap + 14f, ty + 4f);
+            float top = Y0 + 96f;
+            Ui.Box(X0 + Pad, top, W - 2 * Pad, 1f, RuleC);
+
+            // The list.
+            var rows = RowsIn(_tab, rooms);
+            float ly = top + 20f;
+            var notes = new List<string>();
+            if (Tabs[_tab] == Games)
             {
-                Ui.TextAt(Tabs[i], tx, ty, 0.38f, i == _tab ? Cream : Dim, Ui.TitleFont);
-                if (i == _tab) Ui.Box(tx, ty + 30f, Width(Tabs[i], 0.38f), 3f, Red);
+                if (_filter.Length > 0) notes.Add($"Showing names with \"{_filter}\". Press F to change it.");
+                if (_message != null) notes.Add(_message);
             }
-            float top = Y0 + (preview ? 66f : 92f);
-            Ui.Box(x, top, w, 1f, RuleC);
-            float y = top + 12f;
-            if (Tab == Games && _filter.Length > 0)
+            if (rows.Count == 0 && notes.Count == 0) notes.Add(Tabs[_tab] == Session ? "Nothing to do here right now." : "Nothing here yet.");
+            foreach (var n in notes) { Ui.TextAt(n, X0 + Pad + 14f, ly, 0.32f, Dim, Ui.BodyFont); ly += RowH; }
+            int at = Math.Max(0, rows.IndexOf(_selected));
+            int first = Math.Max(0, Math.Min(at - MaxRows / 2, rows.Count - MaxRows));
+            int last = Math.Min(rows.Count, first + MaxRows);
+            if (first > 0) Ui.TextAt("More above", X0 + Pad + ListW - 90f, ly - 22f, 0.26f, Faint, Ui.BodyFont);
+            for (int k = first; k < last; k++) { Row(rooms[rows[k]], rows[k] == _selected, ly); ly += RowH; }
+            if (last < rows.Count) Ui.TextAt("More below", X0 + Pad + ListW - 90f, ly, 0.26f, Faint, Ui.BodyFont);
+
+            // What the chosen row does, beside the list.
+            float dx = X0 + Pad + ListW + 34f, dy = top + 20f, dw = W - (dx - X0) - Pad;
+            Ui.Box(dx - 18f, top + 12f, 1f, H - (top - Y0) - 80f, RuleC);
+            if (_selected >= 0 && _selected < rooms.Count && SectionOf(rooms[_selected]) == Tabs[_tab])
             {
-                Ui.TextAt($"Filter   {_filter}    ({(pad ? "X" : "F")} to change or clear)", x + 12f, y, 0.3f, Cream, Ui.BodyFont);
-                y += RowH;
-            }
-            string note = _message ?? (Tab == Games ? _search.Note : null);
-            if (rows.Count == 0 && note == null) note = _filter.Length > 0 && Tab == Games ? "No games match this filter." : "Nothing here yet.";
-            if (note != null)
-            {
-                Ui.TextAt(MenuValue.Fit(note, 115), x + 12f, y, 0.30f, Dim, Ui.BodyFont);
-                y += RowH;
-            }
-            string group = null;
-            int first = Cursor.First, last = Math.Min(rows.Count, first + Rows);
-            for (int i = first; i < last; i++)
-            {
-                var row = rows[i];
-                string heading = Extra(row)?.Group;
-                if (heading != null && heading != group)
-                {
-                    group = heading;
-                    Ui.TextAt(group == "Coop" ? "CO-OP" : group.ToUpperInvariant(), x + 12f, y - 3f, 0.28f, Dim, Ui.TitleFont);
-                    y += 25f;
-                }
-                Row(row, i == Cursor.Index, x, y, w);
-                y += RowH;
-            }
-            if (rows.Count > Rows)
-            {
-                Ui.Box(x + w + 8f, top + 12f, 3f, 380f, RuleC);
-                Ui.Box(x + w + 8f, top + 12f + 380f * first / rows.Count, 3f, 380f * Rows / rows.Count, Cream);
+                var (title, body) = Details(rooms[_selected]);
+                Ui.TextAt(title, dx, dy - 4f, 0.48f, Cream, Ui.TitleFont);
+                float by = dy + 40f;
+                foreach (var line in Ui.Wrap(body, 46)) { Ui.TextAt(line, dx, by, 0.32f, Text, Ui.BodyFont); by += 23f; }
             }
 
-            float fy = Y0 + height - 46f;
-            Ui.Box(x, fy - 57f, w, 1f, RuleC);
-            if (selected != null)
+            // The keys, bottom right, label then cap, as in the game's menus; the version bottom left.
+            float fy = Y0 + H - 46f;
+            Ui.Box(X0 + Pad, fy - 14f, W - 2 * Pad, 1f, RuleC);
+            Ui.TextAt(BuildInfo.Version, X0 + Pad, fy + 2f, 0.28f, Faint, Ui.BodyFont);
+            var keys = new List<(string what, string key)> { ("Select", "ENTER") };
+            if (Tabs[_tab] == Games) { keys.Add(("Find a game", "F")); keys.Add(("Look again", "R")); }
+            keys.Add(("Close", _closeKey.ToString()));
+            float fx = X0 + W - Pad;
+            for (int i = keys.Count - 1; i >= 0; i--)
             {
-                string help = Details(selected);
-                Ui.TextAt(help, x, fy - 47f, 0.30f, Text, Ui.BodyFont);
+                float cw = Math.Max(26f, 12f + Width(keys[i].key, keys[i].key.Length == 1 ? 0.34f : 0.26f, BodyEm));
+                fx -= cw;
+                Cap(keys[i].key, fx, fy);
+                fx -= 8f + Width(keys[i].what, 0.30f, BodyEm);
+                Ui.TextAt(keys[i].what, fx, fy + 1f, 0.30f, Dim, Ui.BodyFont);
+                fx -= 26f;
             }
-            Ui.Box(x, fy - 14f, w, 1f, RuleC);
-            // Key caps pair each binding with its action. Only editable rows offer Change.
-            float pen = x;
-            void Hint(string key, string action)
-            {
-                float scale = preview ? 0.25f : 0.30f;
-                float cap = Math.Max(24f, Width(key, scale) + 12f);
-                Ui.Box(pen, fy, cap, 24f, Cream);
-                Ui.TextAt(key, pen + 6f, fy + 2f, scale, Back, Ui.TitleFont);
-                pen += cap + 6f;
-                Ui.TextAt(action, pen, fy + 1f, scale, Text, Ui.BodyFont);
-                pen += Width(action, scale) + (preview ? 11f : 22f);
-            }
-            Hint("Up/Down", "Move");
-            if (Extra(selected)?.Change != null) Hint("Left/Right", "Change");
-            Hint(pad ? "A" : "Enter", "Select");
-            Hint(pad ? "LB/RB" : "Q/E", "Tabs");
-            if (Tab == Games) { Hint(pad ? "X" : "F", "Find"); Hint(pad ? "Y" : "R", "Refresh"); }
-            Hint(pad ? "B" : "Esc", "Back");
-            if (!preview) Right(BuildInfo.Version, x + w, fy + 2f, 0.28f, Dim);
         }
 
-        static string Details(Room r)
+        // The chosen row's title and what it does.
+        // A row's name as a heading: before any ": state" or "(note)", at most 28 letters.
+        static string Short(string name)
         {
-            if (r.Update) return "Install the signed update and keep your settings. Press Insert to load it.";
-            if (r.HostHere) return "Start a game in your world. Share the join code with friends.";
-            if (r.Browse) return "See games on your home network and online. Press F to search by name.";
-            if (r.Direct) return "Enter the host's join code or address. Joining by address also needs the password.";
-            if (r.Paste) return "Use the host's join code from your clipboard.";
-            if (r.StopHost) return "Disconnect everyone and play solo. Hosting resumes the next time the game starts.";
-            if (r.Extra >= 0)
-            {
-                try { return Extra(r).Help?.Invoke(); } catch (Exception e) { CoopScript.Log("menu help: " + e.Message); return null; }
-            }
-            if (r.Version != Protocol.Version) return $"Different co-op versions. This game uses protocol {r.Version} and yours uses {Protocol.Version}.";
-            if (r.Players >= r.Max) return "This game is full.";
-            return r.Lan ? "Join this local game with the host's password." : JoinByCode;
+            int cut = name.IndexOfAny(new[] { ':', '(' });
+            string t = (cut > 0 ? name.Substring(0, cut) : name).Trim();
+            return t.Length > 28 ? t.Substring(0, 26) + "..." : t;
         }
 
-        void Row(Room r, bool chosen, float x, float y, float w)
+        (string title, string body) Details(Room r)
         {
-            if (chosen) { Ui.Box(x, y - 4f, w, RowH - 2f, Chosen); Ui.Box(x, y - 4f, 4f, RowH - 2f, Red); }
-            var extra = Extra(r);
-            var color = chosen ? Cream : Text;
-            string label = r.Update ? _updateLabel() ?? "Updated. Press Insert to load." : r.Name;
-            float right = x + w - 16f;
-            if (Tab == Games)
+            if (r.Update) return ("Update", "Downloads the new version (only ones signed by the mod) and keeps your settings. Press Insert afterwards to load it.");
+            if (r.Party) return ("Mission party", "When you start a story mission, your partners are asked to join it and come along. Only the host can switch this. Enter switches it on or off.");
+            if (r.HostHere) return ("Host here", "Start your own co-op game on this PC: your story, your world. Friends join you from their co-op menu (give them the password).");
+            if (r.Browse) return ("Server browser", "The games you can join, on your home network and online (the Games tab). F there finds one by name.");
+            if (r.Direct) return ("Direct join", "Join a game by its address, when it isn't in the list: type the host's address (F10 shows it on their screen), then the room's password.");
+            if (r.StopHost) return ("Stop hosting", "Closes your game to partners: anyone in it is dropped, and you play on your own. Host again or join a game any time from here. The mod hosts again at the next game start.");
+            if (r.Extra >= 0 && r.Extra < Extras.Count)
             {
-                string state = r.Version != Protocol.Version ? "Other version" : r.Players >= r.Max ? "Full" : r.Lan ? "Local" : "Online";
-                Right($"{r.Players}/{r.Max}", right - 150f, y, 0.32f, color);
-                Right(state, right, y, 0.32f, Dim);
-                if (!chosen && (r.Version != Protocol.Version || r.Players >= r.Max)) color = Dim;
-                label = MenuValue.Fit(label, 65);
+                string help = null;
+                try { help = Extras[r.Extra].Help?.Invoke(); } catch (Exception e) { CoopScript.Log("menu help: " + e.Message); }
+                return (Short(r.Name), help ?? r.Name);
             }
-            else if (extra?.IsOn != null)
+            string where = r.Lan ? "on your home network" : "online";
+            string can = r.Version != Protocol.Version ? $"It runs another co-op version (protocol {r.Version}, yours {Protocol.Version}): you can't join it."
+                       : r.Players >= r.Max ? "It's full right now."
+                       : r.Lan ? "Enter joins it (you'll be asked for the room's password)." : JoinByCode;
+            return (r.Name.Length > 28 ? r.Name.Substring(0, 26) + "..." : r.Name, $"{r.Players} of {r.Max} players, {where}.\n{can}");
+        }
+
+        void Row(Room r, bool chosen, float y)
+        {
+            bool off = r.Extra < 0 && !r.Update && !r.Party && !r.HostHere && !r.Browse && !r.Direct && !r.StopHost && (r.Version != Protocol.Version || r.Players >= r.Max);
+            float x = X0 + Pad;
+            if (chosen) { Ui.Box(x, y - 4f, ListW, RowH - 2f, Chosen); Ui.Box(x, y - 4f, 3f, RowH - 2f, Red); }
+            var c = off ? Faint : chosen ? Cream : Text;
+            x += 14f;
+            if (r.Update) Ui.TextAt(_updateLabel() ?? "Updated: press Insert to load it", x, y, 0.34f, chosen ? Cream : Red, Ui.BodyFont);
+            else if (r.Party) Ui.TextAt(_partyLabel() ?? "Mission party (host only)", x, y, 0.34f, c, Ui.BodyFont);
+            else if (r.HostHere) Ui.TextAt("Host your own game here", x, y, 0.34f, c, Ui.BodyFont);
+            else if (r.Browse || r.Direct || r.StopHost) Ui.TextAt(r.Name, x, y, 0.34f, c, Ui.BodyFont);
+            else if (r.Extra >= 0) Ui.TextAt(r.Name, x, y, 0.34f, c, Ui.BodyFont);
+            else
             {
-                bool on = extra.IsOn();
-                Right(on ? "On" : "Off", right - 56f, y, 0.33f, on || chosen ? Cream : Dim);
-                Ui.Box(right - 44f, y + 1f, 44f, 20f, on ? Red : RuleC);
-                Ui.Box(right - (on ? 19f : 41f), y + 4f, 16f, 14f, Cream);
+                Ui.TextAt(r.Name.Length > 34 ? r.Name.Substring(0, 32) + "..." : r.Name, x, y, 0.34f, c, Ui.BodyFont);
+                Ui.TextAt($"{r.Players}/{r.Max}", X0 + Pad + ListW - 150f, y, 0.32f, c, Ui.BodyFont);
+                Ui.TextAt(r.Version != Protocol.Version ? "other version" : r.Players >= r.Max ? "full" : r.Lan ? "home" : "online", X0 + Pad + ListW - 90f, y, 0.30f, Dim, Ui.BodyFont);
             }
-            else if (extra?.Value != null)
-            {
-                string value = MenuValue.Fit(extra.Value(), Tab == MenuExtra.Character ? 29 : 48);
-                Right(value, right, y, 0.33f, chosen ? Cream : Dim);
-            }
-            Ui.TextAt(label, x + 14f, y, 0.34f, color, Ui.BodyFont);
         }
 
         // The password and search screens: the same frame, a title and a line or two.
@@ -533,8 +543,7 @@ namespace RDR2Coop.Mod
             try
             {
                 float h = 120f + lines.Count * 30f;
-                Panel(X0, W, h);
-                Ui.TextAt("RDR2 Co-op", X0 + Pad, Y0 + 14f, 0.80f, Cream, Ui.TitleFont);
+                Frame(h, false);
                 for (int i = 0; i < lines.Count; i++)
                     Ui.TextAt(lines[i].text, X0 + Pad, Y0 + 70f + i * 32f, i == 0 ? 0.44f : 0.32f, i == 0 ? Cream : Text, i == 0 ? Ui.TitleFont : Ui.BodyFont);
             }

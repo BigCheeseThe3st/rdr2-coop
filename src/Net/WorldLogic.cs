@@ -132,12 +132,11 @@ namespace RDR2Coop.Net
         }
 
         readonly List<Entry> _buffer = new List<Entry>();
-        readonly int _maxExtrapolateMs;
-        public int DelayMs { get; internal set; }
+        readonly int _delayMs, _maxExtrapolateMs;
 
         public WorldBuffer(int delayMs = 70, int maxExtrapolateMs = 250)
         {
-            DelayMs = delayMs;
+            _delayMs = delayMs;
             _maxExtrapolateMs = maxExtrapolateMs;
         }
 
@@ -164,7 +163,7 @@ namespace RDR2Coop.Net
         {
             var result = new List<EntityState>();
             if (_buffer.Count == 0) return result;
-            long t = nowMs - DelayMs;
+            long t = nowMs - _delayMs;
 
             int i = _buffer.FindLastIndex(e => e.ArrivedMs <= t);
             if (i < 0) return _buffer[0].Entities.Values.ToList();
@@ -211,7 +210,7 @@ namespace RDR2Coop.Net
         {
             var result = new List<VehicleState>();
             if (_buffer.Count == 0) return result;
-            long t = nowMs - DelayMs;
+            long t = nowMs - _delayMs;
             int i = _buffer.FindLastIndex(e => e.ArrivedMs <= t);
             if (i < 0) return _buffer[0].Vehicles.Values.ToList();
 

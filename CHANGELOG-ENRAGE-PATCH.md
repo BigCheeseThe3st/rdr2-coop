@@ -1,18 +1,6 @@
 # Unofficial enRage co-op patch - changelog
 
-For enRage 0.9.7.1 (Nexus mod 10967). Needs RDR2 Co-op; host only. For enRage 0.9.6, use patch 0.5.0 (RDR2 Co-op 0.9.2); for 0.9.5.2, patch 0.4.3; for 0.9.5.1, patch 0.4.1.
-
-## 0.6.0 (13 Dec 2026) - for enRage 0.9.7.1; needs RDR2 Co-op 0.9.3-beta.2 or newer
-- Works with enRage 0.9.7.1 (and everything new since 0.9.6: the Systems tab and
-  presets, PDOR support, questioning on foot, new telegrams, background saving).
-  Everything the co-op patch did for 0.9.6 is carried over: your partners' kills
-  and damage count as yours, grudges are per player, news and grudge notices reach
-  the right player, ambushes plan for a far partner, and partners are never named
-  or turned into nemeses.
-- enRage 0.9.7's new knocked-out check counts a partner's kill as yours too, and
-  its melee notes get the gun a partner really used.
-- Insert still leaves no old copy of enRage behind: its new background file saving
-  stops when enRage stops (queued writes still finish).
+For enRage 0.9.6 (Nexus mod 10967). Needs RDR2 Co-op; host only. For enRage 0.9.5.2, use patch 0.4.3; for 0.9.5.1, patch 0.4.1.
 
 ## 0.5.0 (30 Oct 2026) - for enRage 0.9.6; needs RDR2 Co-op 0.7.66-rc.2 or 0.9.0-beta.8.4.3 or newer
 - Works with enRage 0.9.6 (life stories, townsfolk you can talk to,

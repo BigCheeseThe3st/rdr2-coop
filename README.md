@@ -15,7 +15,7 @@ One file: `RDR2-Coop-<version>.zip`. Unpack it anywhere (not in the game folder)
 - **Linux (Steam + Proton):** `python3 setup.py`.
 - Settings can be changed in game afterwards: F10 > Settings.
 The zip also holds the optional server (`server/`) and the unofficial enRage co-op patch. With enRage, install
-the official enRage 0.9.7.1 (Nexus mod 10967) as its own instructions say: the mod applies the co-op patch itself,
+the official enRage 0.9.6 (Nexus mod 10967) as its own instructions say: the mod applies the co-op patch itself,
 in memory, when the game starts. Not made or supported by enRage's author.
 
 You also need ScriptHookRDR2 (https://www.dev-c.com/rdr2/scripthookrdr2/) —
@@ -28,8 +28,8 @@ co-op link is off.
 - **Windows:** unpack `RDR2-Coop-<version>.zip` and double-click `RDR2CoopSetup.exe` (it's
   unsigned: "More info", then "Run anyway").
 - **Linux (Steam + Proton):** unpack the same zip and run `python3 setup.py` in
-  it. It finds the game, sets up the script hooks, and asks your name and whether you
-  host. Nothing to install in the Proton
+  it. It finds the game, sets up the script hooks, asks your name, the server,
+  the room password and whether you usually host. Nothing to install in the Proton
   prefix: the mod brings its own .NET (only the enRage option needs .NET 4.8 there). `python3 setup.py --uninstall`
   takes it all out again. Then set the Steam launch options to
   `WINEDLLOVERRIDES="dinput8=n,b" %command%`.
@@ -41,9 +41,7 @@ co-op link is off.
   "INSTALL" in README-PLAYERS.txt.
 - **Video:** a 3-minute Windows install guide (no sound) is pinned in #start-here on the Discord.
 
-Load a story save. **To play together:** the host presses F10 twice and picks Session > "Copy my join
-code", then sends it to friends. A friend copies it and picks Session > "Join with the code I copied" (or
-types it in Direct join). No IP, port forwarding or password needed: the code carries everything. Settings live in
+Load a story save; a subtitle says when you've joined. Settings live in
 `scripts/RDR2Coop.ini`, the logs in `scripts/` (`RDR2Coop.log` the mod, `RDR2Coop.Host.log` the loader,
 `RDR2Coop.Core.log` the script host) in the game folder.
 
@@ -54,15 +52,15 @@ past Chapter 1 (finish it, or load a save from the start of Chapter 2). A host i
 fine: the mission party (F10 twice) brings friends to them.
 
 ## Server
-**No port forwarding and no dedicated server needed.** Friends connect to the host by themselves:
-straight through home routers, or through a relay when a router won't let them (`src/Net/ServerLink.cs`).
+**No port forwarding and no dedicated server needed.** Since 0.9.0 friends connect to the host by
+themselves: straight through home routers, or through a relay when a router won't let them
+(`src/Net/ServerLink.cs`). Just host in game (F10 twice, Session tab) and friends join from the Games tab.
 
-The host's game runs the server: `RunServer=Yes` in their RDR2Coop.ini (`src/Net/Relay.cs`, with UPnP from
-`src/Net/Upnp.cs`). Since 0.9.2 each host gets a 16-character **join code** from the room list
-(`list-server/`, a Cloudflare Worker; `src/Net/RoomList.cs` and `src/Net/HostRendezvous.cs` are the game's
-side). The code resolves to the host's address and room password, so friends join with the code alone. Games on
-the same home network also show in the in-game list (F10 twice > Games); online games show there too, for
-show only.
+The host's game runs it: `RunServer=Yes` in their RDR2Coop.ini (`src/Net/Relay.cs`,
+with UPnP from `src/Net/Upnp.cs`); friends point `Server=` at the host, or find it with
+the in-game server browser (F10 twice): servers on their network answer a broadcast, and
+hosts with `Public=Yes` appear in the online room list (`list-server/`, a Cloudflare
+Worker; `src/Net/RoomList.cs` is the game's side).
 
 For an always-on room there's the standalone `server/relay.py` (Python 3, no
 dependencies; Windows, macOS or Linux): `python3 relay.py --password YOUR-PASSWORD`
@@ -70,8 +68,9 @@ dependencies; Windows, macOS or Linux): `python3 relay.py --password YOUR-PASSWO
 port 27460 for friends over the internet. See `server/README-SERVER.md` (Windows
 steps, `setup-server.sh` service install, security).
 
-Dedicated rooms aren't needed any more: hosting from your own game works for everyone. They're kept for
-always-on rooms (started from the Discord's #find-a-partner; they stop after 15 minutes empty). `rooms-server/` is
+Dedicated rooms are a last resort that almost nobody needs since 0.9.0: if joining still fails,
+a player can start one from the Discord's #find-a-partner (name and password of their choice;
+it stops after 15 minutes empty). `rooms-server/` is
 the Discord side (a Cloudflare Worker), `server/rooms/` the helper that runs the rooms.
 
 The first player in hosts (PreferHost=Yes takes over when the host leaves, and gets

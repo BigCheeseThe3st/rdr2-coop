@@ -18,7 +18,6 @@ static class NetTests
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
         Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
-        Run("join question: the Y/N checkpoint question is its own blocker, named in the log, subtitle and F10", JoinQuestionBlocker);
         Run("story pull: Chapter 1 join permission, SetSpawn preserving upper bits, HoldParty and NeedsPlacing", StoryPullRules);
         Run("mission IPL sync: known Ch.1 table, wire format/parse, diff calculation", MissionIplSync);
         Run("ch1->ch2 story pull: chapter detection, Horseshoe bounds and post-leave auto-restart rules", Chapter1ToChapter2Tests);
@@ -70,8 +69,6 @@ static class NetTests
         Run("entity ids stay stable and are forgotten", EntityIdsStable);
         Run("selector: nearest first, riders bring horses, cap holds", SelectorPicks);
         Run("save search: finds save folders under the roots, keeps to its depth", SaveSearchFinds);
-        Run("menu remembers each tab, selection and scroll through changes and searches", MenuPositions);
-        Run("menu cycles choices, bounds numbers and maps wardrobe pieces", MenuChoices);
         Run("settings: every key in RDR2Coop.ini has a row in F10 > Settings", SettingsCoverIni);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
         Run("world buffer blends positions per entity", WorldBufferBlends);
@@ -88,9 +85,6 @@ static class NetTests
         Run("vehicle selector: players' first, then carriers, then nearest", VehicleSelectorOrder);
         Run("world buffer blends vehicles incl. rotation", WorldBufferVehicles);
         Run("authority: alone, host first, lowest id, hysteresis", AuthorityBasics);
-        Run("authority: the host stays our area owner through its cutscene and a one-tick jump (11 Dec flip-flop)", AuthorityOwnerHold);
-        Run("cutscene: a list with more parts after we started remakes the scene, early on only", CutsceneRecastRule);
-        Run("cutscene: a follow-on list that plays nothing here gives the next queued one its turn", CutsceneNextRule);
         Run("authority: chains end on the real owner, never loop", AuthorityChains);
         Run("authority: a paused (silent) player never owns; a chain ending on one gives you your own area", AuthorityAway);
         Run("stalled tick: positions, snapshots, challenges and hits on us dropped; NPC hits, actions and session packets kept", StalledFilter);
@@ -236,55 +230,6 @@ static class NetTests
         Check(Upnp.ParseReply("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nLOCATION: file:///etc/passwd\r\n\r\n").location == null, "only http locations");
         Check(Upnp.ParseReply("garbage").location == null, "garbage");
         Check(Upnp.KnownAddress("86.12.34.56") && !Upnp.KnownAddress(null) && !Upnp.KnownAddress("") && !Upnp.KnownAddress("0.0.0.0"), "a usable internet address only");
-    }
-
-    static void MenuPositions()
-    {
-        var settings = new MenuCursor();
-        var character = new MenuCursor();
-        var rows = Enumerable.Range(0, 16).Select(i => new Room { Extra = i, Name = "Setting" }).ToList();
-        Check(settings.Select(rows, 5).Extra == 0, "starts at first row");
-        for (int i = 0; i < 9; i++) settings.Select(rows, 5, 1);
-        settings.Select(rows, 5, -1);
-        Check(settings.Index == 8 && settings.First == 5, "moving inside the window leaves it still");
-        Check(character.Select(rows, 5, -1).Extra == 15 && character.First == 11, "up wraps and scrolls");
-        rows[8] = new Room { Extra = 8, Name = "Changed" };
-        Check(settings.Select(rows, 5).Name == "Changed" && settings.First == 5, "return after an edit");
-        rows.RemoveAt(1);
-        Check(settings.Select(rows, 5).Extra == 8 && settings.Index == 7 && settings.First == 5, "dynamic row hidden above");
-        Check(character.Select(rows, 5, 1).Extra == 0 && character.First == 0, "independent tab wraps forward");
-        rows.RemoveRange(3, rows.Count - 3);
-        Check(settings.Select(rows, 5) == rows[2] && settings.First == 0, "missing selection clamps");
-
-        var games = new MenuCursor();
-        var a = new Room { Name = "Room", Address = "local", Port = 1, Lan = true };
-        var b = new Room { Name = "Room", Address = "local", Port = 2, Lan = true };
-        var rooms = new[] { a, b }.ToList();
-        Check(games.Select(rooms, 1, 1) == b, "different ports");
-        rooms.Clear();
-        Check(games.Select(rooms, 1) == null, "empty while searching");
-        rooms.Add(a);
-        rooms.Add(new Room { Name = b.Name, Address = b.Address, Port = b.Port, Lan = true, Players = 3 });
-        Check(games.Select(rooms, 1).Players == 3 && games.First == 1, "lookup preserves room and scroll");
-        rooms.Reverse();
-        Check(games.Select(rooms, 1).Port == 2 && games.First == 0, "reordered results");
-    }
-
-    static void MenuChoices()
-    {
-        Check(MenuValue.Cycle(0, -1, 3) == 2 && MenuValue.Cycle(2, 1, 3) == 0, "choices wrap both ways");
-        Check(MenuValue.Cycle(0, 1, 1) == 0, "only one outfit");
-        Check(MenuValue.Adjust(5, -1, 5, 60) == 5 && MenuValue.Adjust(60, 1, 5, 60) == 60, "numbers stop at limits");
-        Check(MenuValue.Adjust(30, 1, 5, 60) == 31 && MenuValue.Adjust(30, -1, 5, 60) == 29, "numbers step by one");
-        Check(MenuValue.Fit("short", 5) == "short" && MenuValue.Fit("long path", 7) == "long...", "long values fit");
-        foreach (bool removable in new[] { false, true })
-        {
-            Check(MenuValue.PieceValue(0, removable) == "", "base outfit writes empty");
-            Check(MenuValue.PieceIndex(-1, removable, 3) == 0 && MenuValue.PieceIndex(4, removable, 3) == 0, "missing or stale piece");
-            Check(MenuValue.PieceValue(1, removable) == (removable ? "0" : "1"), "only clothing has None");
-            for (int v = removable ? 0 : 1; v <= 3; v++)
-                Check(MenuValue.PieceValue(MenuValue.PieceIndex(v, removable, 3), removable) == v.ToString(), "saved choice round trips");
-        }
     }
 
     static void BrowserSearch()
@@ -2276,8 +2221,6 @@ static class NetTests
         i.Push(At(2, 10), 1050);
         Near(i.Sample(1125).Position.X, 5f, "halfway between snapshots");
         Near(i.Sample(1050).Position.X, 0f, "before first is first");
-        i.DelayMs = 25;
-        Near(i.Sample(1050).Position.X, 5f, "live player smoothing keeps snapshots");
     }
 
     static void HeadingWrap()
@@ -2808,7 +2751,7 @@ static class NetTests
         var rows = new System.Collections.Generic.HashSet<string>();
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\\s*\"(Coop|Visuals|Gameplay|Convenience|Net|Testing)\",\\s*\"(\\w+)\""))
             rows.Add(m.Groups[1].Value + "." + m.Groups[2].Value);
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, @"\bKey\(""(\w+)"""))
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\"(\\w+)\", \"Key: "))
             rows.Add("Keys." + m.Groups[1].Value);
         var fileOnly = new System.Collections.Generic.HashSet<string> { "Coop.Password", "Coop.RunServer", "Coop.ListServer", "Testing.LogsInstall" };
         string section = null; var missing = new System.Collections.Generic.List<string>();
@@ -2874,8 +2817,6 @@ static class NetTests
         var s = b.Sample(1075);
         Near(s.Find(e => e.Id == 1).Position.X, 5, "entity 1 halfway");
         Near(s.Find(e => e.Id == 2).Position.X, 110, "entity 2 halfway");
-        b.DelayMs = 0;
-        Near(b.Sample(1050).Find(e => e.Id == 1).Position.X, 10, "live world smoothing keeps snapshots");
         Check(!b.Push(Snap(2, Ent(1, 99)), 1100), "stale snapshot refused");
     }
 
@@ -4131,65 +4072,6 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
-    }
-
-    static void JoinQuestionBlocker()
-    {
-        var q = new HostWorldQueue();
-        q.Request(WorldMoveKind.Join, "session joined", 1000);
-        Check(!q.Evaluate(WorldBlocker.Question, 1500, out bool changed, out _, out _) && changed, "a join waits for the Y/N answer");
-        Check(WorldBlockerInfo.Slug(WorldBlocker.Question) == "question" && WorldBlockerInfo.Label(WorldBlocker.Question) == "Y/N question",
-            "named question, not saving");
-        Check(q.SubtitleText("Arthur") == "Co-op: answer Y or N first, then you join Arthur's story", "subtitle asks for Y or N");
-        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (answer Y or N first)", "F10 says answer Y or N");
-        Check(!WorldBlockerInfo.IsLongWait(WorldBlocker.Question), "the question has its own 2-minute timeout, no 3-minute stuck log");
-        Check(!q.Evaluate(WorldBlocker.Question, 2000 + HostWorldQueue.StuckWaitMs, out _, out bool stuck, out _) && !stuck, "never logged as stuck");
-        Check(q.Evaluate(WorldBlocker.None, 3000 + HostWorldQueue.StuckWaitMs, out _, out _, out _), "joins once answered");
-        var s = new HostWorldQueue();
-        s.Request(WorldMoveKind.Join, "session joined", 1000);
-        s.Evaluate(WorldBlocker.Saving, 1500, out _, out _, out _);
-        Check(s.StatusText("Arthur") == "host world: joining Arthur's story (waiting for saving)", "a real save still reads saving");
-    }
-
-    static void AuthorityOwnerHold()
-    {
-        const byte host = 1, me = 2;
-        var h = new Authority.OwnerHold();
-        Check(h.Decide(me, host, host, true, 1000) == host, "host in a cutscene: kept");
-        Check(h.Decide(host, host, host, true, 1050) == host, "back in range: host");
-        Check(h.Decide(me, host, host, false, 2000) == host && h.Holding, "one tick away: held");
-        Check(h.Decide(host, host, host, false, 2050) == host && !h.Holding, "the 11 Dec flip-flop never reaches the copies");
-        Check(h.Decide(me, host, host, false, 3000) == host, "away again: waits");
-        Check(h.Decide(me, host, host, false, 3000 + Authority.OwnerHold.SettleMs) == me, "away for SettleMs: our own area");
-        Check(h.Decide(host, me, host, false, 9000) == host, "to the host: at once");
-        Check(h.Decide(me, 0, host, false, 9100) == me, "first pick: as picked");
-        Check(h.Decide(3, 3, host, false, 9200) == 3 && h.Decide(me, 3, host, false, 9300) == me, "another guest's area: no hold");
-    }
-
-    static void CutsceneNextRule()
-    {
-        var queued = new[] { "2-IfMUD2NotComplete", "1-IfMUD2Complete", "NormalStart" };
-        var tried = new System.Collections.Generic.HashSet<string>();
-        System.Func<string, bool> all = n => true;
-        // 11 Dec run 2: "NormalStart" ended here first: on to the first queued list.
-        Check(CutsceneNext.Pick(queued, "NormalStart", tried, all, false, 5.9f) == "2-IfMUD2NotComplete", "first end: the first queued list");
-        tried.Add("NormalStart"); tried.Add("2-IfMUD2NotComplete");   // the list we left and the one we went on to
-        // It ended at 0.0 s (that story has done mudtown2): the next one, not a black screen.
-        Check(CutsceneNext.Pick(queued, "2-IfMUD2NotComplete", tried, all, true, 0.0f) == "1-IfMUD2Complete", "an empty list: the next queued one");
-        // A list that really played ends the scene as before.
-        Check(CutsceneNext.Pick(queued, "2-IfMUD2NotComplete", tried, all, true, 40f) == null, "a list that played: no more switching");
-        // Not loaded yet: skipped; everything tried: nothing.
-        Check(CutsceneNext.Pick(queued, "NormalStart", new System.Collections.Generic.HashSet<string>(), n => n == "1-IfMUD2Complete", false, 5.9f) == "1-IfMUD2Complete", "only loaded lists");
-        tried.Add("1-IfMUD2Complete");
-        Check(CutsceneNext.Pick(queued, "1-IfMUD2Complete", tried, all, true, 0.0f) == null, "every list tried: the black screen");
-    }
-
-    static void CutsceneRecastRule()
-    {
-        Check(CutsceneRecast.Remake(true, 1, 6, 1.2f), "11 Dec: started with ARTHUR only, then 6 parts: made again");
-        Check(!CutsceneRecast.Remake(false, 1, 6, 1.2f), "not started yet: the old making-it-again path");
-        Check(!CutsceneRecast.Remake(true, 6, 6, 1.2f) && !CutsceneRecast.Remake(true, 6, 4, 1.2f), "same or fewer parts: switch the list only");
-        Check(!CutsceneRecast.Remake(true, 1, 6, CutsceneRecast.WithinS + 1f), "late on: switch only, no restart");
     }
 
     static void HostWorldQueueAndEpochs()

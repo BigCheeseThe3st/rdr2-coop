@@ -30,8 +30,8 @@ namespace RDR2Coop.Mod
         public bool Asking => _askedAt >= 0;
         public bool On => LogShare.IsBeta(_version) && _consent == LogShare.Consent.Yes;
 
-        public string MenuLabel => LogShare.Label(_version);
-        public bool Sharing => _consent == LogShare.Consent.Yes;
+        // The co-op menu row (betas only): the same switch as the question, for later.
+        public string MenuLabel => LogShare.Label(_version) + (_consent == LogShare.Consent.Yes ? ": sending to the developer (switch off)" : ": not sent (switch on)");
         public void Toggle() => Answer(_consent == LogShare.Consent.Yes ? LogShare.Consent.No : LogShare.Consent.Yes);
 
         readonly Func<long> _clockMs;
