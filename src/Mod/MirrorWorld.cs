@@ -155,6 +155,7 @@ namespace RDR2Coop.Mod
         static uint _neutralGroup, _hostileGroup;   // the joaat of fixed names: the same for every instance; made on first use, owner or follower
         byte _myId;
 
+        public void SetSmoothing(int delayMs) => _buffer.DelayMs = delayMs;
         public MirrorWorld(int smoothingMs) { _buffer = new WorldBuffer(smoothingMs); }
 
         public void Push(WorldSnapshot w, long at) => _buffer.Push(w, at);

@@ -15,14 +15,14 @@ namespace RDR2Coop.Net
         }
 
         readonly List<Entry> _buffer = new List<Entry>();
-        readonly int _delayMs;
+        public int DelayMs { get; internal set; }
         readonly int _maxExtrapolateMs;
         uint _lastSeq;
         bool _any;
 
         public Interpolator(int delayMs = 70, int maxExtrapolateMs = 250)
         {
-            _delayMs = delayMs;
+            DelayMs = delayMs;
             _maxExtrapolateMs = maxExtrapolateMs;
         }
 
@@ -49,7 +49,7 @@ namespace RDR2Coop.Net
         public PlayerState Sample(long nowMs)
         {
             if (_buffer.Count == 0) throw new InvalidOperationException("no snapshots yet");
-            long t = nowMs - _delayMs;
+            long t = nowMs - DelayMs;
 
             if (t <= _buffer[0].ArrivedMs) return _buffer[0].State;
 

@@ -13,7 +13,7 @@ namespace RDR2Coop.Mod
     sealed class OwnedWorld
     {
         readonly EntityIds _ids = new EntityIds();
-        readonly int _intervalMs;
+        int _intervalMs;
         uint _seq;
         long _lastSendMs;
         int _myHorse, _lastMount;
@@ -39,7 +39,8 @@ namespace RDR2Coop.Mod
         readonly Dictionary<ushort, (byte guest, ushort gid)> _migratedTo = new Dictionary<ushort, (byte, ushort)>();
         ServerLink _link;
 
-        public OwnedWorld(int hz) { _intervalMs = 1000 / Math.Max(1, hz); }
+        public OwnedWorld(int hz) => SetRate(hz);
+        public void SetRate(int hz) { _intervalMs = 1000 / Math.Max(1, hz); }
 
         /// <summary>Bubbles: what our mirrors of other games made (copies, their wagons, stand-in drivers, trains),
         /// set each tick. Never ours to send (it would echo back to its owner), never deleted as a stray copy.</summary>

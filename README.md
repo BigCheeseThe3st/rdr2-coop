@@ -15,7 +15,7 @@ One file: `RDR2-Coop-<version>.zip`. Unpack it anywhere (not in the game folder)
 - **Linux (Steam + Proton):** `python3 setup.py`.
 - Settings can be changed in game afterwards: F10 > Settings.
 The zip also holds the optional server (`server/`) and the unofficial enRage co-op patch. With enRage, install
-the official enRage 0.9.6 (Nexus mod 10967) as its own instructions say: the mod applies the co-op patch itself,
+the official enRage 0.9.7.1 (Nexus mod 10967) as its own instructions say: the mod applies the co-op patch itself,
 in memory, when the game starts. Not made or supported by enRage's author.
 
 You also need ScriptHookRDR2 (https://www.dev-c.com/rdr2/scripthookrdr2/) —

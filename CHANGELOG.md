@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.2 (beta, 13 Dec 2026) - protocol 14
+- **A tidier, easier F10 menu** (from Rahhmi's suggestions): every on/off setting is a clear On/Off switch, settings
+  are grouped under headings, and one help line explains the selected row. The menu reopens on the tab and row you
+  left. Left and Right change a value straight away (switches, characters, outfits, Online parts, numbers), no Enter
+  needed. Network rates and smoothing apply without a restart. Saved settings are unchanged.
+- **The log now shows what the mod costs per frame** (average and worst every 5 minutes, and any single frame over
+  16 ms), so lag reports can be checked.
+- **enRage 0.9.7.1 support** (enRage co-op patch 0.6.0): the co-op link now works with the newest enRage (Systems
+  tab, presets, PDOR support and the rest), with everything the patch did for 0.9.6. Hosts: update enRage to 0.9.7.1
+  from its Nexus page. enRage 0.9.6 still runs, but without the co-op link.
+
 ## 0.9.3-beta.1 (beta, 13 Dec 2026) - protocol 14
 - **Fix: guests can hurt and kill mission enemies.** Many story missions make their people take damage only from
   the player, so a guest's shots, passed to the host's game as the guest's, did nothing there: only the host could

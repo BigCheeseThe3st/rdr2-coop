@@ -103,13 +103,17 @@ namespace RDR2Coop.Mod
             var p = Current;
             if (p == null) return;
             PAD.DISABLE_ALL_CONTROL_ACTIONS(0);
+            if (Ui.MenuKey() is Keys key) OnKey(key);
+            if (Current != p) return;
             int first = Math.Max(0, Math.Min(p._selected - Rows / 2, p._rows.Count - Rows));
             int left = p.SecondsLeft;
-            var lines = new List<(string, Color)> { (p._title + (left > 0 ? $"   (please read: Enter in {left} s)" : "   (Up/Down pick, Enter choose, Esc close)"), Title) };
+            string keys = PAD.IS_USING_KEYBOARD_AND_MOUSE(0) ? "Up/Down move    Enter select    Esc back" : "Up/Down move    A select    B back";
+            var lines = new List<(string, Color)> { (p._title + (left > 0 ? $"   (please read, {left} s)" : ""), Title) };
             for (int i = first; i < Math.Min(p._rows.Count, first + Rows); i++)
-                lines.Add(((i == p._selected ? "> " : "   ") + p._rows[i].label, i == p._selected ? Color.Gold : Color.White));
-            if (p._hint != null) lines.Add((p._hint, Color.LightGray));
-            Ui.Panel(lines);
+                lines.Add((p._rows[i].label, i == p._selected ? Color.White : Color.FromArgb(237, 233, 223)));
+            if (p._hint != null) foreach (string line in Ui.Wrap(p._hint, 64)) lines.Add((line, Color.LightGray));
+            if (left == 0) lines.Add((keys, Color.White));
+            Ui.Panel(lines, selectedLine: 1 + p._selected - first);
         }
 
         // ---- a number or short text from the game's keyboard ----

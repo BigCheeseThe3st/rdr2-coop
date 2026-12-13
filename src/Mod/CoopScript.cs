@@ -148,6 +148,22 @@ namespace RDR2Coop.Mod
             catch (Exception e) { Log("start failed: " + e); _status = "Co-op couldn't start: " + e.Message + " (details in scripts\\RDR2Coop.log)"; }
         }
 
+        (int sendHz, int worldHz) LoadNetwork(Ini ini)
+        {
+            int sendHz = Clamp(ini.Get("Net", "SendHz", 30), 5, 60);
+            int worldHz = Clamp(ini.Get("Net", "WorldHz", 20), 2, 30);
+            _smoothingMs = Clamp(ini.Get("Net", "SmoothingMs", 70), 0, 500);
+            Peds.RetaskEveryMs = Clamp(ini.Get("Net", "RetaskMs", 150), 50, 1000);
+            MirrorWorld.DriveMode = ini.Get("Net", "DriveMode", MirrorWorld.DriveMode);
+            MirrorWorld.VehicleMode = ini.Get("Net", "VehicleMode", MirrorWorld.VehicleMode).ToLowerInvariant();
+            _sendEveryMs = 1000 / sendHz;
+            _owned?.SetRate(worldHz);
+            _mirror?.SetSmoothing(_smoothingMs);
+            foreach (var mirror in _bubbleMirrors.Values) mirror.SetSmoothing(_smoothingMs);
+            foreach (var remote in _remotes.Values) remote.Interp.DelayMs = _smoothingMs;
+            return (sendHz, worldHz);
+        }
+
         void Start()
         {
             // The game runs .NET with SSL 3 and TLS 1.0 only (seen under Proton; Windows without strong
@@ -238,27 +254,28 @@ namespace RDR2Coop.Mod
             _pings.Key = ParseKey(ini.Get("Keys", "Ping", ""), Keys.None);
             _emotes.Key = ParseKey(ini.Get("Keys", "EmoteMenu", ""), Keys.None);
             _browser = new ServerBrowser(listServer, IsOwnServer, () => _builtIn == null, () => _hostPassword,
-                                         () => _link != null && _link.IAmHost ? (_party.IsHosting ? "Mission party: on (switch off)" : "Mission party: off (switch on)") : null,
-                                         () => _party.Toggle(_link), _browserKey != Keys.None ? _browserKey : _statusKey,
                                          () => _updater?.MenuLabel, () => _updater?.Begin(), StopHosting);
+            ServerBrowser.Extras.Add(new MenuExtra(() => _link != null && _link.IAmHost ? "Mission party" : null,
+                () => _party.Toggle(_link), help: () => "Invite your partners along when you start a story mission.", isOn: () => _party.IsHosting));
             _spectate.Key = _teleportKey; ServerBrowser.Extras.Add(new MenuExtra(() => _spectate.MenuLabel, () => _spectate.MenuAct(), help: () => "Watch a partner through their camera while you're down or dead."));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _emotes.MenuLabel(_link), () => _emotes.Open(), help: () => "Wave, tip your hat, point, clap and more. Your partners see it."));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _emotes.MenuLabel(_link), () => _emotes.Open(), help: () => "Wave, tip your hat, point, clap and more. Your partners see it.", keepOpen: true));
             // Not while we're in the host's story as a guest: our own story comes back through this version's leave.
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.SwitchLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.Switch(); }, MenuExtra.More, () => _updater?.SwitchHelp));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true || _updater?.Versions == null || _updater.Versions.Count == 0 ? null : $"Pick a version (you have {BuildInfo.Version})",
+            ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true || _updater?.Versions == null || _updater.Versions.Count == 0 ? null : "Pick a version",
                 () => { if (_hostWorld?.InHostStory != true) PickVersion(); }, MenuExtra.More,
-                () => "Install any version from 0.9.0 on, newer or older: for example to go back to one that worked better for you. It downloads it, checks it's signed by the mod and puts it in place; press Insert after. Your settings stay. Partners on other versions can still join, but newer features need everyone on them."));
+                () => "Install a signed version and keep your settings. Press Insert to load it.", keepOpen: true, value: () => BuildInfo.Version));
             ServerBrowser.Extras.Add(new MenuExtra(() => _hostWorld?.InHostStory == true ? null : _updater?.RcLabel, () => { if (_hostWorld?.InHostStory != true) _updater?.SwitchRc(); }, MenuExtra.More, () => _updater?.RcHelp));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _logs?.MenuLabel, () => _logs?.Toggle(), MenuExtra.More, () => "Sends your co-op logs to the developer so bugs get found and fixed sooner. Addresses and folders are removed first. Enter switches it on or off."));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _logs?.MenuLabel, () => _logs.Toggle(), MenuExtra.More,
+                () => "Share logs with the developer. Addresses and folders are removed first.", isOn: () => _logs.Sharing));
             Contests.Register("race", () => new Race(), Races.Setup, Races.View);
             Contests.Register("hunting", () => new Hunting(), Hunts.Setup, Hunts.View);
             Contests.Register("shooting", () => new Shooting(), Shootings.Setup, Shootings.View);
             Func<byte, int> standIn = id => _remotes.TryGetValue(id, out var sr) && sr.Puppet != null && sr.Puppet.Exists ? sr.Puppet.Handle : 0;   // a partner's stand-in here (0: none), for the duel to aim at
             Contests.Register("duel", () => new Duel(), done => Duels.Setup(done, _link, standIn), (c, now) => Duels.View(c, now, standIn));
             ServerBrowser.Extras.Add(new MenuExtra(() => _pings.MenuLabel(_link), () => _pings.Request(), help: () => "Marks the spot you're looking at, so your partners can see where you mean."));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _gifts.MenuLabel(_link), () => _gifts.MenuAct(_link), help: () => "Give some of your money to a partner, up to $10,000 at a time."));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _gamePoker.MenuLabel(_link), () => _gamePoker.MenuAct(_link), help: () => "Take a card player's seat at the host's poker table: the game deals you in and you play their chips."));
-            ServerBrowser.Extras.Add(new MenuExtra(() => _achievements.MenuLabel(), () => _achievements.MenuOpen(_link, _hostWorld), MenuExtra.PlayTogether, () => _achievements.MenuHelp()));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _gifts.MenuLabel(_link), () => _gifts.MenuAct(_link), help: () => "Give some of your money to a partner, up to $10,000 at a time.", keepOpen: true));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _gamePoker.MenuLabel(_link), () => _gamePoker.MenuAct(_link), help: () => "Play a hand at the host's poker table."));
+            ServerBrowser.Extras.Add(new MenuExtra(() => _achievements.MenuLabel(), () => _achievements.MenuOpen(_link, _hostWorld), MenuExtra.PlayTogether, () => _achievements.MenuHelp(), keepOpen: true));
             if (ini.Get("Games", "HighCard", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase)) Tables.Register("highcard", () => new HighCard());   // the tables' sample game
             Tables.Register("dice", () => new LiarsDice());
             Tables.Register("dominoes", () => new Dominoes());
@@ -267,12 +284,13 @@ namespace RDR2Coop.Mod
             // Session tab: copy our join code to paste to friends (Discord, Steam chat). Only while we host and have one.
             string copied = null;
             ServerBrowser.Extras.Add(new MenuExtra(() => _builtIn?.Code is string jc
-                    ? (copied == jc ? $"Join code copied: {RoomList.ShowCode(jc)}" : $"Copy my join code: {RoomList.ShowCode(jc)}") : null,
+                    ? (copied == jc ? "Join code copied" : "Copy my join code") : null,
                 () => { if (_builtIn?.Code is string jc && CopyText(RoomList.ShowCode(jc))) copied = jc; }, MenuExtra.PlayTogether,
-                () => "Puts your join code on the clipboard: paste it to your friends. They open F10 twice > Session > Direct join and type or paste it.",
-                keepOpen: true));
+                () => "Share this code with friends so they can use Direct join.",
+                keepOpen: true, value: () => _builtIn?.Code is string code ? RoomList.ShowCode(code) : ""));
             SettingsTab.Register(_iniPath, fresh =>   // F10 > Settings: on/off ones now; name and hosting ones at the next join or host
             {
+                LoadNetwork(fresh);
                 Visuals.Load(fresh); Sync.Load(fresh); Extras.Load(fresh); Games.Load(fresh);
                 _name = fresh.Get("Coop", "Name", _name);
                 _roomName = fresh.Get("Coop", "RoomName", _name + "'s game");
@@ -285,10 +303,10 @@ namespace RDR2Coop.Mod
                 if (OnlineWardrobe.Load(fresh)) SelfLook.Redress();
                 ModelFake.Enabled = fresh.Get("Coop", "AppearInMissions", "Yes") != "No";
                 SelfLook.Want(_appearAs);
-            }, () => _link != null && _link.State == LinkState.Connected);
+            }, () => _link != null && _link.State == LinkState.Connected, () => _logs);
             ServerBrowser.Extras.Add(new MenuExtra(() => "Support the mod (ko-fi.com/rdr2_coop)",
                 () => Say("RDR2 Co-op is free and always will be. If you'd like to say thanks: ko-fi.com/rdr2_coop. Thank you!"), MenuExtra.PlayTogether,
-                () => "RDR2 Co-op is free and stays free: tips don't buy features or early access. If it's given you some good nights, you can buy the developer a coffee at ko-fi.com/rdr2_coop."));   // registered last: the Session tab's last row
+                () => "Co-op is free. Tips are optional and do not unlock features."));
             ServerBrowser.Status = () => _link == null ? null
                 : _link.State == LinkState.Connecting ? "Connecting: " + _link.Stage + "..."
                 : _link.State != LinkState.Connected ? "Not connected (" + _link.State + ")"
@@ -313,13 +331,7 @@ namespace RDR2Coop.Mod
             Games.Load(ini);
             TraceOn = ini.Get("Testing", "TraceJoins", "No").StartsWith("y", StringComparison.OrdinalIgnoreCase);
 
-            int sendHz = Clamp(ini.Get("Net", "SendHz", 30), 5, 60);
-            int worldHz = Clamp(ini.Get("Net", "WorldHz", 20), 2, 30);
-            _smoothingMs = Clamp(ini.Get("Net", "SmoothingMs", 70), 0, 500);
-            Peds.RetaskEveryMs = Clamp(ini.Get("Net", "RetaskMs", 150), 50, 1000);
-            MirrorWorld.DriveMode = ini.Get("Net", "DriveMode", MirrorWorld.DriveMode);
-            MirrorWorld.VehicleMode = ini.Get("Net", "VehicleMode", MirrorWorld.VehicleMode).ToLowerInvariant();
-            _sendEveryMs = 1000 / sendHz;
+            var (sendHz, worldHz) = LoadNetwork(ini);
             Log($"settings {iniPath} (exists {File.Exists(iniPath)}): name {name}, server {server}:{port}, " +
                 $"prefer host {preferHost}, send {sendHz} Hz, world {worldHz} Hz, smoothing {_smoothingMs} ms, retask {Peds.RetaskEveryMs} ms");
             if (password.Length == 0 && !runServer) Log("no Password set in RDR2Coop.ini: joining a game by address asks for it (a join code doesn't)");
@@ -764,9 +776,23 @@ namespace RDR2Coop.Mod
         // does nothing at all): log the error, show it, and carry on instead.
         void OnTick(object sender, EventArgs e)
         {
+            long t0 = Stopwatch.GetTimestamp();
             try { _logs?.Tick(_clock.ElapsedMilliseconds); TickBody(); }
             // The loader's abort (the mod closing) goes on to the loader, which stops the script: not an error (30 Oct).
             catch (Exception ex) when (ex.GetType().Name != "ScriptAbortedException") { TickFailed(ex); }
+            finally { NoteCost((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency); }
+        }
+
+        // What the mod costs each frame, so an "input lag" report can be checked in the log (shpeenut, 13 Dec).
+        double _costSum, _costMax; int _costN; long _costFrom, _costSpikeMs = -60000;
+        void NoteCost(double ms)
+        {
+            long now = _clock.ElapsedMilliseconds;
+            _costSum += ms; _costN++; if (ms > _costMax) _costMax = ms;
+            if (ms > 16 && now - _costSpikeMs >= 60000) { _costSpikeMs = now; Log($"frame cost: the mod took {ms:0.0} ms in one frame"); }
+            if (now - _costFrom < 300000) return;
+            if (_costN > 0) Log($"frame cost: {_costSum / _costN:0.00} ms on average, {_costMax:0.0} ms at most, over {_costN} frames");
+            _costFrom = now; _costSum = _costMax = 0; _costN = 0;
         }
 
         string _lastError = "";
@@ -849,7 +875,7 @@ namespace RDR2Coop.Mod
 #endif
             if (_byNameNoteLeft > 0 && meNow != null && meNow.Exists() && now > 15000 && now - _byNameNoteMs > 6000 && (_byNameNoteLeft < 3 || ENTITY.GET_ENTITY_SPEED(meNow.Handle) > 0.5f)) { _byNameNoteMs = now; _byNameNoteLeft--; Say(_byNameNote); }   // the game hides the text while you stand idle after loading: from the first move
             if (PickList.IsOpen) PickList.Tick();
-            if (_browser.IsOpen)
+            else if (_browser.IsOpen)
             {
                 var room = _browser.Tick(_password, out string pw);
                 if (room != null) SwitchTo(room, pw);
@@ -1410,7 +1436,7 @@ namespace RDR2Coop.Mod
                 if (v == BuildInfo.Version) rows.Add((v + what + ": you have this", () => Say($"You already have {pick}.")));
                 else rows.Add((v + what, () => { Say($"Co-op: installing {pick}..."); _updater.InstallVersion(pick); }));
             }
-            PickList.Open("Pick a version", rows, null, "Up/Down to scroll, Enter to install it, Esc to keep yours. Press Insert after it's installed.");
+            PickList.Open("Pick a version", rows, null, "Select a version to install it. Press Insert after installation.", start: vs.IndexOf(BuildInfo.Version));
         }
 
         static unsafe uint WeaponInHand(int ped, int hand = 0)

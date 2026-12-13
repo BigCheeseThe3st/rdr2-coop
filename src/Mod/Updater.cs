@@ -75,8 +75,8 @@ namespace RDR2Coop.Mod
             : _busy ? $"Switching to {_other}..." : IsBeta ? $"Switch to stable {_other} (Enter)" : $"Try the beta {_other} (Enter)";
 
         public string SwitchHelp => IsBeta
-            ? "Goes back to the stable version: downloads it, checks it's signed by the mod, and puts it in place of this beta. Press Insert after. Your settings stay. Everyone in a session needs the same version."
-            : "Tries the newest beta: downloads it, checks it's signed by the mod, and puts it in place. Press Insert after. Your settings stay; the menu offers stable again from the beta. Some beta features also need the beta's own download (the zip).";
+            ? "Return to the signed stable version. Settings stay. Press Insert to load it."
+            : "Try the signed beta. Some features need the full beta download. Press Insert to load it.";
 
         // A line for the screen, once.
         public string TakeNote() { var n = _note; _note = null; return n; }
@@ -186,8 +186,8 @@ namespace RDR2Coop.Mod
             : _busy ? $"Switching to {_rc}..." : IsRc ? $"Switch to stable {_rc} (Enter)" : IsBeta ? $"Switch to the fixes beta {_rc} (Enter)" : $"Try the fixes beta {_rc} (Enter)";
 
         public string RcHelp => IsRc
-            ? "Goes back to the stable version, the same way as an update: signed by the mod, your settings stay. Press Insert after."
-            : "The fixes beta: the stable version plus the next version's small fixes, early, without the beta's big new things. It updates itself to the next stable. Signed by the mod, your settings stay. Press Insert after.";
+            ? "Return to the signed stable version. Settings stay. Press Insert to load it."
+            : "Try upcoming fixes before the next stable release. Press Insert to load it.";
 
         /// <summary>The menu's switch between stable and the fixes beta.</summary>
         public void SwitchRc() => Install(_rc, "switch");

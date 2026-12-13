@@ -279,7 +279,7 @@ namespace RDR2Coop.Mod
         {
             EnsureJournalLoaded();
             if (_pendingStore.Count == 0) return null;
-            return $"Pending ({_pendingStore.Count}): {FormatPendingNames(120)}. Enter opens award or discard (asks Y/N; awards cannot be undone).";
+            return "Review pending achievements before awarding or discarding them. Awards cannot be undone.";
         }
 
         public void MenuOpen(ServerLink link, HostWorld hostWorld)

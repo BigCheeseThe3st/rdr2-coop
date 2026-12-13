@@ -70,6 +70,8 @@ static class NetTests
         Run("entity ids stay stable and are forgotten", EntityIdsStable);
         Run("selector: nearest first, riders bring horses, cap holds", SelectorPicks);
         Run("save search: finds save folders under the roots, keeps to its depth", SaveSearchFinds);
+        Run("menu remembers each tab, selection and scroll through changes and searches", MenuPositions);
+        Run("menu cycles choices, bounds numbers and maps wardrobe pieces", MenuChoices);
         Run("settings: every key in RDR2Coop.ini has a row in F10 > Settings", SettingsCoverIni);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
         Run("world buffer blends positions per entity", WorldBufferBlends);
@@ -234,6 +236,55 @@ static class NetTests
         Check(Upnp.ParseReply("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nLOCATION: file:///etc/passwd\r\n\r\n").location == null, "only http locations");
         Check(Upnp.ParseReply("garbage").location == null, "garbage");
         Check(Upnp.KnownAddress("86.12.34.56") && !Upnp.KnownAddress(null) && !Upnp.KnownAddress("") && !Upnp.KnownAddress("0.0.0.0"), "a usable internet address only");
+    }
+
+    static void MenuPositions()
+    {
+        var settings = new MenuCursor();
+        var character = new MenuCursor();
+        var rows = Enumerable.Range(0, 16).Select(i => new Room { Extra = i, Name = "Setting" }).ToList();
+        Check(settings.Select(rows, 5).Extra == 0, "starts at first row");
+        for (int i = 0; i < 9; i++) settings.Select(rows, 5, 1);
+        settings.Select(rows, 5, -1);
+        Check(settings.Index == 8 && settings.First == 5, "moving inside the window leaves it still");
+        Check(character.Select(rows, 5, -1).Extra == 15 && character.First == 11, "up wraps and scrolls");
+        rows[8] = new Room { Extra = 8, Name = "Changed" };
+        Check(settings.Select(rows, 5).Name == "Changed" && settings.First == 5, "return after an edit");
+        rows.RemoveAt(1);
+        Check(settings.Select(rows, 5).Extra == 8 && settings.Index == 7 && settings.First == 5, "dynamic row hidden above");
+        Check(character.Select(rows, 5, 1).Extra == 0 && character.First == 0, "independent tab wraps forward");
+        rows.RemoveRange(3, rows.Count - 3);
+        Check(settings.Select(rows, 5) == rows[2] && settings.First == 0, "missing selection clamps");
+
+        var games = new MenuCursor();
+        var a = new Room { Name = "Room", Address = "local", Port = 1, Lan = true };
+        var b = new Room { Name = "Room", Address = "local", Port = 2, Lan = true };
+        var rooms = new[] { a, b }.ToList();
+        Check(games.Select(rooms, 1, 1) == b, "different ports");
+        rooms.Clear();
+        Check(games.Select(rooms, 1) == null, "empty while searching");
+        rooms.Add(a);
+        rooms.Add(new Room { Name = b.Name, Address = b.Address, Port = b.Port, Lan = true, Players = 3 });
+        Check(games.Select(rooms, 1).Players == 3 && games.First == 1, "lookup preserves room and scroll");
+        rooms.Reverse();
+        Check(games.Select(rooms, 1).Port == 2 && games.First == 0, "reordered results");
+    }
+
+    static void MenuChoices()
+    {
+        Check(MenuValue.Cycle(0, -1, 3) == 2 && MenuValue.Cycle(2, 1, 3) == 0, "choices wrap both ways");
+        Check(MenuValue.Cycle(0, 1, 1) == 0, "only one outfit");
+        Check(MenuValue.Adjust(5, -1, 5, 60) == 5 && MenuValue.Adjust(60, 1, 5, 60) == 60, "numbers stop at limits");
+        Check(MenuValue.Adjust(30, 1, 5, 60) == 31 && MenuValue.Adjust(30, -1, 5, 60) == 29, "numbers step by one");
+        Check(MenuValue.Fit("short", 5) == "short" && MenuValue.Fit("long path", 7) == "long...", "long values fit");
+        foreach (bool removable in new[] { false, true })
+        {
+            Check(MenuValue.PieceValue(0, removable) == "", "base outfit writes empty");
+            Check(MenuValue.PieceIndex(-1, removable, 3) == 0 && MenuValue.PieceIndex(4, removable, 3) == 0, "missing or stale piece");
+            Check(MenuValue.PieceValue(1, removable) == (removable ? "0" : "1"), "only clothing has None");
+            for (int v = removable ? 0 : 1; v <= 3; v++)
+                Check(MenuValue.PieceValue(MenuValue.PieceIndex(v, removable, 3), removable) == v.ToString(), "saved choice round trips");
+        }
     }
 
     static void BrowserSearch()
@@ -2225,6 +2276,8 @@ static class NetTests
         i.Push(At(2, 10), 1050);
         Near(i.Sample(1125).Position.X, 5f, "halfway between snapshots");
         Near(i.Sample(1050).Position.X, 0f, "before first is first");
+        i.DelayMs = 25;
+        Near(i.Sample(1050).Position.X, 5f, "live player smoothing keeps snapshots");
     }
 
     static void HeadingWrap()
@@ -2755,7 +2808,7 @@ static class NetTests
         var rows = new System.Collections.Generic.HashSet<string>();
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\\s*\"(Coop|Visuals|Gameplay|Convenience|Net|Testing)\",\\s*\"(\\w+)\""))
             rows.Add(m.Groups[1].Value + "." + m.Groups[2].Value);
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, "\\(\"(\\w+)\", \"Key: "))
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(tab, @"\bKey\(""(\w+)"""))
             rows.Add("Keys." + m.Groups[1].Value);
         var fileOnly = new System.Collections.Generic.HashSet<string> { "Coop.Password", "Coop.RunServer", "Coop.ListServer", "Testing.LogsInstall" };
         string section = null; var missing = new System.Collections.Generic.List<string>();
@@ -2821,6 +2874,8 @@ static class NetTests
         var s = b.Sample(1075);
         Near(s.Find(e => e.Id == 1).Position.X, 5, "entity 1 halfway");
         Near(s.Find(e => e.Id == 2).Position.X, 110, "entity 2 halfway");
+        b.DelayMs = 0;
+        Near(b.Sample(1050).Find(e => e.Id == 1).Position.X, 10, "live world smoothing keeps snapshots");
         Check(!b.Push(Snap(2, Ent(1, 99)), 1100), "stale snapshot refused");
     }
 

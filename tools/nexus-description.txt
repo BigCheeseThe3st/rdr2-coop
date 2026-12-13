@@ -93,7 +93,7 @@ Requirements
 - Red Dead Redemption 2 on PC (Steam, Rockstar Games Launcher or Epic), up to date.
 - Windows 10/11, or Linux with Steam and Proton.
 - ScriptHookRDR2 (dev-c.com). Most script-mod users have it already; the installers set it up if not. No ScriptHookRDR2DotNet and no .NET needed: the mod brings its own.
-- For the optional enRage co-op (host only): exactly enRage 0.9.6 from Nexus (mod 10967).
+- For the optional enRage co-op (host only): exactly enRage 0.9.7.1 from Nexus (mod 10967).
 
 Shout outs
 
