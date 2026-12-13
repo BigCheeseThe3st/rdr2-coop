@@ -352,11 +352,12 @@ namespace RDR2Coop.Mod
                     ped = Adopt(e);   // a matching ambient ped of ours: bound, not deleted + spawned
                     if (ped == 0)
                     {
-                        if (!ModelReady(e.Model, now)) return;
+                        if (now < _noRoomUntil || !ModelReady(e.Model, now)) return;
                         CoopScript.Trace($"mirror {e.Id}: spawn {e.Model:X8}");
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {
+                            _noRoomUntil = now + 5000;   // no room for anyone: every copy waits, not one retry per model (JayBird, 13 Dec)
                             if (_retry.Failed(e.Model, now, 5000))
                                 CoopScript.Log($"cannot spawn model {e.Model:X8} right now (the game holds {World.GetAllPeds().Length} people, {_hidden.Count} of ours hidden): trying again in 5 s");
                             return;
@@ -533,6 +534,8 @@ namespace RDR2Coop.Mod
 
         // Busy towns stream dozens of models in at once, often slower than a
         // few frames: keep asking on later ticks and only give up after 15 s.
+        long _noRoomUntil;
+
         bool ModelReady(uint model, long now)
         {
             if (_missingModels.Contains(model) || !_retry.CanTry(model, now)) return false;

@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.4 (beta, 13 Dec 2026) - protocol 14
+**Untested: a crash fix found in the logs, not yet tried in a real session.**
+- **Fix (untested): crashes while showing the host's world to a guest.** Most of the game crashes left in 0.9.2 and
+  the 0.9.3 betas happened while the mod was creating a copy of one of the host's people or animals. The mod let go
+  of the person's model the moment the person was created, then gave them an outfit: the game could already have
+  unloaded what the outfit needed. The model is now kept until the person is fully set up, the way the game's own
+  scripts do it. When the game has no room left for more people, the mod now waits 5 s before trying any copy again,
+  instead of retrying every model on its own. The log records each step of making a copy, so any crash left there
+  shows exactly where.
+- Stable 0.9.2's other main crash (the game closing when the mod stopped while you used "Appear as") was already
+  fixed in 0.9.3-beta.1.
+
 ## 0.9.3-beta.3 (beta, 13 Dec 2026) - protocol 14
 - **Online characters now act in story cutscenes.** With "Appear as" set to an Online character (or any other
   model), you used to stand still while the cutscene played around you: the mission gives the player their part only
