@@ -16,13 +16,14 @@ namespace RDR2Coop.Mod
 
         // Model streaming is asynchronous; ask and check, giving up after a
         // short wait so a bad model can't hang the game tick.
-        public static bool Load(uint model)
+        // wait false: no Script.Yield, which throws when the mod is stopping (Insert/unload): only an already-loaded model works.
+        public static bool Load(uint model, bool wait = true)
         {
             if (model == 0 || !new Model(model).IsInCdImage) return false;
             if (!STREAMING.IS_MODEL_A_PED(model) && !STREAMING.IS_MODEL_A_VEHICLE(model)) return false;   // no props from the wire
             if (STREAMING.HAS_MODEL_LOADED(model)) return true;
             STREAMING.REQUEST_MODEL(model, false);
-            for (int i = 0; i < 20 && !STREAMING.HAS_MODEL_LOADED(model); i++) Script.Yield();
+            for (int i = 0; wait && i < 20 && !STREAMING.HAS_MODEL_LOADED(model); i++) Script.Yield();
             return STREAMING.HAS_MODEL_LOADED(model);
         }
 

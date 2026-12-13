@@ -536,7 +536,31 @@ namespace RDR2Coop.Mod
                 if (hostile) inflictor = me;
             }
             HitWeapons[ped] = hit.Weapon;   // enRage's damage event has no weapon for script damage
+            int before = ENTITY.GET_ENTITY_HEALTH(ped);
             PED.APPLY_DAMAGE_TO_PED(ped, damage, 0, hit.Bone, inflictor);
+            // Missions often make their people "only damaged by the player": a hit from the guest's stand-in then does
+            // nothing, and only the host can hurt them (12 Dec: ~900 such hits in logs, Villain's report). Apply it as ours.
+            if (inflictor != me && !ENTITY.IS_ENTITY_DEAD(ped) && ENTITY.GET_ENTITY_HEALTH(ped) >= before)
+            {
+                PED.APPLY_DAMAGE_TO_PED(ped, damage, 0, hit.Bone, me);
+                LogHitOutcome(ped, "did nothing from the guest's stand-in: applied as ours");
+            }
+            // The guest killed its copy outright: the real one dies too, even if the damage didn't take.
+            if (hit.Damage == Hit.Kill && !ENTITY.IS_ENTITY_DEAD(ped))
+            {
+                ENTITY.SET_ENTITY_HEALTH(ped, 0, me);
+                LogHitOutcome(ped, ENTITY.IS_ENTITY_DEAD(ped) ? "a guest's kill didn't take: health set to 0" : "a guest's kill didn't take, even at health 0 (can't be hurt here?)");
+            }
+            else if (!ENTITY.IS_ENTITY_DEAD(ped) && ENTITY.GET_ENTITY_HEALTH(ped) >= before)
+                LogHitOutcome(ped, $"a guest's hit did nothing (health {before}; can't be hurt here?)");
+        }
+
+        // Once per NPC and outcome: why a guest's hit did (or didn't) land, for the logs.
+        readonly HashSet<(int, string)> _hitOutcomes = new HashSet<(int, string)>();
+        void LogHitOutcome(int ped, string what)
+        {
+            if (_hitOutcomes.Count > 512) _hitOutcomes.Clear();
+            if (_hitOutcomes.Add((ped, what))) CoopScript.Log($"guest hit on {ENTITY.GET_ENTITY_MODEL(ped):X8}: {what}");
         }
 
         // Hurting a story mission's ally (or an ally's horse) fails the mission for everyone, so a guest's hits on

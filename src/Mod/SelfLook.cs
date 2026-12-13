@@ -122,13 +122,17 @@ namespace RDR2Coop.Mod
             string hold = faked || (_on == 0 && ModelFake.Enabled && ModelFake.Available) ? null
                         : MissionProbe.StoryMission ? "a story mission" : MissionProbe.InMissionScene ? "a story cutscene" : null;
             uint target = hold != null || _want == _failed ? 0 : _want;
+            // "Appear as" our own model: nothing to wear. Swapping to a fresh copy of ourselves still gave a new player ped
+            // at every cutscene, and the host fell through the world (13 Dec ticket, Arthur as Arthur).
+            if (target != 0 && target == (_on != 0 ? _own : ENTITY.GET_ENTITY_MODEL(me))) target = 0;
             if (target == _on) return;
             if (_on != 0) Back(hold ?? (_want == 0 ? "picked our own character" : "another model picked"));
             if (target != 0) Wear(target, PLAYER.PLAYER_PED_ID(), now);
         }
 
         /// <summary>The mod is stopping: never leave the player as someone else.</summary>
-        public static void Stop() { if (_on != 0) Back("the mod stopped"); }
+        // No waiting here: Script.Wait outside the main loop threw and skipped the rest of the mod's clean-up (12 Dec logs).
+        public static void Stop() { if (_on != 0) Back("the mod stopped", false); }
 
         static void Wear(uint model, int me, long now)
         {
@@ -171,7 +175,7 @@ namespace RDR2Coop.Mod
             else if (_holdWas >= 0) { *p = _holdWas; _holdWas = -1; }
         }
 
-        static void Back(string why)
+        static void Back(string why, bool wait = true)
         {
             uint was = _on;
             _on = 0;
@@ -179,7 +183,7 @@ namespace RDR2Coop.Mod
             HoldModel(false);
             UnsetStory();
             if (was != 0) STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(was);
-            if (_own == 0 || !Peds.Load(_own)) { CoopScript.Log($"appear as: couldn't load our own model {_own:X8} back ({why})"); return; }
+            if (_own == 0 || !Peds.Load(_own, wait)) { CoopScript.Log($"appear as: couldn't load our own model {_own:X8} back ({why})"); return; }
             PLAYER.SET_PLAYER_MODEL(PLAYER.PLAYER_ID(), _own, false);
             STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(_own);
             int ped = PLAYER.PLAYER_PED_ID();

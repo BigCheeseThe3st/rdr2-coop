@@ -18,6 +18,7 @@ static class NetTests
         Run("TURN: 401 then signed allocate, permission, host found, channel, data both ways", TurnExchange);
         Run("network errors say the inner reason", NetErrorWords);
         Run("host world queue, blockers, settle gate, restart detection and world epochs", HostWorldQueueAndEpochs);
+        Run("join question: the Y/N checkpoint question is its own blocker, named in the log, subtitle and F10", JoinQuestionBlocker);
         Run("story pull: Chapter 1 join permission, SetSpawn preserving upper bits, HoldParty and NeedsPlacing", StoryPullRules);
         Run("mission IPL sync: known Ch.1 table, wire format/parse, diff calculation", MissionIplSync);
         Run("ch1->ch2 story pull: chapter detection, Horseshoe bounds and post-leave auto-restart rules", Chapter1ToChapter2Tests);
@@ -85,6 +86,9 @@ static class NetTests
         Run("vehicle selector: players' first, then carriers, then nearest", VehicleSelectorOrder);
         Run("world buffer blends vehicles incl. rotation", WorldBufferVehicles);
         Run("authority: alone, host first, lowest id, hysteresis", AuthorityBasics);
+        Run("authority: the host stays our area owner through its cutscene and a one-tick jump (11 Dec flip-flop)", AuthorityOwnerHold);
+        Run("cutscene: a list with more parts after we started remakes the scene, early on only", CutsceneRecastRule);
+        Run("cutscene: a follow-on list that plays nothing here gives the next queued one its turn", CutsceneNextRule);
         Run("authority: chains end on the real owner, never loop", AuthorityChains);
         Run("authority: a paused (silent) player never owns; a chain ending on one gives you your own area", AuthorityAway);
         Run("stalled tick: positions, snapshots, challenges and hits on us dropped; NPC hits, actions and session packets kept", StalledFilter);
@@ -4072,6 +4076,65 @@ static class NetTests
         var w = RoomList.Why(e);
         Check(w.Contains("HandshakeFailure") && !w.Contains("see inner exception") && w.Contains("antivirus"), w);
         Check(RoomList.Why(new Exception("timed out")) == "timed out", "plain ones as they are");
+    }
+
+    static void JoinQuestionBlocker()
+    {
+        var q = new HostWorldQueue();
+        q.Request(WorldMoveKind.Join, "session joined", 1000);
+        Check(!q.Evaluate(WorldBlocker.Question, 1500, out bool changed, out _, out _) && changed, "a join waits for the Y/N answer");
+        Check(WorldBlockerInfo.Slug(WorldBlocker.Question) == "question" && WorldBlockerInfo.Label(WorldBlocker.Question) == "Y/N question",
+            "named question, not saving");
+        Check(q.SubtitleText("Arthur") == "Co-op: answer Y or N first, then you join Arthur's story", "subtitle asks for Y or N");
+        Check(q.StatusText("Arthur") == "host world: joining Arthur's story (answer Y or N first)", "F10 says answer Y or N");
+        Check(!WorldBlockerInfo.IsLongWait(WorldBlocker.Question), "the question has its own 2-minute timeout, no 3-minute stuck log");
+        Check(!q.Evaluate(WorldBlocker.Question, 2000 + HostWorldQueue.StuckWaitMs, out _, out bool stuck, out _) && !stuck, "never logged as stuck");
+        Check(q.Evaluate(WorldBlocker.None, 3000 + HostWorldQueue.StuckWaitMs, out _, out _, out _), "joins once answered");
+        var s = new HostWorldQueue();
+        s.Request(WorldMoveKind.Join, "session joined", 1000);
+        s.Evaluate(WorldBlocker.Saving, 1500, out _, out _, out _);
+        Check(s.StatusText("Arthur") == "host world: joining Arthur's story (waiting for saving)", "a real save still reads saving");
+    }
+
+    static void AuthorityOwnerHold()
+    {
+        const byte host = 1, me = 2;
+        var h = new Authority.OwnerHold();
+        Check(h.Decide(me, host, host, true, 1000) == host, "host in a cutscene: kept");
+        Check(h.Decide(host, host, host, true, 1050) == host, "back in range: host");
+        Check(h.Decide(me, host, host, false, 2000) == host && h.Holding, "one tick away: held");
+        Check(h.Decide(host, host, host, false, 2050) == host && !h.Holding, "the 11 Dec flip-flop never reaches the copies");
+        Check(h.Decide(me, host, host, false, 3000) == host, "away again: waits");
+        Check(h.Decide(me, host, host, false, 3000 + Authority.OwnerHold.SettleMs) == me, "away for SettleMs: our own area");
+        Check(h.Decide(host, me, host, false, 9000) == host, "to the host: at once");
+        Check(h.Decide(me, 0, host, false, 9100) == me, "first pick: as picked");
+        Check(h.Decide(3, 3, host, false, 9200) == 3 && h.Decide(me, 3, host, false, 9300) == me, "another guest's area: no hold");
+    }
+
+    static void CutsceneNextRule()
+    {
+        var queued = new[] { "2-IfMUD2NotComplete", "1-IfMUD2Complete", "NormalStart" };
+        var tried = new System.Collections.Generic.HashSet<string>();
+        System.Func<string, bool> all = n => true;
+        // 11 Dec run 2: "NormalStart" ended here first: on to the first queued list.
+        Check(CutsceneNext.Pick(queued, "NormalStart", tried, all, false, 5.9f) == "2-IfMUD2NotComplete", "first end: the first queued list");
+        tried.Add("NormalStart"); tried.Add("2-IfMUD2NotComplete");   // the list we left and the one we went on to
+        // It ended at 0.0 s (that story has done mudtown2): the next one, not a black screen.
+        Check(CutsceneNext.Pick(queued, "2-IfMUD2NotComplete", tried, all, true, 0.0f) == "1-IfMUD2Complete", "an empty list: the next queued one");
+        // A list that really played ends the scene as before.
+        Check(CutsceneNext.Pick(queued, "2-IfMUD2NotComplete", tried, all, true, 40f) == null, "a list that played: no more switching");
+        // Not loaded yet: skipped; everything tried: nothing.
+        Check(CutsceneNext.Pick(queued, "NormalStart", new System.Collections.Generic.HashSet<string>(), n => n == "1-IfMUD2Complete", false, 5.9f) == "1-IfMUD2Complete", "only loaded lists");
+        tried.Add("1-IfMUD2Complete");
+        Check(CutsceneNext.Pick(queued, "1-IfMUD2Complete", tried, all, true, 0.0f) == null, "every list tried: the black screen");
+    }
+
+    static void CutsceneRecastRule()
+    {
+        Check(CutsceneRecast.Remake(true, 1, 6, 1.2f), "11 Dec: started with ARTHUR only, then 6 parts: made again");
+        Check(!CutsceneRecast.Remake(false, 1, 6, 1.2f), "not started yet: the old making-it-again path");
+        Check(!CutsceneRecast.Remake(true, 6, 6, 1.2f) && !CutsceneRecast.Remake(true, 6, 4, 1.2f), "same or fewer parts: switch the list only");
+        Check(!CutsceneRecast.Remake(true, 1, 6, CutsceneRecast.WithinS + 1f), "late on: switch only, no restart");
     }
 
     static void HostWorldQueueAndEpochs()

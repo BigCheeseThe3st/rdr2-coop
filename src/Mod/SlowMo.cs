@@ -159,7 +159,7 @@ namespace RDR2Coop.Mod
             else _detect.Reset();
             if (mine < 1f && (_sent >= 1f || now - _sentAt >= SlowMoShare.ResendMs || System.Math.Abs(mine - _sent) > 0.05f))
             {
-                if (_sent >= 1f) Log($"ours started, x{mine:0.00}{(deadEye ? " (Dead Eye)" : "")}, sent to everyone");
+                if (_sent >= 1f) Log($"ours started, x{mine:0.00} ({Cause(deadEye)}), sent to everyone");
                 link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, SlowMoShare.Format(mine));
                 _sent = mine; _sentAt = now;
             }
@@ -263,5 +263,17 @@ namespace RDR2Coop.Mod
                 _applied = 1f;
             }
         }
+
+        // Why ours slowed down, for the log (9 Dec 2026: the slow motion players saw came from the weapon wheel, Tab,
+        // but the log only ever named Dead Eye). Held keys are read on this frame only: a quick tap may say "other".
+        static string Cause(bool deadEye)
+        {
+            if (deadEye) return "Dead Eye";
+            if (Held(0xAC4BD4F1)) return "weapon wheel";
+            if (Held(0x4CC0E2FE)) return "satchel";
+            return "other: a menu, an ability or the game's own";
+        }
+
+        static bool Held(uint input) => PAD.IS_CONTROL_PRESSED(0, input) || PAD.IS_DISABLED_CONTROL_PRESSED(0, input);   // INPUT_OPEN_WHEEL_MENU, INPUT_OPEN_SATCHEL_MENU
     }
 }

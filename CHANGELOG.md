@@ -3,6 +3,48 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.1 (beta, 13 Dec 2026) - protocol 14
+- **Fix: guests can hurt and kill mission enemies.** Many story missions make their people take damage only from
+  the player, so a guest's shots, passed to the host's game as the guest's, did nothing there: only the host could
+  kill them. Now a guest hit that does nothing is applied as the host's, and a guest's finishing blow always kills.
+  The log says when this happens ("guest hit on ...").
+- **Fix: in-game updates now update the loader too.** Updating from the F10 menu only replaced the mod's dll, so the
+  loader's features (Online characters' clothes without an unlocker, the model fake that keeps story missions working
+  while you appear as someone else) never reached players who updated in game. Now an update also replaces
+  RDR2Coop.asi when it changed, and a mod that finds an older loader at start fetches its own once. Either way the
+  game asks for one restart.
+- **Fix: falling through the world with "Appear as" set to your own character.** Picking yourself (e.g. Arthur as
+  Arthur) still swapped your body for a fresh copy, again at every cutscene; the host fell through the world in
+  missions. Picking your own character now changes nothing.
+- **Possible fix: train doors.** A guest's copy of a train kept the game's default door locks, so mission trains
+  (the train robbery) stayed shut for everyone but the host. Guests' train copies are now unlocked. Untested.
+- **From grosterr (#134-#137, each tested by him with two players):**
+  - **Fewer jumping copies in cutscenes:** a guest's area owner no longer flips between players several times a
+    minute while the host is in a cutscene or a fade (each flip removed and spawned again every copy). A change away
+    from the host must last 3 s.
+  - **Cutscenes:** guests get every part of an intro cutscene when the host's list changes a second in, and an
+    empty follow-on list no longer leaves a black screen.
+  - **Join question:** the "bring back your money, horse and items? Y/N" question that held a join is now a panel
+    on screen with a countdown, and F10 says "answer Y or N first".
+  - **Story talk anywhere** ([Gameplay] StoryTalkAnywhere, off by default): hear the story's conversations wherever
+    you are in the party.
+  - The log says what caused slow motion (weapon wheel, satchel, Dead Eye).
+- **Simpler installers:** they ask only your name and whether you'll host (join codes carry the address and
+  password). A player who isn't hosting and has no address set is told how to host or join, instead of the game
+  trying to connect to itself.
+- Guides updated for join codes (README, player guide, Windows readme).
+- **Fix: the F10 menu stopped working after a join address that couldn't be found.** Typing a name or a mistyped
+  address in Direct join said "couldn't find ..." and then "Co-op error: NullReferenceException", and F10 did
+  nothing until Insert or a restart. Now you stay "not in a game" with the menu working, as after "Stop hosting".
+  The same goes for the new installers' "no address set" start, which would otherwise have left the menu off.
+- **Fix: Insert (or the game closing) while appearing as another character** threw "Illegal call to Script.Wait()
+  outside main loop" and skipped the rest of the mod's clean-up (partners' stand-ins, copies, doors, the mission
+  party). The clean-up now runs; you go back to your own character if the game still has its model loaded, and
+  the log says so if it doesn't.
+- **Windows setup unpacked into the game folder** used to act as the uninstaller ("Remove RDR2 Co-op from your
+  game? Press Enter"). It now says to unpack the zip somewhere else and run it from there, and changes nothing.
+  Only the "RDR2Coop Uninstall.exe" copy in the game folder removes the mod.
+
 ## 0.9.2 (stable, 12 Dec 2026) - protocol 14
 Stable: everything from 0.9.1-beta.36 to beta.39 below, plus:
 - **Character tab in F10:** "Appear as", the outfit, and every part of an Online character (hair, beard, hat, shirt,

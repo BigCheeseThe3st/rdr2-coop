@@ -57,6 +57,7 @@ namespace RDR2Coop.Mod
             Law = On(ini, "Law"); Doors = On(ini, "Doors"); Trains = On(ini, "Trains"); MiniGames = On(ini, "MiniGames");
             Cutscenes.On = On(ini, "Cutscenes");
             MissionDialogue = On(ini, "MissionDialogue");
+            Mod.MissionDialogue.TalkAnywhere = ini.Get("Gameplay", "StoryTalkAnywhere", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for
             HostWorld.On = On(ini, "HostWorld");
             HostWorld.Pull = On(ini, "StoryPull");
             HostWorld.SaveFolderSetting = ini.Get("Gameplay", "SaveFolder", "").Trim().Trim('"');
