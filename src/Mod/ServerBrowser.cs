@@ -395,6 +395,7 @@ namespace RDR2Coop.Mod
             var rows = Shown();
             Room selected = Cursor.Select(rows, Rows);
             bool preview = Tab == MenuExtra.Character;
+            if (preview) CharacterCam.Want(selected?.Name);
             float x = preview ? 58f : X0 + Pad, w = preview ? 504f : W - 2 * Pad;
             float height = preview ? Math.Min(H, 252f + rows.Count * RowH) : H;
             Panel(x - Pad, w + 2 * Pad, height);

@@ -880,6 +880,7 @@ namespace RDR2Coop.Mod
                 var room = _browser.Tick(_password, out string pw);
                 if (room != null) SwitchTo(room, pw);
             }
+            CharacterCam.Tick();
             _chat.Tick(_link, now);
             PokerWatch.Tick(now);
             _cutsceneTest.Tick(now);
@@ -1577,6 +1578,7 @@ namespace RDR2Coop.Mod
             _party?.Leave();   // never leave us faded, frozen or without control
             _contests.Clear(_link);   // the contest we host is called off; its blips and markers go
             _spectate.Stop();   // the game's own camera back
+            CharacterCam.Stop();
             _pings.Clear(); _gifts.Clear();   // gifts nobody answered come back
             _emotes.Clear();
             _modTables.Clear(_link);   // we get up; the table we host closes

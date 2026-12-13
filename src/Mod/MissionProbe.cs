@@ -178,6 +178,7 @@ namespace RDR2Coop.Mod
         void ReadStage()
         {
             int scene = TestScene != 0 ? TestScene : GInt(SceneHandle);
+            if (TestScene == 0) SelfLook.SceneTick(scene);
             InMissionScene = scene != 0 && ANIMSCENE.DOES_ANIM_SCENE_EXIST(scene) && ANIMSCENE.IS_ANIM_SCENE_RUNNING(scene, false);
             Scene = scene;
             string label = !InMissionScene ? null : TestScene != 0 ? TestLabel : GlobalText(SceneLabelGlobal, 24);
@@ -187,13 +188,30 @@ namespace RDR2Coop.Mod
                 CoopScript.Log(label != null ? $"story cutscene playing: {label}" : $"story cutscene over: {_lastScene}");
                 CoopScript.StartTrace();   // missions start and end around cutscenes: trace those moments too
                 _lastScene = label;
+                _sceneSeenMs = label != null ? Environment.TickCount : 0;
             }
+            if (_sceneSeenMs != 0 && Environment.TickCount - _sceneSeenMs > 3000) { _sceneSeenMs = 0; LogOwnPart(scene, label); }
             int checkpoint = GInt(StageInfo + 9);
             if (checkpoint != _lastCheckpoint && checkpoint >= -1 && checkpoint < 64)
             {
                 CoopScript.Log($"mission stage: record {GInt(StageInfo + 8)}, checkpoint {checkpoint}, next {GInt(StageInfo + 10)}");
                 _lastCheckpoint = checkpoint;
             }
+        }
+
+        int _sceneSeenMs;
+
+        // What the cutscene engine did with us, 3 s in: an Online character stood still in story cutscenes (13 Dec).
+        static void LogOwnPart(int scene, string label)
+        {
+            if (!ANIMSCENE.DOES_ANIM_SCENE_EXIST(scene)) return;
+            int me = PLAYER.PLAYER_PED_ID();
+            string part = null;
+            foreach (var n in new[] { "ARTHUR", "player_zero", "JOHN", "player_three" })
+                if (ANIMSCENE._GET_ANIM_SCENE_PED(scene, n, false) == me) { part = n; break; }
+            bool inIt = part == null ? false : ANIMSCENE._HAS_ENTITY_ENTERED_ANIM_SCENE(scene, part);
+            CoopScript.Log($"cutscene {label}: we're {(part ?? "no part")} (model {ENTITY.GET_ENTITY_MODEL(me):X8}), entered {inIt}, " +
+                           $"playing it {ANIMSCENE.IS_ENTITY_PLAYING_ANIM_SCENE(me, scene)}");
         }
 
         // Log-only for now: the mission's interaction prompts (talk, loot...)

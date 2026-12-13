@@ -3,6 +3,18 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.3 (beta, 13 Dec 2026) - protocol 14
+- **Online characters now act in story cutscenes.** With "Appear as" set to an Online character (or any other
+  model), you used to stand still while the cutscene played around you: the mission gives the player their part only
+  after the scene has loaded, and the game then turns down a body that isn't Arthur's (or John's). The mod now gives
+  you the part as soon as the scene is made, which the game accepts, so your character plays Arthur's part. The scene
+  puts Arthur's beard and hair on whoever plays him, so your character is dressed again once the scene starts and
+  again when it ends.
+- **The Character tab's camera follows what you're changing**, like Online's creator: it moves in front of you and
+  frames your head (hat, hair, glasses...), upper body (shirt, vest, coats...), legs (trousers, belts, chaps...),
+  feet (boots, spats) or your whole character (Appear as, outfit), gliding as you move through the rows and staying
+  on the part while its preview list is open. The game's own camera comes back when you leave the tab.
+
 ## 0.9.3-beta.2 (beta, 13 Dec 2026) - protocol 14
 - **A tidier, easier F10 menu** (from Rahhmi's suggestions): every on/off setting is a clear On/Off switch, settings
   are grouped under headings, and one help line explains the selected row. The menu reopens on the tab and row you

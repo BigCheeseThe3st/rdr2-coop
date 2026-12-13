@@ -157,6 +157,7 @@ namespace RDR2Coop.Mod
                     Wear(ped, c, female, int.Parse(MenuValue.PieceValue(i, c.CanRemove)));
                     PED._UPDATE_PED_VARIATION(ped, false, true, true, true, false);
                 }, start: Index(c, female));
+            CharacterCam.Hold(c.Label);
         }
     }
 }

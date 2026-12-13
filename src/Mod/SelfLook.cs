@@ -130,6 +130,43 @@ namespace RDR2Coop.Mod
             if (target != 0) Wear(target, PLAYER.PLAYER_PED_ID(), now);
         }
 
+        // Story cutscenes while we wear another model (13 Dec): the mission gives the player its part only after the scene
+        // has loaded, and the engine then turns down a body that isn't the story character's. Given the part as soon as the
+        // scene exists (before it loads), the engine takes us and we play it. The scene puts the story character's beard
+        // and hair on whoever plays the part, so we dress again when it ends.
+        static int _scene, _sceneRunMs;
+        public static void SceneTick(int scene)
+        {
+            if (_on == 0) { _scene = 0; return; }
+            if (_scene != 0 && (scene != _scene || !ANIMSCENE.DOES_ANIM_SCENE_EXIST(_scene)))
+            {
+                _scene = 0;
+                Redress();
+                CoopScript.Log("appear as: story cutscene over: dressed again");
+            }
+            if (scene != 0 && scene != _scene && ANIMSCENE.DOES_ANIM_SCENE_EXIST(scene))
+            {
+                _scene = scene;
+                int me = PLAYER.PLAYER_PED_ID();
+                bool john = RealStoryModel == MISC.GET_HASH_KEY("player_three");
+                var given = new System.Collections.Generic.List<string>();
+                foreach (var n in john ? new[] { "John", "player_three" } : new[] { "Arthur", "player_zero" })
+                {
+                    if (ANIMSCENE._GET_ANIM_SCENE_PED(scene, n, false) > 0) continue;   // the scene already has someone there
+                    ANIMSCENE.SET_ANIM_SCENE_ENTITY(scene, n, me, 0);
+                    given.Add(n);
+                }
+                CoopScript.Log($"appear as: story cutscene {scene}: gave ourselves the part{(given.Count > 0 ? " " + string.Join("/", given) : ": already ours")}");
+                _sceneRunMs = 0;
+            }
+            // The scene puts the story character's beard and hair on us when it starts: dress again 1 s into it, once.
+            if (_scene != 0 && _sceneRunMs >= 0 && ANIMSCENE.IS_ANIM_SCENE_RUNNING(_scene, false))
+            {
+                if (_sceneRunMs == 0) _sceneRunMs = System.Environment.TickCount;
+                else if (System.Environment.TickCount - _sceneRunMs > 1000) { _sceneRunMs = -1; Redress(); CoopScript.Log("appear as: story cutscene running: dressed again"); }
+            }
+        }
+
         /// <summary>The mod is stopping: never leave the player as someone else.</summary>
         // No waiting here: Script.Wait outside the main loop threw and skipped the rest of the mod's clean-up (12 Dec logs).
         public static void Stop() { if (_on != 0) Back("the mod stopped", false); }
