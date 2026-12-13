@@ -18,8 +18,8 @@ INSTALL (Windows and Linux, 5 minutes)
      it isn't there).
   3. Had the mod before? Delete scripts\RDR2Coop.dll (keep RDR2Coop.ini: your
      settings are in it). Only one copy of the mod may be installed.
-  4. Edit scripts/RDR2Coop.ini: Name, Port, Password, and (see below) either
-     RunServer=Yes + PreferHost=Yes (the host) or Server= (everyone else).
+  4. Edit scripts/RDR2Coop.ini: Name=, and for the host RunServer=Yes and
+     PreferHost=Yes. Friends set nothing else: they join with a code (below).
   5. Linux only (Steam + Proton):
      Steam > Red Dead Redemption 2 > Properties:
        Launch options:  WINEDLLOVERRIDES="dinput8=n,b" %command%
@@ -29,40 +29,22 @@ INSTALL (Windows and Linux, 5 minutes)
   RDR2CoopSetup.exe; Linux: python3 setup.py).
 
 PLAYING TOGETHER
-  The host's game runs the server; nobody needs anything else.
-  Host, in scripts/RDR2Coop.ini:
-       RunServer=Yes
-       PreferHost=Yes
-       Password=pick-a-password      (tell your friends)
-     When the game starts, the mod asks your router to open UDP port 27460
-     (UPnP) and shows the address to give your friends (F10 shows it again).
-     If it says your router didn't answer, friends can still join: since
-     beta 8.10 the mod connects them through your router by itself (no port
-     forwarding), or through a relay when routers can't be connected. The
-     host and friends all need beta 8.10 or later for that.
-     Windows: the first time, Windows asks whether RDR2 may use the network;
-     the box can hide behind the game, so alt-tab and click Allow (tick
-     Public too). The Windows installer sets this up for you.
-  Friends: press F10 twice in game to open the co-op menu. It shows co-op
-     games on your home network, and games whose host set Public=Yes online.
-     Pick one with the arrow keys (F searches the list by name), press Enter
-     and type its password. The choice is saved, so next time you join it
-     straight away.
-     Or by hand, in scripts/RDR2Coop.ini:
-       Server=the address the host gives you
-       Password=the host's password
-     On the same home network, use the host PC's local address (192.168...).
-  Listing your game online (host): Public=Yes (the installers ask), and
-     RoomName= for its name. Anyone can then see it and your internet address
-     in the browser; they still need your password to join. It drops off a
-     few minutes after your game closes.
+  The host's game runs the server; nobody needs anything else. No IP address,
+  no port forwarding and no password to type: friends join with a join code.
+  Host: start the game and load a story save (the installer, or RunServer=Yes
+     in scripts/RDR2Coop.ini, makes you the host). Press F10 twice, Session tab,
+     and pick "Copy my join code". Send the code (like K7QX-2MRT-9PLA-B3CD) to
+     your friends in Discord, Steam chat or anywhere. The same code works as
+     long as your internet address stays the same.
+     Windows: the first time, Windows may ask whether RDR2 may use the network;
+     the box can hide behind the game, so alt-tab and click Allow. The Windows
+     installer sets this up for you.
+  Friends: copy the code, start the game, load a story save, press F10 twice,
+     Session tab, and pick "Join with the code I copied". Or pick Direct join
+     and type the code. Everyone needs version 0.9.2 or newer.
+  On the same home network you can also pick the host's game in F10 > Games.
+     Online games show there too, for show only: join them with their code.
   If the host's game closes, the session ends for everyone until it's back.
-  Nobody can host (the router won't open the port)? Start a free dedicated
-     server from the Discord (see HELP below): in #find-a-partner, open
-     "Dedicated servers (start one here)", press Start a dedicated server and
-     pick a name and a password. Within a minute it's in the co-op menu
-     (F10 twice) as "name (dedicated)". Up to 15 run at once, one per person;
-     it stops after 30 minutes empty, after 12 hours, or when you press Stop.
 
 RUNNING A SEPARATE SERVER (optional: always on, e.g. a Raspberry Pi or VPS)
   1. Unpack the "Server" download anywhere and install Python 3 (python.org;
@@ -99,8 +81,12 @@ IN GAME
   Guests see where the host's story missions start: yellow markers named
   "<host>'s mission". In a mission party, get to one first and the host can
   press Y to join you there.
-  F10 twice opens the co-op menu: the mission party switch (host), host
-  your own game again after joining someone else's, and the server browser.
+  F10 twice opens the co-op menu. Session: copy your join code, join with a
+  code, host, the mission party switch (host). Character: appear as another
+  character, their outfits, or an Online man or woman you dress piece by piece
+  (pick one, restart the game once, then change hair, clothes and more).
+  Games: games on your network, and online ones for show. Settings: every
+  setting. More: updates and the version picker.
   When a newer version is out, the mod says so (it checks at the start and
   every 30 minutes while you play) and the menu offers "Update to x": it
   installs only releases signed by the mod (press Insert to load it).

@@ -20,7 +20,7 @@
 set -e
 cd "$(dirname "$0")/.."
 ENRAGE=$HOME/enrage-private
-OFFICIAL=${OFFICIAL:-$ENRAGE/backups/20261030/NemesisMod.official.dll}   # enRage 0.9.6 (patch 0.5.0; 0.9.5.2 = backups/20261024, patch 0.4.3)
+OFFICIAL=${OFFICIAL:-$ENRAGE/backups/20261213/NemesisMod.official.dll}   # enRage 0.9.7.1 (patch 0.6.0; 0.9.6 = backups/20261030, patch 0.5.0; 0.9.5.2 = backups/20261024, patch 0.4.3)
 PATCHED=$ENRAGE/src/bin/Release/net48/NemesisMod.dll
 VERSION=$(tr -d ' \n' < VERSION)
 PATCH_VERSION=$(tr -d ' \n' < ENRAGE_PATCH_VERSION)
@@ -101,7 +101,7 @@ cat > "$SHDN/README-SCRIPTHOOKDOTNET.txt" <<EOF
 RDR2 Co-op $VERSION for ScriptHookRDR2DotNet (optional download, the old way)
 ============================================================================
 You almost certainly want the main download instead: everyone uses the mod's own
-loader now, and it runs enRage 0.9.6 with co-op too (put the official enRage files
+loader now, and it runs enRage 0.9.7.1 with co-op too (put the official enRage files
 in scripts\ as its instructions say).
 This version moves itself onto that loader the first time it starts: it downloads
 this version's loader (signed by the mod), puts RDR2Coop.asi and the RDR2Coop

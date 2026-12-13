@@ -3,12 +3,82 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
-## 0.9.2.1 (stable, 13 Dec 2026) - protocol 14
-0.9.2 plus one fix (from 0.9.3-beta.1):
-- **Fix: the game closing when the mod stopped while you used "Appear as".** Stopping the mod (Insert, or the game
-  closing its scripts) put your own character back by waiting for the model to load, which isn't allowed at that
-  point: the game crashed. It now loads without waiting. This was the most common crash in 0.9.2's logs.
+## 0.9.3-beta.4 (beta, 13 Dec 2026) - protocol 14
+**Untested: a crash fix found in the logs, not yet tried in a real session.**
+- **Fix (untested): crashes while showing the host's world to a guest.** Most of the game crashes left in 0.9.2 and
+  the 0.9.3 betas happened while the mod was creating a copy of one of the host's people or animals. The mod let go
+  of the person's model the moment the person was created, then gave them an outfit: the game could already have
+  unloaded what the outfit needed. The model is now kept until the person is fully set up, the way the game's own
+  scripts do it. When the game has no room left for more people, the mod now waits 5 s before trying any copy again,
+  instead of retrying every model on its own. The log records each step of making a copy, so any crash left there
+  shows exactly where.
+- Stable 0.9.2's other main crash (the game closing when the mod stopped while you used "Appear as") was already
+  fixed in 0.9.3-beta.1.
 
+## 0.9.3-beta.3 (beta, 13 Dec 2026) - protocol 14
+- **Online characters now act in story cutscenes.** With "Appear as" set to an Online character (or any other
+  model), you used to stand still while the cutscene played around you: the mission gives the player their part only
+  after the scene has loaded, and the game then turns down a body that isn't Arthur's (or John's). The mod now gives
+  you the part as soon as the scene is made, which the game accepts, so your character plays Arthur's part. The scene
+  puts Arthur's beard and hair on whoever plays him, so your character is dressed again once the scene starts and
+  again when it ends.
+- **The Character tab's camera follows what you're changing**, like Online's creator: it moves in front of you and
+  frames your head (hat, hair, glasses...), upper body (shirt, vest, coats...), legs (trousers, belts, chaps...),
+  feet (boots, spats) or your whole character (Appear as, outfit), gliding as you move through the rows and staying
+  on the part while its preview list is open. The game's own camera comes back when you leave the tab.
+
+## 0.9.3-beta.2 (beta, 13 Dec 2026) - protocol 14
+- **A tidier, easier F10 menu** (from Rahhmi's suggestions): every on/off setting is a clear On/Off switch, settings
+  are grouped under headings, and one help line explains the selected row. The menu reopens on the tab and row you
+  left. Left and Right change a value straight away (switches, characters, outfits, Online parts, numbers), no Enter
+  needed. Network rates and smoothing apply without a restart. Saved settings are unchanged.
+- **The log now shows what the mod costs per frame** (average and worst every 5 minutes, and any single frame over
+  16 ms), so lag reports can be checked.
+- **enRage 0.9.7.1 support** (enRage co-op patch 0.6.0): the co-op link now works with the newest enRage (Systems
+  tab, presets, PDOR support and the rest), with everything the patch did for 0.9.6. Hosts: update enRage to 0.9.7.1
+  from its Nexus page. enRage 0.9.6 still runs, but without the co-op link.
+
+## 0.9.3-beta.1 (beta, 13 Dec 2026) - protocol 14
+- **Fix: guests can hurt and kill mission enemies.** Many story missions make their people take damage only from
+  the player, so a guest's shots, passed to the host's game as the guest's, did nothing there: only the host could
+  kill them. Now a guest hit that does nothing is applied as the host's, and a guest's finishing blow always kills.
+  The log says when this happens ("guest hit on ...").
+- **Fix: in-game updates now update the loader too.** Updating from the F10 menu only replaced the mod's dll, so the
+  loader's features (Online characters' clothes without an unlocker, the model fake that keeps story missions working
+  while you appear as someone else) never reached players who updated in game. Now an update also replaces
+  RDR2Coop.asi when it changed, and a mod that finds an older loader at start fetches its own once. Either way the
+  game asks for one restart.
+- **Fix: falling through the world with "Appear as" set to your own character.** Picking yourself (e.g. Arthur as
+  Arthur) still swapped your body for a fresh copy, again at every cutscene; the host fell through the world in
+  missions. Picking your own character now changes nothing.
+- **Possible fix: train doors.** A guest's copy of a train kept the game's default door locks, so mission trains
+  (the train robbery) stayed shut for everyone but the host. Guests' train copies are now unlocked. Untested.
+- **From grosterr (#134-#137, each tested by him with two players):**
+  - **Fewer jumping copies in cutscenes:** a guest's area owner no longer flips between players several times a
+    minute while the host is in a cutscene or a fade (each flip removed and spawned again every copy). A change away
+    from the host must last 3 s.
+  - **Cutscenes:** guests get every part of an intro cutscene when the host's list changes a second in, and an
+    empty follow-on list no longer leaves a black screen.
+  - **Join question:** the "bring back your money, horse and items? Y/N" question that held a join is now a panel
+    on screen with a countdown, and F10 says "answer Y or N first".
+  - **Story talk anywhere** ([Gameplay] StoryTalkAnywhere, off by default): hear the story's conversations wherever
+    you are in the party.
+  - The log says what caused slow motion (weapon wheel, satchel, Dead Eye).
+- **Simpler installers:** they ask only your name and whether you'll host (join codes carry the address and
+  password). A player who isn't hosting and has no address set is told how to host or join, instead of the game
+  trying to connect to itself.
+- Guides updated for join codes (README, player guide, Windows readme).
+- **Fix: the F10 menu stopped working after a join address that couldn't be found.** Typing a name or a mistyped
+  address in Direct join said "couldn't find ..." and then "Co-op error: NullReferenceException", and F10 did
+  nothing until Insert or a restart. Now you stay "not in a game" with the menu working, as after "Stop hosting".
+  The same goes for the new installers' "no address set" start, which would otherwise have left the menu off.
+- **Fix: Insert (or the game closing) while appearing as another character** threw "Illegal call to Script.Wait()
+  outside main loop" and skipped the rest of the mod's clean-up (partners' stand-ins, copies, doors, the mission
+  party). The clean-up now runs; you go back to your own character if the game still has its model loaded, and
+  the log says so if it doesn't.
+- **Windows setup unpacked into the game folder** used to act as the uninstaller ("Remove RDR2 Co-op from your
+  game? Press Enter"). It now says to unpack the zip somewhere else and run it from there, and changes nothing.
+  Only the "RDR2Coop Uninstall.exe" copy in the game folder removes the mod.
 
 ## 0.9.2 (stable, 12 Dec 2026) - protocol 14
 Stable: everything from 0.9.1-beta.36 to beta.39 below, plus:

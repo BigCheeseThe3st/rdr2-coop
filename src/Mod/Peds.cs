@@ -35,14 +35,19 @@ namespace RDR2Coop.Mod
         public static int Spawn(uint model, Vector3 at, float heading)
         {
             if (!STREAMING.IS_MODEL_A_PED(model) || !Load(model)) return 0;
+            CoopScript.Trace("spawn: create");
             int ped = PED.CREATE_PED(model, at, heading, false, false, false, false);
-            STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model);
-            if (ped == 0) return 0;
+            // The model is released only once the ped is set up, as the game's scripts do: released first, the outfit
+            // step could use model data the game had already let go (crashes inside spawns, 0.9.2 / 0.9.3 logs).
+            if (ped == 0) { STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model); return 0; }
+            CoopScript.Trace("spawn: outfit");
             PED._SET_RANDOM_OUTFIT_VARIATION(ped, true);   // script peds are invisible without an outfit
+            CoopScript.Trace("spawn: set up");
             ENTITY.SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
             ENTITY.SET_ENTITY_LOAD_COLLISION_FLAG(ped, true);
             PED.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true);
             PED.SET_PED_KEEP_TASK(ped, true);
+            STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model);
             Ours.Add(ped);
             if (Ours.Count > 4096) Ours.RemoveWhere(h => !Exists(h));   // handles of peds gone some other way
             return ped;
