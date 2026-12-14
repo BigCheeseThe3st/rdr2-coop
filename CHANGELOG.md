@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.5 (beta, 14 Dec 2026) - protocol 14
+**Untested with real players** (tested with a fake host on one PC).
+- **NPCs riding horses follow more smoothly for guests.** A copied rider sat on its horse while the mod gave orders to
+  the horse, which a ridden horse mostly ignores: it stood still, fell behind and was jumped forward every few seconds.
+  The rider is now told where to ride, and the horse only gets the catch-up jumps when it's truly stuck. In a test
+  (a host NPC riding a circle) the jumps dropped to about a third.
+- **Hosts no longer send birds and fish** (except mission ones). They fly or swim where a copy can't follow, so their
+  copies kept jumping, and they took places from people in the 192 the host sends.
+- The log now says whether a jumped copy was a person, an animal or a ridden horse.
+
 ## 0.9.3-beta.4 (beta, 13 Dec 2026) - protocol 14
 **Untested: a crash fix found in the logs, not yet tried in a real session.**
 - **Fix (untested): crashes while showing the host's world to a guest.** Most of the game crashes left in 0.9.2 and

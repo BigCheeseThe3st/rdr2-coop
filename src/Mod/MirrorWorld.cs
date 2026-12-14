@@ -500,8 +500,9 @@ namespace RDR2Coop.Mod
 
             if (e.MountId != 0 && _mirrors.TryGetValue(e.MountId, out var horse) && Peds.Exists(horse.Ped))
             {
-                if (!PED.IS_PED_ON_MOUNT(m.Ped)) PED.SET_PED_ONTO_MOUNT(m.Ped, horse.Ped, -1, true);
-                return;   // the horse's own steering moves them both
+                if (!PED.IS_PED_ON_MOUNT(m.Ped)) { PED.SET_PED_ONTO_MOUNT(m.Ped, horse.Ped, -1, true); m.LastTaskMs = 0; return; }
+                m.LastTaskMs = Peds.SteerRider(m.Ped, e.Position, e.Velocity, e.Heading, m.LastTaskMs, ref m.Standing, now);   // the rider rides the horse there
+                return;
             }
 
             // In a vehicle: sit in the copy's seat; the vehicle's steering moves them.
@@ -528,8 +529,9 @@ namespace RDR2Coop.Mod
             // A riderless horse right next to us: we may be getting on it; held still till we're on (then Take).
             if ((e.Flags & EntityFlags.Animal) != 0 && PED._IS_THIS_MODEL_A_HORSE(m.Model) && PED._IS_MOUNT_SEAT_FREE(m.Ped, -1)
                 && Peds.Position(m.Ped).DistanceTo(Game.Player.Character.Position) < 3f) return;
+            int rider = (e.Flags & EntityFlags.Animal) != 0 ? PED._GET_RIDER_OF_MOUNT(m.Ped, true) : 0;
             m.LastTaskMs = Peds.Steer(m.Ped, e.Position, e.Velocity, e.Heading,
-                (e.Flags & EntityFlags.Animal) != 0, m.LastTaskMs, ref m.Standing, now);
+                (e.Flags & EntityFlags.Animal) != 0, m.LastTaskMs, ref m.Standing, now, rider != 0 && rider != PLAYER.PLAYER_PED_ID());
         }
 
         // Busy towns stream dozens of models in at once, often slower than a

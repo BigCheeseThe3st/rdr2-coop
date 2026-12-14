@@ -87,6 +87,8 @@ namespace RDR2Coop.Mod
                 // A card table's players stay in our game (each game seats its own; copies would sit on theirs), unless they fight.
                 CoopScript.Trace("owned: ped: card table");
                 if (TableGames.CardPlayer(h) && !PED.IS_PED_IN_COMBAT(h, 0)) continue;
+                CoopScript.Trace("owned: ped: bird or fish");
+                if ((ENTITY._GET_IS_BIRD(h) || Function.Call<bool>(0x118D476A6F1A13F1UL, h)) && !MissionRoles.Known(h)) continue;
                 CoopScript.Trace("owned: ped: place");
                 var c = new Candidate
                 {

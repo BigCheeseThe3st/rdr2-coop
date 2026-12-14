@@ -204,6 +204,7 @@ static class FakePlayer
         // to the other player (who must be a guest: press Insert after this joins).
         bool nemesis = owner && args.Length > 4 && args[4] == "nemesis";
         bool law = owner && args.Length > 4 && args[4] == "law";
+        bool riders = owner && args.Length > 4 && args[4] == "riders";   // + NPC 9 riding horse 8 and riderless horse 10 on 20 m circles at 5 m/s
         long nextLaw = -1; int lawCount = 0;
         bool planSent = false;
         long otherDownSince = -1; bool revived = false; Vec3? downAt = null;
@@ -797,6 +798,25 @@ static class FakePlayer
                         p.VehicleId = 100;
                         p.Seat = seat;
                         list.Add(p);
+                    }
+                    if (riders)
+                    {
+                        double r = npcAngle * 5.0 / 1.4 * 10.0 / 20.0;   // 5 m/s on a 20 m circle
+                        uint horse = ToolUtil.Joaat("a_c_horse_morgan_bay");
+                        foreach (var (hid, phase, rider) in new[] { ((ushort)8, 0.0, (ushort)9), ((ushort)10, Math.PI, (ushort)0) })
+                        {
+                            double t = r + phase;
+                            var hv = new Vec3(-5f * (float)Math.Sin(t), 5f * (float)Math.Cos(t), 0);
+                            var hp = new Vec3(a.X - 40f + 20f * (float)Math.Cos(t), a.Y + 20f * (float)Math.Sin(t), a.Z);
+                            float hy = (float)((Math.Atan2(hv.Y, hv.X) * 180 / Math.PI - 90 + 360) % 360);
+                            list.Add(Npc(hid, horse, hp, hy, hv, damage, EntityFlags.Animal, 0, 0, 0));
+                            if (rider != 0)
+                            {
+                                var rp = Npc(rider, otherState.Value.PedModel, new Vec3(hp.X, hp.Y, hp.Z + 1f), hy, hv, damage, EntityFlags.None, 0, 0, 0);
+                                rp.MountId = hid;
+                                list.Add(rp);
+                            }
+                        }
                     }
                     link.SendWorld(new WorldSnapshot { Seq = ++worldSeq, Entities = list,
                         Vehicles = new List<VehicleState> { coach } });

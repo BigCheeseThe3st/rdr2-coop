@@ -73,7 +73,9 @@ namespace RDR2Coop.Mod
         // wider gait bands. Returns the new last-task time.
         // standing: whether the ped already has its standing order (callers
         // reset lastTaskMs to 0 after giving it any other task).
-        public static long Steer(int ped, Vec3 position, Vec3 velocity, float heading, bool horse, long lastTaskMs, ref bool standing, long now)
+        // ridden: a horse a copied rider sits on. The game's horse follows its rider, not orders given to the horse
+        // (it stood still and was teleported every 1.5 s: "a horse 10+ m short", 13 Dec logs), so only the snaps apply.
+        public static long Steer(int ped, Vec3 position, Vec3 velocity, float heading, bool horse, long lastTaskMs, ref bool standing, long now, bool ridden = false)
         {
             var target = CoopScript.ToGame(position);
             float gap = Position(ped).DistanceTo(target);
@@ -90,6 +92,12 @@ namespace RDR2Coop.Mod
                 return 0;
             }
             if (now - lastTaskMs < RetaskEveryMs) return lastTaskMs;
+
+            if (ridden)
+            {
+                if (Stuck(ped, gap, now)) { ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false); NoteStuck(true, gap, now, true); return 0; }
+                return lastTaskMs;
+            }
 
             if (speed < 0.3f && gap < (horse ? 1f : 0.6f))
             {
@@ -109,12 +117,7 @@ namespace RDR2Coop.Mod
             if (Stuck(ped, gap, now))
             {
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
-                _stuckCount++;
-                if (now - _stuckLogMs > 5000)
-                {
-                    CoopScript.Log($"steer: {_stuckCount} ped(s) stuck walking short of where they should be (a door or something only in this game?): moved there; last {(horse ? "a horse" : "a ped")} {gap:0.0} m short");
-                    _stuckLogMs = now; _stuckCount = 0;
-                }
+                NoteStuck(horse, gap, now);
                 standing = false;
                 return 0;
             }
@@ -136,6 +139,16 @@ namespace RDR2Coop.Mod
         static long _stuckLogMs = -10000; static int _stuckCount;
         public const float StuckGap = 1.5f, StuckMoved = 0.3f;
         static readonly System.Collections.Generic.Dictionary<int, (RDR2.Math.Vector3 at, long since)> _stuck = new System.Collections.Generic.Dictionary<int, (RDR2.Math.Vector3, long)>();
+
+        static void NoteStuck(bool horse, float gap, long now, bool ridden = false)
+        {
+            _stuckCount++;
+            if (now - _stuckLogMs > 5000)
+            {
+                CoopScript.Log($"steer: {_stuckCount} ped(s) stuck walking short of where they should be (a door or something only in this game?): moved there; last {(ridden ? "a ridden horse" : horse ? "an animal" : "a ped")} {gap:0.0} m short");
+                _stuckLogMs = now; _stuckCount = 0;
+            }
+        }
 
         // True once a ped kept StuckGap or more from where it's sent and moved less than StuckMoved for StuckMs.
         static bool Stuck(int ped, float gap, long now)
