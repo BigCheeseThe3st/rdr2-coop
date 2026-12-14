@@ -882,8 +882,16 @@ namespace RDR2Coop.Mod
             switch (action)
             {
                 case EntityAction.Scenario:
-                    if (!changed) { Peds.NoteScenario(PED.IS_PED_USING_ANY_SCENARIO(m.Ped)); break; }
+                    if (!changed)
+                    {
+                        bool playing = PED.IS_PED_USING_ANY_SCENARIO(m.Ped);
+                        Peds.NoteScenario(playing);
+                        // Started once and then interrupted (bumped, reacted, or it didn't start): about 4 in 10 busy copies
+                        // stood about in beta.6 logs. Tried again every 3 s while it isn't doing it.
+                        if (playing || now - m.LastTaskMs < 3000) break;
+                    }
                     PlayScenario(m.Ped, scenario, at, e.Heading);
+                    m.LastTaskMs = now;
                     break;
                 case EntityAction.HandsUp:
                     if (changed) TASK.TASK_HANDS_UP(m.Ped, -1, 0, -1, false);

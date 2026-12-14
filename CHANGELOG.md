@@ -3,6 +3,14 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.7 (beta, 14 Dec 2026) - protocol 14
+**Not fully tested:** built from player logs, not tried in game yet.
+- **Copies no longer jitter in place.** Some copies of the host's people were put back in place every frame (up to
+  3,000 times a minute in beta.6 logs) because the move didn't hold. A copy is now jumped at most once a second and
+  runs to catch up in between. The log names the copy jumped most each minute and its state, to find the cause.
+- **Busy NPCs keep doing what they do.** Copies of people sitting, smoking or working were told once; if anything
+  interrupted them they just stood there (about 4 in 10 times in beta.6 logs). They're now told again every 3 s.
+
 ## 0.9.3-beta.6 (beta, 14 Dec 2026) - protocol 14
 **Untested:** not tried in game yet.
 - **NPCs stuck behind something only in the guest's game now walk round it.** A copy that stopped short (a cart, a

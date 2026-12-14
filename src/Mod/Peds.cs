@@ -87,8 +87,15 @@ namespace RDR2Coop.Mod
             // Far behind: jump there where nobody sees it; in view, run to catch up
             // (unless it's hopelessly far).
             float snapAt = TeleportDistance * (horse ? 2f : 1f);
-            if (gap > snapAt && (gap > snapAt * 4f || !ENTITY.IS_ENTITY_ON_SCREEN(ped)))
+            // At most one far jump a second per copy: some copies were put in place every frame (3,000 a minute in
+            // beta.6 logs) because the jump didn't hold; between jumps they run to catch up instead.
+            if (gap > snapAt && (gap > snapAt * 4f || !ENTITY.IS_ENTITY_ON_SCREEN(ped))
+                && (!_lastFar.TryGetValue(ped, out long lastFar) || now - lastFar >= 1000))
             {
+                if (_lastFar.Count > 512) _lastFar.Clear();
+                _lastFar[ped] = now;
+                _farBy.TryGetValue(ped, out var fb);
+                _farBy[ped] = (fb.n + 1, gap, target, horse);
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
                 _jumpFar++;
                 _nav.Remove(ped);
@@ -194,12 +201,31 @@ namespace RDR2Coop.Mod
         static double _gapSum; static long _gapN; static float _gapMax;
         static int _jumpFar, _jumpStuck, _navTried, _navOk, _navGaveUp, _scenWanted, _scenPlaying;
         static long _reportMs;
+        static readonly System.Collections.Generic.Dictionary<int, long> _lastFar = new System.Collections.Generic.Dictionary<int, long>();
+        static readonly System.Collections.Generic.Dictionary<int, (int n, float gap, RDR2.Math.Vector3 to, bool horse)> _farBy =
+            new System.Collections.Generic.Dictionary<int, (int, float, RDR2.Math.Vector3, bool)>();
+
+        // The copy jumped most this minute, and what state it's in: why its jumps don't hold.
+        static void ReportWorstJumper()
+        {
+            int worst = 0; (int n, float gap, RDR2.Math.Vector3 to, bool horse) w = default;
+            foreach (var kv in _farBy) if (kv.Value.n > w.n) { worst = kv.Key; w = kv.Value; }
+            _farBy.Clear();
+            if (w.n < 5) return;
+            if (!Exists(worst)) { CoopScript.Log($"desync: copy {worst} was jumped far {w.n}x (last {w.gap:0} m) and is gone now"); return; }
+            var at = Position(worst);
+            CoopScript.Log($"desync: copy {worst} (model {ENTITY.GET_ENTITY_MODEL(worst):X8}, {(w.horse ? "animal" : "person")}) was jumped far {w.n}x, last {w.gap:0} m; " +
+                           $"now {at.DistanceTo(w.to):0.0} m from where it was put ({at.Z - w.to.Z:+0.0;-0.0} m up), on a mount {PED.IS_PED_ON_MOUNT(worst)}, " +
+                           $"in a vehicle {PED.IS_PED_IN_ANY_VEHICLE(worst, false)}, attached {ENTITY.IS_ENTITY_ATTACHED(worst)}, ragdoll {PED.IS_PED_RAGDOLL(worst)}, " +
+                           $"dead {ENTITY.IS_ENTITY_DEAD(worst)}, on screen {ENTITY.IS_ENTITY_ON_SCREEN(worst)}, {Position(PLAYER.PLAYER_PED_ID()).DistanceTo(at):0} m from us");
+        }
         public static void NoteScenario(bool playing) { _scenWanted++; if (playing) _scenPlaying++; }
         static void Report(long now)
         {
             if (_reportMs == 0) { _reportMs = now; return; }
             if (now - _reportMs < 60000) return;
             _reportMs = now;
+            ReportWorstJumper();
             if (_gapN == 0) return;
             string scen = _scenWanted == 0 ? "none busy" : $"{100.0 * _scenPlaying / _scenWanted:0}% of busy-copy checks were playing it";
             CoopScript.Log($"desync: copies trail by {_gapSum / _gapN:0.0} m on average, {_gapMax:0.0} m at most; jumped {_jumpFar}x far behind, {_jumpStuck}x stuck; " +
