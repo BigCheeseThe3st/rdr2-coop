@@ -81,6 +81,8 @@ namespace RDR2Coop.Mod
             float gap = Position(ped).DistanceTo(target);
             float speed = velocity.Length;
             if (lastTaskMs == 0) standing = false;
+            Report(now);
+            _gapSum += gap; _gapN++; if (gap > _gapMax) _gapMax = gap;
 
             // Far behind: jump there where nobody sees it; in view, run to catch up
             // (unless it's hopelessly far).
@@ -88,10 +90,37 @@ namespace RDR2Coop.Mod
             if (gap > snapAt && (gap > snapAt * 4f || !ENTITY.IS_ENTITY_ON_SCREEN(ped)))
             {
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
+                _jumpFar++;
+                _nav.Remove(ped);
                 standing = false;
                 return 0;
             }
             if (now - lastTaskMs < RetaskEveryMs) return lastTaskMs;
+
+            // Finding its way round something (below): re-aimed each second at where the owner's ped is now.
+            if (!ridden && _nav.TryGetValue(ped, out var nav))
+            {
+                if (gap < NavDone) { _nav.Remove(ped); _navOk++; }
+                else if (now - nav.start > NavMs)
+                {
+                    _nav.Remove(ped);
+                    if (Position(ped).DistanceTo(nav.from) < 1f)
+                    {
+                        _navGaveUp++;
+                        ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
+                        NoteStuck(horse, gap, now);
+                        standing = false;
+                        return 0;
+                    }
+                    _navOk++;   // it got moving: plain steering again
+                }
+                else
+                {
+                    if (now - nav.issued >= 1000) { NavTo(ped, target, speed, horse, heading); _nav[ped] = (nav.start, now, nav.from); }
+                    standing = false;
+                    return now;
+                }
+            }
 
             if (ridden)
             {
@@ -116,6 +145,16 @@ namespace RDR2Coop.Mod
             // spot until it's far behind (#98). Ordered to move but not moving for StuckMs: put it where it should be.
             if (Stuck(ped, gap, now))
             {
+                // In view: let the game's pathfinding walk it round what's in the way first; jumped only if that fails.
+                if (ENTITY.IS_ENTITY_ON_SCREEN(ped))
+                {
+                    if (_nav.Count > 256) _nav.Clear();
+                    _nav[ped] = (now, now, Position(ped));
+                    _navTried++;
+                    NavTo(ped, target, speed, horse, heading);
+                    standing = false;
+                    return now;
+                }
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
                 NoteStuck(horse, gap, now);
                 standing = false;
@@ -140,8 +179,37 @@ namespace RDR2Coop.Mod
         public const float StuckGap = 1.5f, StuckMoved = 0.3f;
         static readonly System.Collections.Generic.Dictionary<int, (RDR2.Math.Vector3 at, long since)> _stuck = new System.Collections.Generic.Dictionary<int, (RDR2.Math.Vector3, long)>();
 
+        const int NavMs = 5000;
+        const float NavDone = 3f;
+        static readonly System.Collections.Generic.Dictionary<int, (long start, long issued, RDR2.Math.Vector3 from)> _nav =
+            new System.Collections.Generic.Dictionary<int, (long, long, RDR2.Math.Vector3)>();
+
+        static void NavTo(int ped, RDR2.Math.Vector3 target, float speed, bool horse, float heading)
+        {
+            float move = horse ? (speed > 9f ? 3f : speed > 3.5f ? 2f : 1f) : (speed > 5.5f ? 3f : speed > 2.2f ? 2f : 1f);
+            TASK.TASK_FOLLOW_NAV_MESH_TO_COORD(ped, target, move, -1, 0.5f, 0, heading);
+        }
+
+        // Desync numbers for the log, once a minute: how far copies trail the owner's people and how often they're jumped.
+        static double _gapSum; static long _gapN; static float _gapMax;
+        static int _jumpFar, _jumpStuck, _navTried, _navOk, _navGaveUp, _scenWanted, _scenPlaying;
+        static long _reportMs;
+        public static void NoteScenario(bool playing) { _scenWanted++; if (playing) _scenPlaying++; }
+        static void Report(long now)
+        {
+            if (_reportMs == 0) { _reportMs = now; return; }
+            if (now - _reportMs < 60000) return;
+            _reportMs = now;
+            if (_gapN == 0) return;
+            string scen = _scenWanted == 0 ? "none busy" : $"{100.0 * _scenPlaying / _scenWanted:0}% of busy-copy checks were playing it";
+            CoopScript.Log($"desync: copies trail by {_gapSum / _gapN:0.0} m on average, {_gapMax:0.0} m at most; jumped {_jumpFar}x far behind, {_jumpStuck}x stuck; " +
+                           $"pathfinding {_navTried}x ({_navOk} got going, {_navGaveUp} gave up); scenarios: {scen}");
+            _gapSum = 0; _gapN = 0; _gapMax = 0; _jumpFar = _jumpStuck = _navTried = _navOk = _navGaveUp = _scenWanted = _scenPlaying = 0;
+        }
+
         static void NoteStuck(bool horse, float gap, long now, bool ridden = false)
         {
+            _jumpStuck++;
             _stuckCount++;
             if (now - _stuckLogMs > 5000)
             {

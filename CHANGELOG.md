@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.6 (beta, 14 Dec 2026) - protocol 14
+**Untested:** not tried in game yet.
+- **NPCs stuck behind something only in the guest's game now walk round it.** A copy that stopped short (a cart, a
+  crate, a door or another person in the way) was jumped forward after 1.5 s. When it's in view, the game's own
+  pathfinding now walks it round first, for up to 5 s; it's only jumped if that gets it nowhere. Out of view it's
+  still put straight in place.
+- **A desync line in the log every minute:** how far behind the host's people their copies are (average and worst),
+  how often copies were jumped, how often pathfinding helped, and how often copies of busy people (sitting, working)
+  are really doing it. Logs from betas now show whether desync got better or worse.
+
 ## 0.9.3-beta.5 (beta, 14 Dec 2026) - protocol 14
 **Untested with real players** (tested with a fake host on one PC).
 - **NPCs riding horses follow more smoothly for guests.** A copied rider sat on its horse while the mod gave orders to

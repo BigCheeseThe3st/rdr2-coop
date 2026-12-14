@@ -882,7 +882,7 @@ namespace RDR2Coop.Mod
             switch (action)
             {
                 case EntityAction.Scenario:
-                    if (!changed) break;
+                    if (!changed) { Peds.NoteScenario(PED.IS_PED_USING_ANY_SCENARIO(m.Ped)); break; }
                     PlayScenario(m.Ped, scenario, at, e.Heading);
                     break;
                 case EntityAction.HandsUp:
