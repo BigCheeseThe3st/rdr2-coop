@@ -3149,7 +3149,7 @@ static class NetTests
         Check(e != null && e.End && e.Label == "MUD3_MCS2", "end");
         Check(CutsceneMsg.Read("scene MUD3 NormalStart 5000 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene MU D3 NormalStart 1 0 0 0 0 0 0") == null
               && CutsceneMsg.Read("scene MUD3 NormalStart NaN 0 0 0 0 0 0") == null && CutsceneMsg.Read("scene a~b NormalStart 1 0 0 0 0 0 0") == null, "odd scene lines refused");
-        Check(CutsceneMsg.Rate(10f, 10.1f) == 1f && CutsceneMsg.Rate(11f, 10f) == 1.5f && CutsceneMsg.Rate(20f, 10f) == 3f && CutsceneMsg.Rate(10f, 12f) == 0.25f, "rate: in step 1, a second behind 1.5, far behind 3, ahead slower");
+        Check(CutsceneMsg.Rate(10f, 10.1f) == 1f && CutsceneMsg.Rate(12.5f, 10f) == 1f && CutsceneMsg.Rate(10f, 12.9f) == 1f && CutsceneMsg.Rate(14f, 10f) == 3f && CutsceneMsg.Rate(10f, 14f) == 0.25f, "rate: in step 1, a second behind 1.5, far behind 3, ahead slower");
     }
 
     static void DoublesRules()

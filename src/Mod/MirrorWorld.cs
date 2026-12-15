@@ -359,7 +359,10 @@ namespace RDR2Coop.Mod
                         {
                             _noRoomUntil = now + 5000;   // no room for anyone: every copy waits, not one retry per model (JayBird, 13 Dec)
                             if (_retry.Failed(e.Model, now, 5000))
-                                CoopScript.Log($"cannot spawn model {e.Model:X8} right now (the game holds {World.GetAllPeds().Length} people, {_hidden.Count} of ours hidden): trying again in 5 s");
+                                // What fills the game when it refuses: the pool list alone said 0 most of the time (it fails), so count around us too.
+                                CoopScript.Log($"cannot spawn model {e.Model:X8} right now (the game holds {World.GetAllPeds().Length} people (0: its list failed), " +
+                                               $"{EntityScan.PedsNear(Game.Player.Character.Position, 200f).Count} within 200 m, {_mirrors.Count} copies, " +
+                                               $"{_hidden.Count} of ours hidden ({_hidden.Count(Peds.Exists)} still there), {Peds.Ours.Count(Peds.Exists)} made by the mod): trying again in 5 s");
                             return;
                         }
                     }
@@ -504,12 +507,22 @@ namespace RDR2Coop.Mod
                 m.LastTaskMs = Peds.SteerRider(m.Ped, e.Position, e.Velocity, e.Heading, m.LastTaskMs, ref m.Standing, now);   // the rider rides the horse there
                 return;
             }
+            if (e.MountId == 0 && PED.IS_PED_ON_MOUNT(m.Ped)) { PED._REMOVE_PED_FROM_MOUNT(m.Ped, true, false); m.LastTaskMs = 0; return; }   // got off in the owner's game (#126)
 
             // In a vehicle: sit in the copy's seat; the vehicle's steering moves them.
             bool seated = false;
             int inside = VehicleHandle(e.VehicleId);   // a copy wagon, or a copy train's engine
             if (inside != 0)
+            {
+                // The owner's driver is here: our invisible stand-in gives up the reins (#143: it kept the seat, the real
+                // driver sat in the next one, and the copies after it fought over the seats thousands of times).
+                if (e.Seat == -1 && _vehicles.TryGetValue(e.VehicleId, out var held) && held.StandIn != 0 && held.StandIn != m.Ped)
+                {
+                    CoopScript.Log($"boarding: the stand-in driver of {ENTITY.GET_ENTITY_MODEL(inside):X8} makes way for the owner's driver");
+                    Peds.Delete(held.StandIn); held.StandIn = 0; held.DriverlessSinceMs = now + 10000;   // no new stand-in while they climb in
+                }
                 seated = Peds.SitIn(m.Ped, inside, e.Seat, now);
+            }
             else if (PED.IS_PED_IN_ANY_VEHICLE(m.Ped, false))
                 TASK.CLEAR_PED_TASKS_IMMEDIATELY(m.Ped, false, true);   // got out in the owner's game
 
@@ -867,7 +880,11 @@ namespace RDR2Coop.Mod
             bool changed = action != m.Action || scenario != m.Scenario;
             if (changed)
             {
-                if (m.Action != EntityAction.None) TASK.CLEAR_PED_TASKS(m.Ped, false, false);   // stand up, hands down
+                if (m.Action != EntityAction.None)
+                {
+                    if ((e.Flags & (EntityFlags.Fleeing | EntityFlags.Animal)) != 0) TASK.CLEAR_PED_TASKS_IMMEDIATELY(m.Ped, false, true);   // run now (#126)
+                    else TASK.CLEAR_PED_TASKS(m.Ped, false, false);   // stand up, hands down
+                }
                 if (m.Action == EntityAction.Lassoed && m.LassoHolder != 0 && Peds.Exists(m.LassoHolder)
                     && m.LassoHolder != PLAYER.PLAYER_PED_ID())   // never cut a rope our own character holds
                     TASK.CLEAR_PED_TASKS(m.LassoHolder, false, false);   // off the rope (the puppet is re-tasked next tick)

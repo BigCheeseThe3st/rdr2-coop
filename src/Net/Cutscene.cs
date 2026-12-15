@@ -77,7 +77,8 @@ namespace RDR2Coop.Net
         public static float Rate(float hostTime, float ourTime)
         {
             float d = hostTime - ourTime;
-            return Math.Abs(d) < 0.15f ? 1f : Math.Max(0.25f, Math.Min(3f, 1f + d * 0.5f));
+            // Under 3 s apart: normal speed (#125, grosterr: changing the rate mid-line made guests hear lines twice).
+            return Math.Abs(d) < 3f ? 1f : Math.Max(0.25f, Math.Min(3f, 1f + d * 0.5f));
         }
     }
 }

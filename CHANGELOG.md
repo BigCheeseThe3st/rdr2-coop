@@ -3,6 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.8 (beta, not released yet) - protocol 14
+- **Log only: when a copy of the host's people can't be made.** Guests' logs show the game refusing to create copies
+  of the host's people and animals, sometimes for minutes (NPCs missing on the guest's screen), while it holds 150
+  people, its limit. The log line now says what fills it at that moment: the people around you, the copies, your own
+  hidden people that still exist and everyone the mod made.
+
+## 0.9.3-beta.8 (beta, 15 Dec 2026) - protocol 14
+**Not fully tested:** built from bug reports, not tried in game yet.
+From grosterr's write-ups #125 and #126 (thank you), and Szybowiec404's #143:
+- **Guests hearing cutscene lines twice (#125):** a guest's copy of the host's cutscene kept speeding up or slowing down to stay in step, and changing speed mid-line doubled the audio. It now plays at normal speed unless it's more than 3 s out.
+- **Mission dialogue and ride-double stop as soon as a host cutscene starts loading (#125),** not only once it plays: no dialogue over the cutscene, and a guest sitting behind someone gets off first.
+- **NPC copies get off their horse when the host's NPC does (#126),** instead of staying mounted.
+- **Fleeing people and animals stop what they were doing at once (#126),** instead of finishing a sitting or grazing animation before running.
+- **Wagons in missions (#143):** our invisible stand-in driver gives up the driver's seat when the host's driver arrives. It kept it, and the copies after fought over seats thousands of times (Uncle falling off in "Polite Society, Valentine Style").
+
 ## 0.9.3-beta.7 (beta, 14 Dec 2026) - protocol 14
 **Not fully tested:** built from player logs, not tried in game yet.
 - **Copies no longer jitter in place.** Some copies of the host's people were put back in place every frame (up to

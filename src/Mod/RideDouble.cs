@@ -133,7 +133,7 @@ namespace RDR2Coop.Mod
                 PED.SET_PED_TO_RAGDOLL(me, 1500, 3000, 0, false, false, null);   // the next look ends the ride
                 return;
             }
-            string why = down ? "we're down or busy" : MissionProbe.InMissionScene ? "a mission scene" : !puppets.TryGetValue(With, out var p) ? "their stand-in went"
+            string why = down ? "we're down or busy" : MissionProbe.InMissionScene ? "a mission scene" : Cutscenes.Busy ? "the host's cutscene" : !puppets.TryGetValue(With, out var p) ? "their stand-in went"
                        : p.HorseHandle != _horse ? $"their horse changed ({_horse} -> {p.HorseHandle})" : !Riding.CanCarry(stateOf(With)) ? $"their game says they can't carry (mounted {stateOf(With).Mounted}, flags {stateOf(With).Flags})" : null;
             if (why != null) { CoopScript.Log($"ride double: getting off {_withName}'s horse: {why}"); Off(me); }   // the next look ends the ride
         }

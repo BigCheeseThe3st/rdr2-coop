@@ -20,6 +20,8 @@ namespace RDR2Coop.Mod
         /// <summary>Copies and stand-ins a cutscene is playing here: MirrorWorld and Puppet leave them alone.</summary>
         public static readonly HashSet<int> Scripted = new HashSet<int>();
         public static bool Playing => _scene != 0 && _started;
+        /// <summary>A copy of the host's cutscene is loading or playing here.</summary>
+        public static bool Busy => _scene != 0;
         /// <summary>Host: everything in the story cutscene playing here (OwnedWorld sends them first).</summary>
         public static readonly HashSet<int> HostParts = new HashSet<int>();
 
