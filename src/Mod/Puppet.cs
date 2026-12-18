@@ -29,6 +29,7 @@ namespace RDR2Coop.Mod
         public static string CarrySteer = "rider";
         public static bool CarryGroup;
         bool _carrying;
+        int _horseFails, _horseSpawns, _remounts;   // per stand-in, for rate-limited log lines
         bool _wasMounted;
         bool _catchHits;
         readonly PuppetAim _aim = new PuppetAim();   // their aim and shots (AimShots.cs)
@@ -207,12 +208,20 @@ namespace RDR2Coop.Mod
 
         void FollowMounted(PlayerState s, long now)
         {
+            bool fresh = false;   // a horse made just now: the stand-in isn't on it yet, which isn't being thrown off
             if (!Peds.Exists(_horse) || _horseModel != s.MountModel || !WaitingHorses.CanCarry(_horse, s.MountPosition))
             {
+                // Which of the three: a horse that vanishes or is swapped again and again is a desync the partner sees as "his horse sank / threw him".
+                string why = _horse == 0 ? "none yet" : !Peds.Exists(_horse) ? "ours vanished" : _horseModel != s.MountModel ? $"they ride {s.MountModel:X8}, ours was {_horseModel:X8}" : $"ours is {Peds.Position(_horse).DistanceTo(CoopScript.ToGame(s.MountPosition)):F0} m from theirs";
                 DeleteHorse();
                 _horse = Peds.Spawn(s.MountModel, CoopScript.ToGame(s.MountPosition), s.MountHeading);
-                if (_horse == 0) return;
-                _horseModel = s.MountModel;
+                if (_horse == 0)
+                {
+                    if (_horseFails++ % 50 == 0) CoopScript.Log($"stand-in {_ped}: horse {s.MountModel:X8} couldn't be made ({_horseFails}x; {why}): they ride on foot here meanwhile");
+                    return;
+                }
+                if (_horseFails > 0) { CoopScript.Log($"stand-in {_ped}: horse {s.MountModel:X8} made after {_horseFails} failed tries"); _horseFails = 0; }
+                if (++_horseSpawns <= 3 || _horseSpawns % 20 == 0) CoopScript.Log($"stand-in {_ped}: new horse {_horse} ({s.MountModel:X8}, #{_horseSpawns} for them; {why})");
                 ENTITY.SET_ENTITY_INVINCIBLE(_horse, true);
                 ENTITY.SET_ENTITY_CAN_BE_DAMAGED(_horse, false);
                 _lastTaskMs = 0;
@@ -220,6 +229,9 @@ namespace RDR2Coop.Mod
 
             if (!_wasMounted || !PED.IS_PED_ON_MOUNT(_ped))
             {
+                // Mounted on their side but our game had thrown the stand-in off: count it (each time it's put back).
+                if (_wasMounted && !fresh && (++_remounts <= 3 || _remounts % 20 == 0))
+                    CoopScript.Log($"stand-in {_ped}: off its horse {_horse} while they ride ({_remounts}x; {Position.DistanceTo(Peds.Position(_horse)):F1} m from it, ragdoll {PED.IS_PED_RAGDOLL(_ped)}): put back on");
                 if (WaitingHorses.Take(_horse)) _lastTaskMs = 0;   // back on the horse that waited: steer it afresh
                 PED.SET_PED_ONTO_MOUNT(_ped, _horse, -1, true);
                 _wasMounted = true;

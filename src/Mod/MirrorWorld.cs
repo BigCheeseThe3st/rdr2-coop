@@ -21,6 +21,8 @@ namespace RDR2Coop.Mod
             public long LastTaskMs;
             public int Group = -1;   // -1 not set yet, 0 neutral copies, 1 hostile
             public uint Outfit;
+            public long BornMs;          // when this copy was made: checked once it should be drawn (#144)
+            public int RenderFix;        // 0 not checked, 1 outfit put on again, 2 random outfit, 3 done
             public int LastShots = -1;
             public long KillSentMs;      // we killed this copy (fists, a finishing move, anything): when the owner was told
             public bool KillPending;     // ... and the hit loop still has to tell them
@@ -367,7 +369,7 @@ namespace RDR2Coop.Mod
                         }
                     }
                 }
-                m = new Mirror { Ped = ped, Model = e.Model, Bound = bound, OldMaxHealth = oldMax };
+                m = new Mirror { Ped = ped, Model = e.Model, Bound = bound, OldMaxHealth = oldMax, BornMs = now, RenderFix = bound ? 3 : 0 };
                 _mirrors[e.Id] = m;
             }
             if (Cutscenes.Scripted.Contains(m.Ped)) return;   // playing the host's cutscene here
@@ -396,6 +398,7 @@ namespace RDR2Coop.Mod
                 Looks.Apply(m.Ped, look);
                 m.LookSig = look.Signature();
             }
+            RenderCheck(m, e, now);
 
             // A spawned ped starts in its model's default group; for Arthur's
             // or gang members' models that is the player's own group, which
@@ -545,6 +548,25 @@ namespace RDR2Coop.Mod
             int rider = (e.Flags & EntityFlags.Animal) != 0 ? PED._GET_RIDER_OF_MOUNT(m.Ped, true) : 0;
             m.LastTaskMs = Peds.Steer(m.Ped, e.Position, e.Velocity, e.Heading,
                 (e.Flags & EntityFlags.Animal) != 0, m.LastTaskMs, ref m.Standing, now, rider != 0 && rider != PLAYER.PLAYER_PED_ID());
+        }
+
+        // A copy made but never drawn: the host's outfit wasn't loaded here, so it had no clothes or body to draw
+        // (#144: most random-encounter people and animals invisible to guests, their red markers on the map).
+        // 2 s after it's made: its outfit put on again; 4 s: a random outfit of its model, which is always there.
+        int _renderFixed, _renderRandom; long _renderLogMs;
+        void RenderCheck(Mirror m, EntityState e, long now)
+        {
+            if (m.RenderFix >= 3 || now - m.BornMs < 2000 * (m.RenderFix + 1)) return;
+            if (PED.IS_PED_READY_TO_RENDER(m.Ped) && ENTITY.IS_ENTITY_VISIBLE(m.Ped)) { m.RenderFix = 3; return; }
+            if (Peds.Position(m.Ped).DistanceTo(Game.Player.Character.Position) > 150f) return;   // drawn only when near anyway
+            ENTITY.SET_ENTITY_VISIBLE(m.Ped, true);
+            if (m.RenderFix == 0 && m.Outfit != 0) { Looks.EquipOutfit(m.Ped, m.Outfit); m.LookSig = 0; _renderFixed++; m.RenderFix = 1; }
+            else { PED._SET_RANDOM_OUTFIT_VARIATION(m.Ped, true); PED._UPDATE_PED_VARIATION(m.Ped, false, true, true, true, false); _renderRandom++; m.RenderFix = 3; }
+            if (now - _renderLogMs > 60000)
+            {
+                _renderLogMs = now;
+                CoopScript.Log($"copies not drawn 2 s after being made: outfit put on again {_renderFixed}x, given a random outfit {_renderRandom}x (last model {e.Model:X8}, outfit {m.Outfit:X8})");
+            }
         }
 
         // Busy towns stream dozens of models in at once, often slower than a

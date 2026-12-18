@@ -77,31 +77,48 @@ namespace RDR2Coop.Mod
         // (it stood still and was teleported every 1.5 s: "a horse 10+ m short", 13 Dec logs), so only the snaps apply.
         public static long Steer(int ped, Vec3 position, Vec3 velocity, float heading, bool horse, long lastTaskMs, ref bool standing, long now, bool ridden = false)
         {
-            var target = CoopScript.ToGame(position);
-            float gap = Position(ped).DistanceTo(target);
+            // Sitting in a wagon or on a horse: it goes where that goes. Pulled or jumped on its own, it left its seat
+            // (beta.7/8 logs: the copies jumped most were often seated).
+            if (PED.IS_PED_IN_ANY_VEHICLE(ped, false) || (!horse && PED.IS_PED_ON_MOUNT(ped))) return lastTaskMs;
+            // Where the owner's ped is now, not where it was: the stream is drawn SmoothingMs in the past and arrives
+            // a little later still (RAGECOOP-V predicts the same way, MIT).
+            var target = CoopScript.ToGame(position + velocity * LeadSec);
+            var at = Position(ped);
+            float gap = at.DistanceTo(target);
             float speed = velocity.Length;
             if (lastTaskMs == 0) standing = false;
             Report(now);
             _gapSum += gap; _gapN++; if (gap > _gapMax) _gapMax = gap;
+            bool seen = ENTITY.IS_ENTITY_ON_SCREEN(ped);
 
-            // Far behind: jump there where nobody sees it; in view, run to catch up
-            // (unless it's hopelessly far).
+            // Jumped when the error adds up (RAGECOOP-V's rule): metres beyond a tolerance, summed over time. A copy a
+            // little off for long, or far off briefly, is put in place; a stumble isn't. In view the tolerance is the old
+            // far-jump distance, so walking round things (below) still gets its chance first.
             float snapAt = TeleportDistance * (horse ? 2f : 1f);
+            float tol = seen ? snapAt : (horse ? 5f : 3f);
+            _off.TryGetValue(ped, out var off);
+            float dt = off.ms == 0 ? 0f : System.Math.Min(0.1f, (now - off.ms) / 1000f);
+            float acc = System.Math.Max(0f, off.acc + (gap - tol) * dt * 60f);   // RAGECOOP adds per frame; this is per 60th of a second
+            if (_off.Count > 1024) _off.Clear();
+            _off[ped] = (acc, now);
             // At most one far jump a second per copy: some copies were put in place every frame (3,000 a minute in
-            // beta.6 logs) because the jump didn't hold; between jumps they run to catch up instead.
-            if (gap > snapAt && (gap > snapAt * 4f || !ENTITY.IS_ENTITY_ON_SCREEN(ped))
+            // beta.6 logs) because the jump didn't hold; between jumps they're pulled to catch up instead.
+            if ((acc >= OffLimit || gap > snapAt * 4f)
                 && (!_lastFar.TryGetValue(ped, out long lastFar) || now - lastFar >= 1000))
             {
+                _off[ped] = (0f, now);
                 if (_lastFar.Count > 512) _lastFar.Clear();
                 _lastFar[ped] = now;
                 _farBy.TryGetValue(ped, out var fb);
                 _farBy[ped] = (fb.n + 1, gap, target, horse);
+                if (seen) _jumpFarSeen++;   // the rest happen out of view: nobody sees them
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(ped, target, heading, false, false, false);
                 _jumpFar++;
                 _nav.Remove(ped);
                 standing = false;
                 return 0;
             }
+            if (!ridden && !_nav.ContainsKey(ped)) Pull(ped, target, at, velocity, heading, horse, speed, gap);
             if (now - lastTaskMs < RetaskEveryMs) return lastTaskMs;
 
             // Finding its way round something (below): re-aimed each second at where the owner's ped is now.
@@ -170,7 +187,7 @@ namespace RDR2Coop.Mod
 
             // Aim a little ahead so the ped doesn't stop and start between
             // snapshots. Blend 1 = walk, 2 = run/canter, 3 = sprint/gallop.
-            var ahead = CoopScript.ToGame(position + velocity * (horse ? 0.6f : 0.5f));
+            var ahead = CoopScript.ToGame(position + velocity * (LeadSec + (horse ? 0.6f : 0.5f)));
             float blend = gap > snapAt ? 3f
                         : horse ? (speed > 9f ? 3f : speed > 3.5f ? 2f : 1f)
                                 : (speed > 5.5f ? 3f : speed > 2.2f ? 2f : 1f);
@@ -191,6 +208,33 @@ namespace RDR2Coop.Mod
         static readonly System.Collections.Generic.Dictionary<int, (long start, long issued, RDR2.Math.Vector3 from)> _nav =
             new System.Collections.Generic.Dictionary<int, (long, long, RDR2.Math.Vector3)>();
 
+        /// <summary>How far ahead copies are drawn, in seconds: SmoothingMs plus a typical one-way trip (set at start).</summary>
+        public static float LeadSec = 0.12f;
+        const float OffLimit = 30f;
+        static readonly System.Collections.Generic.Dictionary<int, (float acc, long ms)> _off = new System.Collections.Generic.Dictionary<int, (float, long)>();
+
+        // Every frame: the owner's speed plus a pull towards where it should be, stronger the further off (RAGECOOP-V:
+        // velocity = v + 5 x distance x error). The walk/run task gives the animation; this keeps the position. Up and
+        // down stay the game's (ground, stairs, falling).
+        static void Pull(int ped, RDR2.Math.Vector3 target, RDR2.Math.Vector3 at, Vec3 velocity, float heading, bool horse, float speed, float gap)
+        {
+            if (speed < 0.3f && gap < (horse ? 1f : 0.6f)) return;   // standing: its idle animations play
+            if (PED.IS_PED_RAGDOLL(ped) || ENTITY.IS_ENTITY_DEAD(ped) || ENTITY.IS_ENTITY_ATTACHED(ped) || TASK.IS_PED_GETTING_UP(ped)) return;
+            float ex = target.X - at.X, ey = target.Y - at.Y;
+            float d = (float)System.Math.Sqrt(ex * ex + ey * ey);
+            float k = 5f * d, px = ex * k, py = ey * k;
+            float cap = horse ? 8f : 4f, pl = (float)System.Math.Sqrt(px * px + py * py);
+            if (pl > cap) { px *= cap / pl; py *= cap / pl; }
+            var cur = ENTITY.GET_ENTITY_VELOCITY(ped, 0);
+            ENTITY.SET_ENTITY_VELOCITY(ped, new RDR2.Math.Vector3(velocity.X + px, velocity.Y + py, cur.Z));
+            if (!horse && speed > 0.3f)   // half the turn each frame, as RAGECOOP-V does
+            {
+                float h = ENTITY.GET_ENTITY_HEADING(ped);
+                float turn = ((heading - h) % 360f + 540f) % 360f - 180f;
+                ENTITY.SET_ENTITY_HEADING(ped, h + turn / 2f);
+            }
+        }
+
         static void NavTo(int ped, RDR2.Math.Vector3 target, float speed, bool horse, float heading)
         {
             float move = horse ? (speed > 9f ? 3f : speed > 3.5f ? 2f : 1f) : (speed > 5.5f ? 3f : speed > 2.2f ? 2f : 1f);
@@ -199,7 +243,7 @@ namespace RDR2Coop.Mod
 
         // Desync numbers for the log, once a minute: how far copies trail the owner's people and how often they're jumped.
         static double _gapSum; static long _gapN; static float _gapMax;
-        static int _jumpFar, _jumpStuck, _navTried, _navOk, _navGaveUp, _scenWanted, _scenPlaying;
+        static int _jumpFar, _jumpFarSeen, _jumpStuck, _navTried, _navOk, _navGaveUp, _scenWanted, _scenPlaying;
         static long _reportMs;
         static readonly System.Collections.Generic.Dictionary<int, long> _lastFar = new System.Collections.Generic.Dictionary<int, long>();
         static readonly System.Collections.Generic.Dictionary<int, (int n, float gap, RDR2.Math.Vector3 to, bool horse)> _farBy =
@@ -228,9 +272,9 @@ namespace RDR2Coop.Mod
             ReportWorstJumper();
             if (_gapN == 0) return;
             string scen = _scenWanted == 0 ? "none busy" : $"{100.0 * _scenPlaying / _scenWanted:0}% of busy-copy checks were playing it";
-            CoopScript.Log($"desync: copies trail by {_gapSum / _gapN:0.0} m on average, {_gapMax:0.0} m at most; jumped {_jumpFar}x far behind, {_jumpStuck}x stuck; " +
+            CoopScript.Log($"desync: copies trail by {_gapSum / _gapN:0.0} m on average, {_gapMax:0.0} m at most; jumped {_jumpFar}x far behind ({_jumpFarSeen} in view), {_jumpStuck}x stuck; " +
                            $"pathfinding {_navTried}x ({_navOk} got going, {_navGaveUp} gave up); scenarios: {scen}");
-            _gapSum = 0; _gapN = 0; _gapMax = 0; _jumpFar = _jumpStuck = _navTried = _navOk = _navGaveUp = _scenWanted = _scenPlaying = 0;
+            _gapSum = 0; _gapN = 0; _gapMax = 0; _jumpFar = _jumpFarSeen = _jumpStuck = _navTried = _navOk = _navGaveUp = _scenWanted = _scenPlaying = 0;
         }
 
         static void NoteStuck(bool horse, float gap, long now, bool ridden = false)

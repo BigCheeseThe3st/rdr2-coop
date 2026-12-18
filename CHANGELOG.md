@@ -3,15 +3,37 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
-## 0.9.3-beta.8 (beta, not released yet) - protocol 14
-- **Log only: when a copy of the host's people can't be made.** Guests' logs show the game refusing to create copies
-  of the host's people and animals, sometimes for minutes (NPCs missing on the guest's screen), while it holds 150
-  people, its limit. The log line now says what fills it at that moment: the people around you, the copies, your own
-  hidden people that still exist and everyone the mod made.
+## 0.9.3-beta.9 (beta, 18 Dec 2026) - protocol 14: one last Christmas beta
+**Not fully tested:** not tried in game yet.
+Movement now works the way RAGECOOP-V (the GTA V co-op mod, MIT licence) keeps people in step:
+- **People and horses are drawn where they are now, not where they were.** Copies were drawn about a tenth of a
+  second in the past on purpose (to smooth uneven updates), plus the network delay; they're now drawn that far ahead
+  along the way they're going.
+- **Pulled into place every frame instead of jumped.** A copy moves at the host's speed plus a pull towards where it
+  should be, stronger the further off it is; its walk or run only gives the animation. It turns halfway each frame.
+- **Jumped only when the error adds up:** a copy a little off for a long time, or far off for a moment, is put in place;
+  a stumble isn't. In view, walking round things still gets its chance first.
+- **People sitting in a wagon or on a horse aren't moved on their own** any more, which pulled them out of their seats.
+- **Copies that never appeared (#144, Szybowiec404):** most people and animals in random encounters were invisible to
+  guests, with only their red marker on the map. A copy not drawn 2 s after it's made gets its outfit again, and a
+  random outfit of its kind after 4 s. The log says how often.
+- **Log only: how many far jumps players could see.** The once-a-minute desync line now says how many of the
+  copies jumped to catch up were in view; most happen out of sight (far away or behind you), where nobody sees them.
+- **Log only: joining a host far away.** The log now says when the move next to the host didn't hold (the game put you
+  back where your own save left you, so the mod switched between your world and the host's until a second move), and
+  every switch to the host's world says how far away the host was.
+- **Log only: a partner's horse on your screen.** The log now says when your copy of a partner's horse is made again
+  (and why: it vanished, they changed horse, or it was too far from theirs), when it can't be made, and when your copy
+  of the partner falls off it while they're still riding (players saw a friend's horse throw them and sink into the
+  ground on one screen only).
 
 ## 0.9.3-beta.8 (beta, 15 Dec 2026) - protocol 14
 **Not fully tested:** built from bug reports, not tried in game yet.
 From grosterr's write-ups #125 and #126 (thank you), and Szybowiec404's #143:
+- **Log only: when a copy of the host's people can't be made.** Guests' logs show the game refusing to create copies
+  of the host's people and animals, sometimes for minutes (NPCs missing on the guest's screen), while it holds 150
+  people, its limit. The log line now says what fills it at that moment: the people around you, the copies, your own
+  hidden people that still exist and everyone the mod made.
 - **Guests hearing cutscene lines twice (#125):** a guest's copy of the host's cutscene kept speeding up or slowing down to stay in step, and changing speed mid-line doubled the audio. It now plays at normal speed unless it's more than 3 s out.
 - **Mission dialogue and ride-double stop as soon as a host cutscene starts loading (#125),** not only once it plays: no dialogue over the cutscene, and a guest sitting behind someone gets off first.
 - **NPC copies get off their horse when the host's NPC does (#126),** instead of staying mounted.

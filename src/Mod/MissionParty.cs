@@ -146,6 +146,7 @@ namespace RDR2Coop.Mod
         // hostState: the host's latest state (null if we have none yet).
         public void Tick(ServerLink link, PlayerState? hostState, long now)
         {
+            CheckMove();
             if (HostWorld.Swapping) return;   // the host's story is being swapped in: the screen and the player are the restore's
             if (HostWorld.HoldsParty) { _goNow = false; _prompt.Tick(false, now); return; }
             if (_mode == Mode.Hosting)
@@ -285,6 +286,23 @@ namespace RDR2Coop.Mod
             ENTITY.SET_ENTITY_COORDS(mover, at, false, false, false, false);
             for (int i = 0; i < 60 && !ENTITY.HAS_COLLISION_LOADED_AROUND_ENTITY(mover); i++) Script.Yield();
             CoopScript.Log($"party: moved next to the host at {at}");
+            _movedTo = at; _movedAtMs = Environment.TickCount; _moveCheck = true;
+        }
+
+        // Did the move hold? 16 Dec logs: right after a host-world restore the game put the guest back 2 km away and
+        // the area owner flipped host -> own -> host until a second move. One line 3 s after each move.
+        static Vector3 _movedTo;
+        static int _movedAtMs;
+        static bool _moveCheck;
+
+        static void CheckMove()
+        {
+            if (!_moveCheck || unchecked(Environment.TickCount - _movedAtMs) < 3000) return;
+            _moveCheck = false;
+            var me = Game.Player.Character;
+            if (me == null || !me.Exists()) return;
+            float d = me.Position.DistanceTo(_movedTo);
+            if (d > 50f) CoopScript.Log($"party: the move next to the host didn't hold: 3 s later we're {d:F0} m from where we were put, at {me.Position} (swapping {HostWorld.Swapping}, loading screen {DLC.GET_IS_LOADING_SCREEN_ACTIVE()})");
         }
 
         static void Say(string text) { if (!TableGames.Hold(text)) RDR2.UI.Screen.DisplaySubtitle(text); }

@@ -153,6 +153,7 @@ namespace RDR2Coop.Mod
             int sendHz = Clamp(ini.Get("Net", "SendHz", 30), 5, 60);
             int worldHz = Clamp(ini.Get("Net", "WorldHz", 20), 2, 30);
             _smoothingMs = Clamp(ini.Get("Net", "SmoothingMs", 70), 0, 500);
+            Peds.LeadSec = Math.Min(0.35f, (_smoothingMs + 50) / 1000f);   // undo the smoothing delay plus a typical one-way trip
             Peds.RetaskEveryMs = Clamp(ini.Get("Net", "RetaskMs", 150), 50, 1000);
             MirrorWorld.DriveMode = ini.Get("Net", "DriveMode", MirrorWorld.DriveMode);
             MirrorWorld.VehicleMode = ini.Get("Net", "VehicleMode", MirrorWorld.VehicleMode).ToLowerInvariant();
@@ -957,7 +958,8 @@ namespace RDR2Coop.Mod
             {
                 if (!bubble) _mirror.Clear();
                 if (_owner != 0 && !bubble) Say(owner == myId ? "Co-op: your game runs this area" : $"Co-op: sharing {_link.NameOf(owner)}'s world");
-                string why = owner != myId || _link.IAmHost ? ""
+                string why = _link.IAmHost ? ""
+                    : owner != myId ? (others.TryGetValue(_link.HostId, out var hd) ? $" (the host is {Vec3.Distance(hd.Position, myPos):F0} m away)" : "")
                     : Activities.Busy && !Tables.Seated ? " (we're busy with an activity: our game runs it)"
                     : $" ({Authority.WhyOwn(myPos, _link.HostId, others, _owner == 0 ? myId : _owner)})";
                 Log($"area owner {_owner} -> {owner}{why}");
