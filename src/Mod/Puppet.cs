@@ -220,6 +220,8 @@ namespace RDR2Coop.Mod
                     if (_horseFails++ % 50 == 0) CoopScript.Log($"stand-in {_ped}: horse {s.MountModel:X8} couldn't be made ({_horseFails}x; {why}): they ride on foot here meanwhile");
                     return;
                 }
+                _horseModel = s.MountModel;   // without this every tick saw "they ride X, ours was 0" and made a new horse (19 XII: Arthur riding backwards / floating)
+                fresh = true;
                 if (_horseFails > 0) { CoopScript.Log($"stand-in {_ped}: horse {s.MountModel:X8} made after {_horseFails} failed tries"); _horseFails = 0; }
                 if (++_horseSpawns <= 3 || _horseSpawns % 20 == 0) CoopScript.Log($"stand-in {_ped}: new horse {_horse} ({s.MountModel:X8}, #{_horseSpawns} for them; {why})");
                 ENTITY.SET_ENTITY_INVINCIBLE(_horse, true);

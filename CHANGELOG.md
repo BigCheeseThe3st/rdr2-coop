@@ -3,6 +3,10 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- Fixed: a partner's horse rode backwards or floated with no saddle: the stand-in never remembered the horse model it
+  had made, so it made a new horse every tick.
+
 ## 0.9.3-beta.9 (beta, 18 Dec 2026) - protocol 14: one last Christmas beta
 **Not fully tested:** not tried in game yet.
 Movement now works the way RAGECOOP-V (the GTA V co-op mod, MIT licence) keeps people in step:
