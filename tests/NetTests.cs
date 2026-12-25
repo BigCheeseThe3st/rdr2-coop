@@ -75,6 +75,7 @@ static class NetTests
         Run("settings: every key in RDR2Coop.ini has a row in F10 > Settings", SettingsCoverIni);
         Run("stand-in horse: made once, its breed remembered", StandInHorseIsRemembered);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
+        Run("copies: a full game swaps far ones for missing ones nearby", CopyRoomPlan);
         Run("world buffer blends positions per entity", WorldBufferBlends);
         Run("world buffer drops entities gone from the newest snapshot", WorldBufferDrops);
         Run("shot counter: new shots across wrap, capped burst", ShotCounter);
@@ -2868,6 +2869,24 @@ static class NetTests
         Check(string.Join(",", capped) == "6,2,5", "rider+horse pair skipped when one slot is left; the nearer horse alone fits: " + string.Join(",", capped));
         var nearGuest = EntitySelector.Pick(new[] { C(7, 300) }, new[] { new Vec3(0, 0, 0), new Vec3(290, 0, 0) }, 24);
         Check(nearGuest.Count == 1, "near another player counts too");
+    }
+
+    static void CopyRoomPlan()
+    {
+        CopyRoom.Copy R(ushort id, float d, bool key = false) => new CopyRoom.Copy { Id = id, Distance = d, Key = key };
+        string Ids(System.Collections.Generic.List<CopyRoom.Copy> l) => string.Join(",", l.ConvertAll(c => c.Id.ToString()));
+        CopyRoom.Plan(new[] { R(1, 20), R(2, 300), R(3, 200), R(4, 400, true) }, new[] { R(10, 150), R(11, 15), R(12, 100, true) }, out var make, out var remove);
+        Check(Ids(make) == "12,11" && Ids(remove) == "2,3", $"mission people first, then the nearest, for the farthest that may go: {Ids(make)} for {Ids(remove)}");
+        CopyRoom.Plan(new[] { R(1, 100) }, new[] { R(10, 70) }, out make, out remove);
+        Check(make.Count == 0 && remove.Count == 0, "not for a small gain");
+        CopyRoom.Plan(new[] { R(1, 75) }, new[] { R(10, 5) }, out make, out remove);
+        Check(remove.Count == 0, "a copy in view stays");
+        CopyRoom.Plan(new[] { R(1, 200), R(2, 210) }, new[] { R(10, 190, true), R(11, 5) }, out make, out remove);
+        Check(Ids(make) == "11" && Ids(remove) == "2", "one that gains too little doesn't stop the next");
+        var many = new System.Collections.Generic.List<CopyRoom.Copy>(); var want = new System.Collections.Generic.List<CopyRoom.Copy>();
+        for (ushort i = 0; i < 30; i++) { many.Add(R(i, 300)); want.Add(R((ushort)(100 + i), 10)); }
+        CopyRoom.Plan(many, want, out make, out remove);
+        Check(make.Count == CopyRoom.AtOnce && remove.Count == CopyRoom.AtOnce, "a few at a time");
     }
 
     static void SelectorPriorities()

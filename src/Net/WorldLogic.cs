@@ -118,6 +118,36 @@ namespace RDR2Coop.Net
         }
     }
 
+    // The game holds about 150 people and an owner can send more: when it's full, far copies make way for missing ones
+    // nearby. First come, first served left people next to a guest invisible (87 players' logs, 24 Dec 2026).
+    public static class CopyRoom
+    {
+        public const float KeepWithin = 80f;   // a copy this close is never removed: it would vanish in view
+        public const float Gain = 40f;         // the missing one has to be this much nearer (no swapping back and forth)
+        public const int AtOnce = 8;
+
+        public struct Copy
+        {
+            public ushort Id;
+            public float Distance;   // from this PC's player
+            public bool Key;         // on the map, hostile or a mission's: made first, never removed
+        }
+
+        // The missing copies to make now, and the ones to remove for them (as many of each).
+        public static void Plan(IEnumerable<Copy> shown, IEnumerable<Copy> missing, out List<Copy> make, out List<Copy> remove)
+        {
+            make = new List<Copy>(); remove = new List<Copy>();
+            var far = shown.Where(c => !c.Key && c.Distance > KeepWithin).OrderByDescending(c => c.Distance).Take(AtOnce).ToList();
+            foreach (var m in missing.OrderBy(c => c.Distance - (c.Key ? 1000f : 0f)))
+            {
+                if (remove.Count == far.Count) return;
+                if (far[remove.Count].Distance < m.Distance + Gain) continue;
+                remove.Add(far[remove.Count]);
+                make.Add(m);
+            }
+        }
+    }
+
     // Keeps recent world snapshots and returns every entity's state slightly in
     // the past, blended between the two snapshots either side of that moment.
     public sealed class WorldBuffer

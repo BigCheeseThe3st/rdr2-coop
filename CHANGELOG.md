@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.11 (beta, 25 Dec 2026) - protocol 14
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **People near you could be invisible in busy places (guests).** The game has room for about 150 people, and a host can
+  send more. Your game made them in the order they came, so once it was full, someone right next to you could be missing
+  while people far away were shown. Now the farthest ones (more than 80 m away) make way for missing ones nearby; mission
+  people, enemies and people marked on the map come first and are never removed (#153). You may see someone far off
+  disappear.
+- **More in the log:** when the game is full, how many people are missing, how near the nearest one is, and who was
+  swapped for whom.
+
 ## 0.9.3-beta.10 (beta, 25 Dec 2026) - protocol 14: the Christmas present
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **The game crashed when a partner took cover (0.9.1-beta.5 to 0.9.3-beta.9, 0.9.2 and 0.9.2.1 too).** Your game put

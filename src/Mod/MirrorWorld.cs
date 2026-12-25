@@ -354,11 +354,12 @@ namespace RDR2Coop.Mod
                     ped = Adopt(e);   // a matching ambient ped of ours: bound, not deleted + spawned
                     if (ped == 0)
                     {
-                        if (now < _noRoomUntil || !ModelReady(e.Model, now)) return;
+                        if (now < _noRoomUntil || WaitsForRoom(e.Id, now) || !ModelReady(e.Model, now)) return;
                         CoopScript.Trace($"mirror {e.Id}: spawn {e.Model:X8}");
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {
+                            if (MakeRoom(now)) return;
                             _noRoomUntil = now + 5000;   // no room for anyone: every copy waits, not one retry per model (JayBird, 13 Dec)
                             if (_retry.Failed(e.Model, now, 5000))
                                 // What fills the game when it refuses: the pool list alone said 0 most of the time (it fails), so count around us too.
@@ -572,6 +573,62 @@ namespace RDR2Coop.Mod
         // Busy towns stream dozens of models in at once, often slower than a
         // few frames: keep asking on later ticks and only give up after 15 s.
         long _noRoomUntil;
+        const int GameFull = 140;   // of the game's 150 or so people
+        long _roomMadeMs = -5000, _roomLogMs = -10000;
+        int _roomMade;
+        readonly HashSet<ushort> _roomFor = new HashSet<ushort>();                      // the missing copies the room is for
+        readonly Dictionary<ushort, long> _madeWay = new Dictionary<ushort, long>();   // removed for a nearer one: not made again before this
+
+        // Made way for a nearer copy a moment ago, or the room just made is for others.
+        bool WaitsForRoom(ushort id, long now)
+        {
+            if (_madeWay.TryGetValue(id, out long until))
+            {
+                if (now < until) return true;
+                _madeWay.Remove(id);
+            }
+            return _roomFor.Count > 0 && now - _roomMadeMs < 3000 && !_roomFor.Contains(id);
+        }
+
+        // The game refused a copy: when that's because it's full, the farthest copies go so missing ones nearby can come.
+        bool MakeRoom(long now)
+        {
+            if (now - _roomMadeMs < 5000) return false;
+            var me = Game.Player.Character.Position;
+            int people = Math.Max(World.GetAllPeds().Length, EntityScan.PedsNear(me, 200f).Count);   // the list often fails (0)
+            if (people < GameFull) return false;
+            var ridden = new HashSet<ushort>(_lastStates.Where(s => s.MountId != 0).Select(s => s.MountId));
+            var shown = new List<CopyRoom.Copy>(); var missing = new List<CopyRoom.Copy>();
+            foreach (var s in _lastStates)
+            {
+                const EntityFlags key = EntityFlags.Hostile | EntityFlags.Blipped | EntityFlags.Protected | EntityFlags.PlayerHorse;
+                var c = new CopyRoom.Copy { Id = s.Id, Distance = CoopScript.ToGame(s.Position).DistanceTo(me), Key = (s.Flags & key) != 0 };
+                if (_mirrors.TryGetValue(s.Id, out var m))
+                {
+                    // Riders, their horses and people in wagons stay whole; lent peds and cutscene parts aren't ours to remove.
+                    if (m.Bound || s.MountId != 0 || s.VehicleId != 0 || ridden.Contains(s.Id) || Cutscenes.Scripted.Contains(m.Ped)) continue;
+                    shown.Add(c);
+                }
+                else if (!s.Dead && !_taken.Contains(s.Id) && !_released.Contains(s.Id) && !_sim.ContainsKey(s.Id) && !_madeWay.ContainsKey(s.Id)
+                         && !_missingModels.Contains(s.Model) && _retry.CanTry(s.Model, now) && !ServiceHere(s)) missing.Add(c);
+            }
+            CopyRoom.Plan(shown, missing, out var make, out var remove);
+            _roomMadeMs = now;
+            _roomFor.Clear();
+            foreach (var c in remove) { Remove(c.Id); _madeWay[c.Id] = now + 30000; }
+            foreach (var c in make) _roomFor.Add(c.Id);
+            _roomMade += remove.Count;
+            if (now - _roomLogMs >= 10000)
+            {
+                _roomLogMs = now;
+                string nearest = missing.Count == 0 ? "none" : $"{missing.Min(c => c.Distance):0} m";
+                CoopScript.Log($"the game is full ({people} people): {missing.Count} copies missing (nearest {nearest}), {shown.Count} could go; " + (remove.Count == 0 ? "none far enough to swap"
+                    : $"removed {remove.Count} at {remove.Min(c => c.Distance):0}-{remove.Max(c => c.Distance):0} m for {string.Join(",", make.Select(c => $"{c.Id}{(c.Key ? "!" : "")} at {c.Distance:0} m"))}") + $"; {_roomMade} swapped so far");
+            }
+            if (remove.Count == 0) return false;
+            _noRoomUntil = now + 250;   // the game frees their places over the next frames
+            return true;
+        }
 
         bool ModelReady(uint model, long now)
         {
@@ -1394,7 +1451,7 @@ namespace RDR2Coop.Mod
         {
             _service.Clear();
             ShowHidden();
-            _taken.Clear();
+            _taken.Clear(); _madeWay.Clear(); _roomFor.Clear();
             _looks.Clear();
             foreach (var kv in _sim) _link?.SendAction(_ownerId, ActionKind.Return, kv.Key);   // else the owner streams it never again
             _sim.Clear();   // the peds themselves become plain ambient here; the owner's stream re-adopts them
