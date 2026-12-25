@@ -26,6 +26,8 @@ namespace RDR2Coop.Mod
             TASK.CLEAR_PED_TASKS(horse, true, false);   // stops where it is
             Lock(horse, true);
             Waiting[horse] = Environment.TickCount;
+            // One line per dismount: a horse one partner sees standing and the other sees gone is a desync.
+            CoopScript.Log($"stand-in {rider}: off their horse {horse}, it waits here ({Peds.Position(horse).DistanceTo(Peds.Position(rider)):F1} m from them, rider still on it {PED.IS_PED_ON_MOUNT(rider)}; {Waiting.Count} waiting)");
         }
 
         // They get on a horse again: false when this one waits too far from where they mount.
@@ -33,10 +35,13 @@ namespace RDR2Coop.Mod
             !Waiting.ContainsKey(horse) || Peds.Position(horse).DistanceTo(CoopScript.ToGame(mountAt)) <= ReuseRange;
 
         // It stops waiting: ridden again, or about to go. False if it wasn't waiting.
-        public static bool Take(int horse)
+        public static bool Take(int horse, string why)
         {
-            if (!Waiting.Remove(horse)) return false;
-            if (Peds.Exists(horse)) Lock(horse, false);
+            if (!Waiting.TryGetValue(horse, out int at)) return false;
+            Waiting.Remove(horse);
+            bool exists = Peds.Exists(horse);
+            if (exists) Lock(horse, false);
+            CoopScript.Log($"partner's horse {horse} stops waiting after {(Environment.TickCount - at) / 1000} s: {why} (still there {exists}; {Waiting.Count} waiting)");
             return true;
         }
 

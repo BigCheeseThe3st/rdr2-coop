@@ -8,7 +8,7 @@ namespace RDR2Coop.Net
     public enum WorldMoveKind { None, Join, Leave, Reswap, CharacterSwitch }
 
     // Question: our own Y/N about the last session's checkpoint is up (it showed as Saving until 11 Dec).
-    public enum WorldBlocker { None, Swap, Loading, Intro, Cutscene, Fade, Dead, Saving, OwnMission, Activity, Question }
+    public enum WorldBlocker { None, Swap, Loading, Intro, Cutscene, Fade, Dead, Saving, OwnMission, Activity, Question, SaveSearch }
 
     public static class WorldBlockerInfo
     {
@@ -26,6 +26,7 @@ namespace RDR2Coop.Net
                 case WorldBlocker.OwnMission: return "own-mission";
                 case WorldBlocker.Activity: return "activity";
                 case WorldBlocker.Question: return "question";
+                case WorldBlocker.SaveSearch: return "save-search";
                 default: return "none";
             }
         }
@@ -44,6 +45,7 @@ namespace RDR2Coop.Net
                 case WorldBlocker.OwnMission: return "mission";
                 case WorldBlocker.Activity: return "activity";
                 case WorldBlocker.Question: return "Y/N question";
+                case WorldBlocker.SaveSearch: return "search for your saves";
                 default: return "";
             }
         }

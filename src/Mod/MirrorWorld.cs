@@ -421,7 +421,7 @@ namespace RDR2Coop.Mod
                 m.SeenDead = true; m.AliveReadings = 0;
                 if (deadHere)
                 {
-                    if (m.KillSetMs > 0) { long took = now - m.KillSetMs; _deaths++; _deathMsSum += took; _deathMsMax = Math.Max(_deathMsMax, took); m.KillSetMs = -1; }
+                    if (m.KillSetMs > 0) { long took = now - m.KillSetMs; _deaths++; _deathMsSum += took; _deathMsMax = Math.Max(_deathMsMax, took); m.KillSetMs = -1; _deathIds += $" {e.Id}"; }
                     return;
                 }
                 if (m.KillSetMs == 0)
@@ -736,10 +736,11 @@ namespace RDR2Coop.Mod
                 CoopScript.Log($"vehicles ({VehicleMode}): {_vehicles.Count} copies, gap avg {_gapSum / Math.Max(1, _gapCount):0.0} m, max {_gapMax:0.0} m, snaps {_snaps}");
             _gapSum = 0; _gapCount = 0; _gapMax = 0; _snaps = 0;
             if (_deaths > 0)
-                CoopScript.Log($"copy deaths: {_deaths} copies died here after the owner's NPC, {_deathMsSum / _deaths} ms avg, max {_deathMsMax} ms after health 0");
-            _deaths = 0; _deathMsSum = 0; _deathMsMax = 0;
+                CoopScript.Log($"copy deaths: {_deaths} copies died here after the owner's NPC, {_deathMsSum / _deaths} ms avg, max {_deathMsMax} ms after health 0; their ids:{_deathIds}");
+            _deaths = 0; _deathMsSum = 0; _deathMsMax = 0; _deathIds = "";
         }
         int _deaths; long _deathMsSum, _deathMsMax;
+        string _deathIds = "";   // the owner's log names the same ids ("our NPC N died")
 
         // Driving style for the copies' drivers (GTA-family "normal").
         public static int DriveMode = 786603;

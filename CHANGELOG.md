@@ -3,6 +3,34 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.10 (beta, 25 Dec 2026) - protocol 14: the Christmas present
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **The game crashed when a partner took cover (0.9.1-beta.5 to 0.9.3-beta.9, 0.9.2 and 0.9.2.1 too).** Your game put
+  their character into cover too, and that crashed it, often within seconds: worst in the first mission's shootout and
+  against the O'Driscolls, but in any fight. A partner in cover is now shown crouching there instead (#44). Staying on
+  an older version? Everyone sets F10 twice > Settings > "Partners' stance" to off.
+- **A partner's horse was made again and again on your screen (beta.9 only).** While a partner rode, your game deleted
+  their horse and made a new one many times a second: the horse flickered, the partner fell off it or rode on foot, and
+  the game could stutter. A logging change in beta.9 caused it. The horse is now made once and kept.
+  (Szybowiec404 found the same cause and sent a fix with a test, #151: thank you.)
+- **Joining the host's story when the game is in a protected folder** (Program Files, some other drives): Windows didn't
+  let the game write its backup of your saves there, so you stayed in your own story ("your saves couldn't be backed
+  up"), every time. The backup now goes to your own AppData\Local\RDR2Coop folder when the game's folder can't be
+  written; everyone else's stays where it was. Your own mission medals are kept there too. The log says which folder.
+- **Co-op switched itself off while joining a friend (saves not in Documents).** When your saves aren't in the usual
+  Documents folder (moved Documents, OneDrive), the mod searches for them when you join a host. On a slow disk that took
+  5 to 44 seconds: the game froze, and the mod was stopped for not answering, with co-op dead until Insert. The search
+  now runs in the background and the join waits for it ("joining after the search for your saves").
+- **A setting that can't be saved says what to do:** when Windows won't let the game change scripts\RDR2Coop.ini, the
+  message now gives the steps instead of "Access to the path ... is denied".
+- **More in the log (for bug reports):** when a partner gets off their horse and it waits for them, when that horse stops
+  waiting (they got back on, or it went, and after how long), and why a guest at the host's mission marker did or didn't
+  ask the host over, and why the host's "press Y to join them" went away. Nothing else changes.
+- **More in the log for two reports:** when someone in the host's world dies, the host's log now says who or what killed
+  them and whether they belong to the running mission (#150: a mission character died though nobody shot him), with the
+  number the guest's log uses for the same person. And for "I can't hear my friend shoot": how many of a partner's shots
+  arrived, how many were fired on your screen, and why the rest weren't.
+
 ## 0.9.3-beta.9 (beta, 18 Dec 2026) - protocol 14: one last Christmas beta
 **Not fully tested:** not tried in game yet.
 Movement now works the way RAGECOOP-V (the GTA V co-op mod, MIT licence) keeps people in step:

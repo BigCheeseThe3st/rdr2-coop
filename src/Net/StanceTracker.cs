@@ -80,6 +80,9 @@ namespace RDR2Coop.Net
             return step;
         }
 
+        /// <summary>Shown crouched: they crouch, or they're in cover.</summary>
+        public static bool Low(PoseFlags pose) => (pose & (PoseFlags.Crouching | PoseFlags.Cover)) != 0;
+
         // Left on another level: more than 1.5 m above or below them while nearly under or over them
         // (further off, the follow code catches it up).
         public static bool OffLevel(Vec3 standIn, Vec3 them)

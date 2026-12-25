@@ -73,6 +73,7 @@ static class NetTests
         Run("menu remembers each tab, selection and scroll through changes and searches", MenuPositions);
         Run("menu cycles choices, bounds numbers and maps wardrobe pieces", MenuChoices);
         Run("settings: every key in RDR2Coop.ini has a row in F10 > Settings", SettingsCoverIni);
+        Run("stand-in horse: made once, its breed remembered", StandInHorseIsRemembered);
         Run("selector: hostiles win ties, far dead bodies dropped", SelectorPriorities);
         Run("world buffer blends positions per entity", WorldBufferBlends);
         Run("world buffer drops entities gone from the newest snapshot", WorldBufferDrops);
@@ -133,6 +134,7 @@ static class NetTests
         Run("bubbles: link at 320 m, hold to 390 m, never when away, no chains; the host spawns in an overlap; strict follow only in the host's mission", BubbleRules);
         Run("host's world: full transfer with lost and shuffled pieces, a bad piece, SHA check, merge keeps the guest's own slots", WorldShareTransfer);
         Run("host's world: changes as diff lines, own slots never sent or written, sums find a lost change, chunk resend fixes it", WorldShareDiffs);
+        Run("mod folder: the player's own folder when the game's can't be written, and a join that never ended is found where it was", ModFolderPick);
         Run("save guard: the guest's saves backed up, an autosave of the host's world moved aside and the original put back, new and missing files, crash marker", SaveGuardFiles);
         Run("room by name (Server= holding a room's name): exact name any case, else the only one containing it", RoomByName);
         Run("stats: counters add, share and parse, bad parts dropped", StatsRoundTrip);
@@ -2798,6 +2800,16 @@ static class NetTests
     static Candidate C(int h, float x, int mount = 0, bool dead = false, bool hostile = false) =>
         new Candidate { Handle = h, Position = new Vec3(x, 0, 0), MountHandle = mount, Dead = dead, Hostile = hostile };
 
+    // beta.9 lost the line that remembers the made horse's breed: every tick deleted it and made another.
+    static void StandInHorseIsRemembered()
+    {
+        var dir = new System.IO.DirectoryInfo(System.IO.Directory.GetCurrentDirectory());
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "RDR2Coop.ini"))) dir = dir.Parent;
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(dir.FullName, "src", "Mod", "Puppet.cs"));
+        int made = src.IndexOf("_horse = Peds.Spawn("), kept = src.IndexOf("_horseModel = s.MountModel;"), next = src.IndexOf("if (!_wasMounted ||");
+        Check(made >= 0 && kept > made && next > kept, "stand-in horse: its breed is remembered once it's made");
+    }
+
     // The author (6 Dec 2026): settings like AppearAs belong in the menu. A new ini key without a row fails here.
     static void SettingsCoverIni()
     {
@@ -2840,6 +2852,8 @@ static class NetTests
             Check(found.Count == 1 && found[0] == a, "found: " + string.Join(", ", found));
             Check(SaveSearch.Find(new[] { root }, 10).Count == 2, "deeper search finds both");
             Check(SaveSearch.Find(new[] { root }, 10, 3).Count == 0, "folder cap holds");
+            int asked = 0;
+            Check(SaveSearch.Find(new[] { root }, 10, stop: () => ++asked > 2).Count == 0 && asked == 3, "stops when told to");
         }
         finally { try { System.IO.Directory.Delete(root, true); } catch (System.Exception) { } }
     }
@@ -2923,6 +2937,7 @@ static class NetTests
     {
         var t = new StanceTracker();
         Check(t.Update(PoseFlags.None, false, 0) == StanceStep.None, "no pose (older versions): nothing");
+        Check(StanceTracker.Low(PoseFlags.Cover | PoseFlags.Aiming) && StanceTracker.Low(PoseFlags.Crouching) && !StanceTracker.Low(PoseFlags.Aiming | PoseFlags.Jumping), "in cover or crouching: shown crouched");
         Check(t.Update(PoseFlags.Crouching | PoseFlags.Swimming, false, 50) == StanceStep.None, "crouching and swimming start no move");
         Check(t.Update(PoseFlags.Jumping, true, 100) == (StanceStep.Jump | StanceStep.Hold), "a jump: one jump, steering waits");
         Check(t.Update(PoseFlags.Jumping, true, 200) == StanceStep.Hold, "no second jump while the flag stays up");
@@ -3257,6 +3272,27 @@ static class NetTests
         Check(bad.Count == 1 && bad[0] == chunk, "sums point at the one chunk with the lost change: " + string.Join(",", bad));
         foreach (var l in WorldShare.Chunk(4, host, chunk)) WorldShare.Apply(l, guest);
         Check(sums.SelectMany(l => WorldShare.Mismatches(l, guest)).Count() == 0 && guest[17504 - WorldLayout.First + 3] == 4242, "after the chunk resend every sum matches");
+    }
+
+    static void ModFolderPick()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rdr2coop-folder-" + Guid.NewGuid().ToString("N"));
+        string game = System.IO.Path.Combine(root, "game"), own = System.IO.Path.Combine(root, "own"), locked = System.IO.Path.Combine(root, "locked");
+        System.IO.Directory.CreateDirectory(root);
+        try
+        {
+            Check(ModFolder.Pick(game, own) == game, "a writable game folder is used");
+            Check(System.IO.Directory.GetFiles(root, "*", System.IO.SearchOption.AllDirectories).Length == 0, "the write test leaves nothing behind");
+            System.IO.File.WriteAllText(locked, "");   // a file where the folder should be: can't be written, for any user
+            Check(ModFolder.Pick(locked, own) == own, "no write access: the player's own folder");
+            Check(ModFolder.Pick(locked, locked) == locked, "neither can be written: the game folder, as before");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(own, "backup", SaveGuard.Marker), "x");
+            Check(ModFolder.Pick(game, own) == own, "a join that never ended is finished from its own folder, even when the game's can be written again");
+            System.IO.File.Delete(System.IO.Path.Combine(own, "backup", SaveGuard.Marker));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(own, ModFolder.Ratings), "x");
+            Check(ModFolder.Pick(game, own) == own, "own mission ratings waiting to be restored are found too");
+        }
+        finally { try { System.IO.Directory.Delete(root, true); } catch (Exception) { } }
     }
 
     static void SaveGuardFiles()
@@ -4149,6 +4185,11 @@ static class NetTests
         s.Request(WorldMoveKind.Join, "session joined", 1000);
         s.Evaluate(WorldBlocker.Saving, 1500, out _, out _, out _);
         Check(s.StatusText("Arthur") == "host world: joining Arthur's story (waiting for saving)", "a real save still reads saving");
+        var f = new HostWorldQueue();
+        f.Request(WorldMoveKind.Join, "session joined", 1000);
+        Check(!f.Evaluate(WorldBlocker.SaveSearch, 1500, out _, out _, out _), "a join waits for the background search for the saves");
+        Check(f.SubtitleText("Arthur") == "Co-op: joining Arthur's story after the search for your saves", "and says so");
+        Check(f.Evaluate(WorldBlocker.None, 40000, out _, out _, out _) && f.Kind == WorldMoveKind.Join, "then goes on");
     }
 
     static void AuthorityOwnerHold()

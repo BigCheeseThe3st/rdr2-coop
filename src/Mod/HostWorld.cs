@@ -54,7 +54,9 @@ namespace RDR2Coop.Mod
         long _lastCheckpointMs, _autosaveAt = -1, _askRecoverMs = -1, _lastRecoverSay;
         bool _ownFromFile, _ownRestartTimedOut;   // the leave restores own-world.bin's own player as it is (the checkpoint), not the live one; timed-out Ch.1 restart cleared intro hold
         long _outSinceMs = -1;
-        static readonly string Root = Path.Combine("RDR2Coop", "backup");
+        static readonly string GameDir = "RDR2Coop", OwnDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RDR2Coop");
+        internal static readonly string ModDir = ModFolder.Pick(GameDir, OwnDir);
+        static readonly string Root = Path.Combine(ModDir, "backup");
         static readonly string OwnFile = Path.Combine(Root, "own-world.bin");
         static readonly string OwnMissionFile = Path.Combine(Root, OwnMissionFileName);
         // Written when we start taking our own story back, deleted once it's back in the game: a mod that starts again
@@ -515,6 +517,7 @@ namespace RDR2Coop.Mod
                 return WorldBlocker.Question;   // a Y brings our own story back first, so the join waits for the answer
             if (move != WorldMoveKind.Leave && _autosaveAt >= 0)
                 return WorldBlocker.Saving;
+            if (move != WorldMoveKind.Leave && !InHostStory && SearchingSaves()) return WorldBlocker.SaveSearch;
             return WorldBlocker.None;
         }
 
@@ -556,6 +559,7 @@ namespace RDR2Coop.Mod
             _host = host; _asm.Reset(); _pending = null; _lastAskMs = 0; _lastDiffSeq = 0; _lastSumsSeq = uint.MaxValue;
             _askingSinceMs = _nowMs; _lastWaitHostSayMs = -1; _loggedHostSilent = false;
             _reasking = InHostStory; _g = G.Asking;
+            if (!InHostStory) SearchingSaves();   // starts it now: usually done by the time the host's world is here
         }
 
         unsafe void PostLeaveTick(long now)
@@ -728,6 +732,7 @@ namespace RDR2Coop.Mod
         // is loaded now: take our own world back too. Otherwise just end the guard.
         public void AtStart(long now)
         {
+            if (ModDir != GameDir) CoopScript.Log($"host world: save backups and your own story are kept in {ModDir} ({(SaveGuard.Pending(Root) != null ? "a join from there hasn't ended" : "no write access to RDR2Coop\\ in the game folder, or a restore from there is waiting")})");
             var pending = SaveGuard.Pending(Root);
             if (pending == null) return;
             DateTime started;
@@ -848,7 +853,7 @@ namespace RDR2Coop.Mod
                 _askRecoverMs = -1;
                 // Aside, as a decline keeps it: the next join would write over it.
                 try { File.Move(OwnFile, OwnFile + ".unanswered-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")); } catch (Exception) { }
-                CoopScript.Log("host world: no answer about the last session's checkpoint: left as it is (kept aside in RDR2Coop\\backup)");
+                CoopScript.Log("host world: no answer about the last session's checkpoint: left as it is (kept aside in " + Root + ")");
                 return;
             }
             bool joinWaits = _queue.Kind == WorldMoveKind.Join || _queue.Kind == WorldMoveKind.CharacterSwitch || _queue.Kind == WorldMoveKind.Reswap;
@@ -882,7 +887,7 @@ namespace RDR2Coop.Mod
                 if (key == System.Windows.Forms.Keys.N)
                 {
                     try { File.Move(OwnFile, OwnFile + ".declined-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")); } catch (Exception) { }
-                    CoopScript.Log("host world: checkpoint declined (kept aside in RDR2Coop\\backup)");
+                    CoopScript.Log("host world: checkpoint declined (kept aside in " + Root + ")");
                     CoopScript.Say("Co-op: left as it is");
                     return true;
                 }
@@ -936,6 +941,7 @@ namespace RDR2Coop.Mod
         /// <summary>The mod stopping (Insert) mid-restore: never leave the player frozen behind a black screen.</summary>
         public unsafe void OnAbort()
         {
+            _stopSearch = true;
             RestartingOwnMission = false;
             _cancelledOwnRestartForJoin = false;
             _ch1Boundary.Restore();
@@ -1366,38 +1372,64 @@ namespace RDR2Coop.Mod
 
         // The profile the running game writes to: newest save written since the game started, else the newest at all.
         public static string SaveFolderSetting = "";   // [Gameplay] SaveFolder: where the game's saves are, when not in Documents
-        static List<string> _searched;                  // the search below runs once a session
+        static System.Threading.Tasks.Task<List<string>> _search;   // the search below: once a session, in the background
+        static volatile bool _stopSearch;                           // the mod is stopping
+
+        static string Profiles()
+        {
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            return string.IsNullOrEmpty(docs) ? "" : Path.Combine(docs, "Rockstar Games", "Red Dead Redemption 2", "Profiles");
+        }
+
+        static List<string> UsualSaves(string profiles) => !Directory.Exists(profiles) ? new List<string>()
+            : Directory.GetDirectories(profiles).Where(d => Directory.GetFiles(d, SaveSearch.Pattern).Length > 0).ToList();
+
+        // Saves elsewhere (Documents moved, OneDrive, another save location): looked for once, off the game's thread. It took
+        // up to 44 s in players' logs, and the loader stops the mod when one tick takes 5 s. True while it's still looking.
+        static bool SearchingSaves()
+        {
+            if (_search == null)
+            {
+                if (SaveFolderSetting.Length > 0) return false;
+                try { if (UsualSaves(Profiles()).Count > 0) return false; }
+                catch (Exception) { return false; }   // ProfileFolder says what's wrong
+                CoopScript.Log("host world: no saves in the usual folder: searching for them in the background");
+                _search = System.Threading.Tasks.Task.Run(() => SearchUsualPlaces());
+            }
+            return !_search.IsCompleted;
+        }
+
+        static List<string> SearchUsualPlaces()
+        {
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), od = Environment.GetEnvironmentVariable("OneDrive") ?? "";
+            var roots = new[] { docs, od.Length > 0 ? Path.Combine(od, "Documents") : "", od, Path.Combine(home, "Documents"),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Path.Combine(home, "Saved Games"),
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                AppDomain.CurrentDomain.BaseDirectory, Directory.GetCurrentDirectory() };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var ours = new[] { GameDir, OwnDir }.Select(d => Path.GetFullPath(Path.Combine(d, "backup"))).ToList();   // our own backups of the saves: never the game's folder
+            var found = SaveSearch.Find(roots, stop: () => _stopSearch).Where(d => !ours.Any(o => Path.GetFullPath(d).StartsWith(o, StringComparison.OrdinalIgnoreCase))).ToList();
+            CoopScript.Log($"host world: no saves in Documents\\Rockstar Games\\Red Dead Redemption 2\\Profiles; searched the usual places in {sw.ElapsedMilliseconds} ms{(_stopSearch ? " (cut short: the mod stopped)" : "")}: " +
+                           (found.Count == 0 ? "none found (set [Gameplay] SaveFolder= in RDR2Coop.ini to the folder with your saves)" : string.Join(" | ", found)));
+            return found;
+        }
 
         static string ProfileFolder()
         {
             try
             {
-                string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                string profiles = string.IsNullOrEmpty(docs) ? "" : Path.Combine(docs, "Rockstar Games", "Red Dead Redemption 2", "Profiles");
+                string profiles = Profiles();
                 List<string> saveDirs;
                 if (SaveFolderSetting.Length > 0)
                 {
                     saveDirs = SaveSearch.Find(new[] { SaveFolderSetting }, 3);
                     CoopScript.Log($"host world: [Gameplay] SaveFolder {SaveFolderSetting}: {saveDirs.Count} folder(s) with saves");
                 }
-                else if (Directory.Exists(profiles) && (saveDirs = Directory.GetDirectories(profiles).Where(d => Directory.GetFiles(d, SaveSearch.Pattern).Length > 0).ToList()).Count > 0) { }
-                else
+                else if ((saveDirs = UsualSaves(profiles)).Count == 0)
                 {
-                    // Saves elsewhere (Documents moved, OneDrive, another save location): look in the usual places once.
-                    if (_searched == null)
-                    {
-                        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), od = Environment.GetEnvironmentVariable("OneDrive") ?? "";
-                        var roots = new[] { docs, od.Length > 0 ? Path.Combine(od, "Documents") : "", od, Path.Combine(home, "Documents"),
-                            Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Path.Combine(home, "Saved Games"),
-                            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                            AppDomain.CurrentDomain.BaseDirectory, Directory.GetCurrentDirectory() };
-                        var sw = System.Diagnostics.Stopwatch.StartNew();
-                        string ours = Path.GetFullPath(Root);   // our own backups of the saves: never the game's folder
-                        _searched = SaveSearch.Find(roots).Where(d => !Path.GetFullPath(d).StartsWith(ours, StringComparison.OrdinalIgnoreCase)).ToList();
-                        CoopScript.Log($"host world: no saves in Documents\\Rockstar Games\\Red Dead Redemption 2\\Profiles; searched the usual places in {sw.ElapsedMilliseconds} ms: " +
-                                       (_searched.Count == 0 ? "none found (set [Gameplay] SaveFolder= in RDR2Coop.ini to the folder with your saves)" : string.Join(" | ", _searched)));
-                    }
-                    saveDirs = _searched;
+                    SearchingSaves();   // already done: a join waits for it (CurrentBlocker)
+                    if (_search != null) saveDirs = _search.Result;
                 }
                 var dirs = saveDirs.Where(Directory.Exists).Select(d => (d, t: Directory.GetFiles(d, SaveSearch.Pattern).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max()))
                                    .OrderByDescending(x => x.t).ToList();

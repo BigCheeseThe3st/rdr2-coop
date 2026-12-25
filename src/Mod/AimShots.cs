@@ -15,14 +15,20 @@ namespace RDR2Coop.Mod
     {
         static byte _shots;
         static bool _wasShooting;
+        static int _logShots;      // ours since the last log line
+        static long _logMs;
 
         // Every frame: IS_PED_SHOOTING is true only around the frame a shot leaves.
-        public static void CountShots(int me)
+        public static void CountShots(int me, long now)
         {
             if (!Visuals.Aiming) return;
             bool shooting = PED.IS_PED_SHOOTING(me);
-            if (shooting && !_wasShooting) _shots++;
+            if (shooting && !_wasShooting) { _shots++; _logShots++; }
             _wasShooting = shooting;
+            if (_logShots == 0 || now - _logMs < 10000) return;
+            _logMs = now;
+            CoopScript.Log($"our shots: {_logShots} counted for partners, weapon {Peds.CurrentWeapon(me):X8}");   // pairs with "shots of stand-in" in theirs
+            _logShots = 0;
         }
 
         // Once Weapon is filled in.
@@ -120,12 +126,27 @@ namespace RDR2Coop.Mod
             int fired = Shots.NewShots(_lastShots, s.Shots);
             _lastShots = s.Shots;
             _fire.Add(fired);
+            _told += fired;
             uint held = Peds.CurrentWeapon(ped);
-            if (held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held))) { _fire.Clear(); return; }
+            if (held == 0 || !(WEAPON.IS_WEAPON_A_GUN(held) || WEAPON.IS_WEAPON_BOW(held))) { _noGun += _fire.Pending; _fire.Clear(); LogShots(ped, held, s, now); return; }
             var target = (s.Pose & PoseFlags.Aiming) != 0 && (s.AimAt.X != 0f || s.AimAt.Y != 0f)
                 ? CoopScript.ToGame(s.AimAt)
                 : Gunfire.HipFireTarget(s.Position, s.Heading);
-            _fire.Tick(ped, held, target, 0.15f, now);
+            if (_fire.Tick(ped, held, target, 0.15f, now)) { _shown++; if (_fire.NoMuzzle) _noMuzzle++; }
+            LogShots(ped, held, s, now);
+        }
+
+        int _told, _shown, _noGun, _noMuzzle;   // since the last log line
+        long _shotLogMs;
+
+        // For "I can't hear my friend shoot": what became of their shots here, at most every 10 s while they shoot.
+        void LogShots(int ped, uint held, PlayerState s, long now)
+        {
+            if (_told == 0 || _fire.Pending > 0 || now - _shotLogMs < 10000) return;
+            _shotLogMs = now;
+            CoopScript.Log($"shots of stand-in {ped}: {_told} told, {_shown} fired here ({_noMuzzle} without a gun muzzle), {_noGun} dropped (no gun in its hand), " +
+                           $"{_told - _shown - _noGun} dropped (too many at once); they hold {s.Weapon:X8}, it holds {held:X8}, {Vec3.Distance(CoopScript.ToNet(Peds.Position(ped)), s.Position):0.0} m from where they are");
+            _told = _shown = _noGun = _noMuzzle = 0;
         }
     }
 }

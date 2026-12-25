@@ -71,12 +71,17 @@ namespace RDR2Coop.Mod
             if (_askedBy == 0) return;
             // A mission of ours started meanwhile (the markers were where missions start), or an activity
             // of ours did (Y isn't ours then): the offer is over.
-            if (now > _offerUntil || MissionProbe.StoryMission || Activities.Busy) { _askedBy = 0; _goPending = false; return; }
+            if (now > _offerUntil || MissionProbe.StoryMission || Activities.Busy)
+            {
+                CoopScript.Log($"offer to join {link.NameOf(_askedBy)} at the mission marker over: {(now > _offerUntil ? "Y not pressed in time" : MissionProbe.StoryMission ? "a mission of ours started" : "an activity of ours is running")}");
+                _askedBy = 0; _goPending = false; return;
+            }
             if (_goPending)
             {
                 _goPending = false;
                 var st = stateOf(_askedBy);
                 if (st.HasValue) GoTo(CoopScript.ToGame(st.Value.Position), link.NameOf(_askedBy));
+                else CoopScript.Log($"Y pressed to join {link.NameOf(_askedBy)} at the mission marker, but we have no position for them: not moved");
                 _askedBy = 0;
                 return;
             }
@@ -98,9 +103,14 @@ namespace RDR2Coop.Mod
             bool arrived = atOne && !_wasAtOne;
             _wasAtOne = atOne;
             var h = host.Value;
-            if (!arrived || (h.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0) return;
-            if (me.DistanceTo(CoopScript.ToGame(h.Position)) < HostFarAway || now - _lastAskMs < AskEveryMs) return;
+            if (!arrived) return;
+            float hostAway = me.DistanceTo(CoopScript.ToGame(h.Position));
+            // Once per arrival, so not spammy: why the host wasn't asked over (they'd see no prompt).
+            if ((h.Flags & (StateFlags.InCutscene | StateFlags.ScreenFaded)) != 0) { CoopScript.Log($"at the host's mission marker: host {link.HostId} in a cutscene or faded ({h.Flags}): not asking"); return; }
+            if (hostAway < HostFarAway) { CoopScript.Log($"at the host's mission marker: host {link.HostId} is {hostAway:F0} m away already: not asking"); return; }
+            if (now - _lastAskMs < AskEveryMs) { CoopScript.Log($"at the host's mission marker: asked {(now - _lastAskMs) / 1000} s ago: not again yet"); return; }
             _lastAskMs = now;
+            CoopScript.Log($"at the host's mission marker: asked host {link.HostId} over ({hostAway:F0} m away)");
             link.SendParty(new PartyMsg { Kind = PartyKind.AtObjective });
             Say($"Co-op: you're at {link.NameOf(link.HostId)}'s mission marker - {link.NameOf(link.HostId)} can press Y to join you");
         }
@@ -126,7 +136,11 @@ namespace RDR2Coop.Mod
 
         public void OnAtObjective(byte from, ServerLink link, long now)
         {
-            if (!Sync.MissionSteps || !link.IAmHost || MissionProbe.InMissionScene || MissionProbe.StoryMission) return;
+            if (!Sync.MissionSteps || !link.IAmHost || MissionProbe.InMissionScene || MissionProbe.StoryMission)
+            {
+                CoopScript.Log($"{link.NameOf(from)} asked us to the mission marker: ignored (steps on {Sync.MissionSteps}, host {link.IAmHost}, mission scene {MissionProbe.InMissionScene}, story mission {MissionProbe.StoryMission})");
+                return;
+            }
             _askedBy = from;
             _offerUntil = now + OfferMs;
             _lastSay = 0;

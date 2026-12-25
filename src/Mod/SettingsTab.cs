@@ -314,7 +314,9 @@ namespace RDR2Coop.Mod
             catch (Exception e)
             {
                 CoopScript.Log("settings: couldn't save " + key + " (" + e.Message + ")");
-                CoopScript.Say("Couldn't save the setting: " + e.Message);
+                CoopScript.Say(e is UnauthorizedAccessException
+                    ? "Couldn't save the setting: Windows won't let the game change scripts\\RDR2Coop.ini. Close the game, right-click that file > Properties, untick Read-only; or edit it in Notepad run as administrator"
+                    : "Couldn't save the setting: " + e.Message);
                 return false;
             }
         }

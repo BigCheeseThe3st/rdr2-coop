@@ -17,9 +17,9 @@ namespace RDR2Coop.Mod
         public static bool DryRun = true;   // [Gameplay] AchievementsDryRun=Yes
 
         const int PollEveryMs = 1000;
-        static readonly string JournalPath = Path.Combine("RDR2Coop", "achievements.tsv");
-        static readonly string PendingPath = Path.Combine("RDR2Coop", "achievements-pending.txt");
-        static readonly string RatingsPath = Path.Combine("RDR2Coop", "achievements-ratings.tsv");
+        static readonly string JournalPath = Path.Combine(HostWorld.ModDir, "achievements.tsv");
+        static readonly string PendingPath = Path.Combine(HostWorld.ModDir, "achievements-pending.txt");
+        static readonly string RatingsPath = Path.Combine(HostWorld.ModDir, ModFolder.Ratings);
 
         readonly AchievementJournal _journal = new AchievementJournal();
         readonly PendingAchievementStore _pendingStore = new PendingAchievementStore();

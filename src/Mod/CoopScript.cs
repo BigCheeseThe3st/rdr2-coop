@@ -966,7 +966,7 @@ namespace RDR2Coop.Mod
                 _owner = owner;
             }
 
-            AimSender.CountShots(me.Handle);
+            AimSender.CountShots(me.Handle, now);
             if (now - _lastSendMs >= _sendEveryMs)
             {
                 _lastSendMs = now;

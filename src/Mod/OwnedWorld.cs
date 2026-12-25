@@ -139,6 +139,7 @@ namespace RDR2Coop.Mod
             _ids.KeepOnly(picked.Concat(pickedVehicles).Concat(_trainIds).ToList(), now);
             _trainIds.Clear();
             _tracked = picked;
+            _aliveSent.IntersectWith(picked);
             foreach (var h in _shots.Keys.Where(h => !picked.Contains(h)).ToList())
             {
                 _shots.Remove(h);
@@ -310,6 +311,8 @@ namespace RDR2Coop.Mod
             };
             int max = Math.Max(1, ENTITY.GET_ENTITY_MAX_HEALTH(h, false));
             e.HealthPct = (byte)Math.Max(0, Math.Min(100, ENTITY.GET_ENTITY_HEALTH(h) * 100 / max));
+            if (!c.Dead) _aliveSent.Add(h);
+            else if (_aliveSent.Remove(h)) LogDeath(h, e, meH, followers, now);
             if (c.Dead) e.Flags |= EntityFlags.Dead;
             if (c.Hostile) e.Flags |= EntityFlags.Hostile;
             if (ENTITY.GET_IS_ANIMAL(h)) e.Flags |= EntityFlags.Animal;
@@ -511,6 +514,30 @@ namespace RDR2Coop.Mod
             int me = PLAYER.PLAYER_PED_ID();
             _combat = EntityScan.Peds(new[] { at }, radius).Any(h => Peds.Exists(h) && !PED.IS_PED_A_PLAYER(h) && !ENTITY.IS_ENTITY_DEAD(h) && PED.IS_PED_IN_COMBAT(h, me));
             return _combat;
+        }
+
+        // NPCs we sent alive: the next dead reading is a death partners see too (#150: "he died and nobody shot him").
+        readonly HashSet<int> _aliveSent = new HashSet<int>();
+        const int DeathLinesPer10s = 8;   // for bystanders; a mission's own people are always logged
+        long _deathWindowMs;
+        int _deathLines, _deathsUnlogged;
+
+        void LogDeath(int h, EntityState e, int meH, IDictionary<byte, Puppet> followers, long now)
+        {
+            bool known = MissionRoles.Known(h);
+            if (now - _deathWindowMs > 10000)
+            {
+                if (_deathsUnlogged > 0) CoopScript.Log($"our NPCs: {_deathsUnlogged} more died (not listed)");
+                _deathWindowMs = now; _deathLines = 0; _deathsUnlogged = 0;
+            }
+            if (!known && ++_deathLines > DeathLinesPer10s) { _deathsUnlogged++; return; }
+            int source = PED.GET_PED_SOURCE_OF_DEATH(h);
+            string by = source == 0 ? "nobody the game names" : source == meH ? "us" : source == h ? "itself" : null;
+            if (by == null) foreach (var kv in followers) if (kv.Value.Handle == source) by = $"player {kv.Key}'s stand-in";
+            if (by == null) by = Peds.Exists(source) ? $"{ENTITY.GET_ENTITY_MODEL(source):X8}" : "something gone since";
+            CoopScript.Log($"our NPC {e.Id} ({e.Model:X8}) died: by {by}{(HitWeapons.TryGetValue(h, out uint gw) ? $" (a guest hit them earlier with {gw:X8}; in missions that counts as us)" : "")}, cause {PED.GET_PED_CAUSE_OF_DEATH(h):X8}, " +
+                           $"{(known ? $"in the running mission ({MissionRoles.Side(h)}{(MissionRoles.NameOf(h) is string n ? ", " + n : "")})" : "a bystander")}, " +
+                           $"{Vec3.Distance(e.Position, CoopScript.ToNet(Peds.Position(meH))):0} m from us");
         }
 
         public void ApplyHit(Hit hit, Puppet shooter)
