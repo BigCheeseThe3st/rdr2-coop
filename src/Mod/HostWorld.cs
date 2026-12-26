@@ -246,7 +246,7 @@ namespace RDR2Coop.Mod
             switch (f[0])
             {
                 case "want":
-                    if (!Ready()) { CoopScript.Log($"host world: {link.NameOf(from)} asked, but this game's globals don't match the 1491.50 layout"); return; }
+                    if (!Ready()) { CoopScript.Log($"host world: {link.NameOf(from)} asked, but " + (MissionProbe.GlobalsWaiting ? "the game's scripts don't have our new body yet: they ask again" : "this game's globals don't match the 1491.50 layout")); return; }
                     if (!_hostGate.IsOpen) { CoopScript.Log($"host world: {link.NameOf(from)} asked while host is busy: waiting to settle"); return; }
                     var live = new ulong[WorldLayout.Total];
                     ReadLive(live);
@@ -344,7 +344,13 @@ namespace RDR2Coop.Mod
                 _outSinceMs = -1;
                 if (InHostStory && link != null && link.HostId == _host) { Reask(link, "blip", "back in the host's session", now); return; }
             }
-            if (InHostStory && link != null && link.HostId != _host) { BeginLeave("the host changed", now); return; }
+            if (InHostStory && link != null && link.HostId != _host)
+            {
+                // Begun once, then carried through: begun again every tick, it never happened while connected.
+                if (_g != G.LeavePending) BeginLeave($"the host changed ({_host} -> {link.HostId})", now);
+                ProcessQueue(link, now);
+                return;
+            }
             if (!want)
             {
                 _connectedMs = -1;
@@ -381,6 +387,7 @@ namespace RDR2Coop.Mod
             if (_connectedMs < 0) _connectedMs = now;
             if (_g == G.Off && !InHostStory && !_queue.HasMove && now - _connectedMs > JoinAfterMs)
             {
+                if (MissionProbe.GlobalsWaiting) return;   // a moment after the mod restarted: not a different build
                 if (!Ready()) { CoopScript.Log("host world: this game's globals don't match the 1491.50 layout: staying in our own world"); On = false; return; }
                 _queue.Request(WorldMoveKind.Join, "session joined", now);
             }

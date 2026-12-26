@@ -4272,6 +4272,9 @@ static class NetTests
         var gate = new SettleGate();
         Check(gate.IsOpen && gate.Tick(true, 1000) && !gate.IsOpen, "SettleGate closes on busy host");
         Check(!gate.Tick(false, 2000) && !gate.IsOpen && gate.Tick(false, 2000 + SettleGate.SettleMs) && gate.IsOpen, "SettleGate opens after 3 s calm");
+        Check(StoryPull.GlobalsFit(316678, 316678, "mudtown1") == true, "GlobalsFit: the right build");
+        Check(StoryPull.GlobalsFit(333574, 316678, "mudtown1") == null, "GlobalsFit: our body just changed, look again");
+        Check(StoryPull.GlobalsFit(-986186944, 189954, "") == false, "GlobalsFit: a different build stays off");
         Check(StoryPull.HostRestarted(20000, 1000) && !StoryPull.HostRestarted(20000, 18000), "HostRestarted clock detection");
         Vec3? lastSafe = null;
         var p1 = StoryPull.SafeHostPosition(new Vec3(10, 20, 30), PoseFlags.None, false, 0, false, ref lastSafe);

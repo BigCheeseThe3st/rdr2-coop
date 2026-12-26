@@ -35,7 +35,7 @@ namespace RDR2Coop.Mod
         {
             if (!MissionProbe.GlobalsOk)
             {
-                if (guest && !_warned) { _warned = true; CoopScript.Log("own missions NOT blocked as a guest: the script globals don't match this game build, so a mission started next to the host runs twice"); }
+                if (guest && !_warned && !MissionProbe.GlobalsWaiting) { _warned = true; CoopScript.Log("own missions NOT blocked as a guest: the script globals don't match this game build, so a mission started next to the host runs twice"); }
                 return;
             }
             if (guest)

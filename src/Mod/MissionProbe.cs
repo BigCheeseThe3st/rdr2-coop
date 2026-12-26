@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using RDR2;
 using RDR2.Native;
+using RDR2Coop.Net;
 
 namespace RDR2Coop.Mod
 {
@@ -103,6 +104,7 @@ namespace RDR2Coop.Mod
         readonly List<(string name, uint hash)> _missions = new List<(string, uint)>();
         long _lastCheckMs = -1000;
         bool _checkedGlobal;
+        long _globalsSinceMs, _globalsLogMs;
 
         public string Running { get; private set; }   // null when no story mission runs
 
@@ -115,6 +117,8 @@ namespace RDR2Coop.Mod
         const int SceneHandle = 43800, SceneLabelGlobal = 43802;   // the anim scene story cutscenes play in
 
         public static bool GlobalsOk { get; private set; }
+        /// <summary>The right game build, but its scripts don't have our new body yet (the mod restarted while Appear as was on).</summary>
+        public static bool GlobalsWaiting { get; private set; }
         public static bool RcmGlobalsOk { get; private set; }
         public static bool InMissionScene { get; private set; }   // a story cutscene (anim scene) is playing
         public static int Scene { get; private set; }             // ... its anim scene
@@ -138,17 +142,27 @@ namespace RDR2Coop.Mod
         // Returns true when the running mission changed.
         public bool Tick(long now)
         {
-            if (!_checkedGlobal)
+            if (!_checkedGlobal || GlobalsWaiting)
             {
+                bool first = !_checkedGlobal;
                 _checkedGlobal = true;
+                if (first) _globalsSinceMs = now;
                 int g = GInt(35), me = PLAYER.PLAYER_PED_ID();
                 string mud = GlobalText(StoryMissionTable + 1 + StoryMissionSize * 4 + 3, 32);
-                GlobalsOk = g == me && mud == "mudtown1";
+                bool? fit = StoryPull.GlobalsFit(g, me, mud);
+                GlobalsOk = fit == true;
+                GlobalsWaiting = fit == null;
                 RcmGlobalsOk = GlobalsOk && string.Equals(GlobalText(RcmMissionTable + 1 + RcmMissionSize * 120 + 4, 32), "rcm_pearson1", StringComparison.OrdinalIgnoreCase);
-                CoopScript.Log($"script globals: global 35 = {g}, player ped = {me}, mission table [4] = '{mud}' -> " +
-                               (GlobalsOk ? "decompiled 1491.50 globals match this game" : "globals DON'T match (different build?): global reads off"));
+                if (first || !GlobalsWaiting || now - _globalsLogMs >= 10000)
+                {
+                    _globalsLogMs = now;
+                    CoopScript.Log($"script globals: global 35 = {g}, player ped = {me}, mission table [4] = '{mud}' -> " +
+                                   (GlobalsOk ? "decompiled 1491.50 globals match this game"
+                                    : GlobalsWaiting ? "the right build, but the game's scripts don't have our new body yet: checking again"
+                                    : "globals DON'T match (different build?): global reads off") + (first ? "" : $" ({now - _globalsSinceMs} ms after the first check)"));
+                }
 #if !NET48
-                unsafe
+                if (first) unsafe
                 {
                     // Logged once: does this game leave leftovers in the upper half of a yes/no answer (read from the lower
                     // half since 1 Nov; before, every check said yes in those games)? IS_PED_SWIMMING is false here.

@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.12 (beta, 26 Dec 2026) - protocol 14
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **The shared story could switch itself off for a whole session (host or guest).** When the mod restarted during a game
+  (Insert, an update, "Try the beta") while you had "Appear as" on, it could take your game for a different version and
+  stop sharing the story: the guest stayed in their own world, cutscenes and missions didn't match, or a mission ran
+  twice. It now looks again until the game has caught up with your character (#154).
+- **A guest could get stuck between two stories.** After the mod restarted while you were in the host's story, or when
+  someone else became the host, your own story was meant to come back, but it never did while you stayed connected, and
+  you couldn't join the new host's story either. It now comes back, and then you join the host as usual (#155).
+- **More in the log:** how long the game took to catch up with your character, and which host you changed from and to.
+
 ## 0.9.3-beta.11 (beta, 25 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **People near you could be invisible in busy places (guests).** The game has room for about 150 people, and a host can

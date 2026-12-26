@@ -243,6 +243,11 @@ namespace RDR2Coop.Net
         public const int PostLeaveRestartTimeoutMs = 45000;
         public const float NextToM = 20f;
 
+        /// <summary>Whether the story globals are where the 1491.50 scripts keep them. Null: the right build (its mission table is
+        /// there), but the game's "player" global still holds our body from before a model change; look again.</summary>
+        public static bool? GlobalsFit(int playerGlobal, int playerPed, string missionTable4)
+            => missionTable4 != "mudtown1" ? false : playerGlobal == playerPed ? true : (bool?)null;
+
         /// <summary>Whether a guest may join the host's story now (adapted from IceMunkz's PR #90).</summary>
         public static bool CanJoin(bool calm, bool ownMissionClear, bool keepOwnMissions, Func<string> ownStoryMission)
         {
