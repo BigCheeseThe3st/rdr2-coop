@@ -123,6 +123,7 @@ namespace RDR2Coop.Net
     public static class CopyRoom
     {
         public const float KeepWithin = 80f;   // a copy this close is never removed: it would vanish in view
+        public const float KeepUnseen = 40f;   // the same for one that isn't on screen: nobody sees it go
         public const float Gain = 40f;         // the missing one has to be this much nearer (no swapping back and forth)
         public const int AtOnce = 8;
 
@@ -131,13 +132,14 @@ namespace RDR2Coop.Net
             public ushort Id;
             public float Distance;   // from this PC's player
             public bool Key;         // on the map, hostile or a mission's: made first, never removed
+            public bool Unseen;      // not on screen now
         }
 
         // The missing copies to make now, and the ones to remove for them (as many of each).
         public static void Plan(IEnumerable<Copy> shown, IEnumerable<Copy> missing, out List<Copy> make, out List<Copy> remove)
         {
             make = new List<Copy>(); remove = new List<Copy>();
-            var far = shown.Where(c => !c.Key && c.Distance > KeepWithin).OrderByDescending(c => c.Distance).Take(AtOnce).ToList();
+            var far = shown.Where(c => !c.Key && c.Distance > (c.Unseen ? KeepUnseen : KeepWithin)).OrderByDescending(c => c.Distance).Take(AtOnce).ToList();
             foreach (var m in missing.OrderBy(c => c.Distance - (c.Key ? 1000f : 0f)))
             {
                 if (remove.Count == far.Count) return;

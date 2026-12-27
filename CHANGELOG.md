@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.13 (beta, 27 Dec 2026) - protocol 14
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **People far away vanished for nothing in busy places (guests, beta.11 and beta.12).** Since beta.11 a full game makes
+  room for missing people near you. While the other player was on foot, it also counted their waiting horse as missing,
+  though you could see it: someone far off was removed for it every few seconds, and other people came in later (#153).
+- **Someone right next to you could still be missing in a crowded town (guests).** Only people more than 80 m away made
+  room, and in a town there may be none. People off your screen now make room from 40 m; anyone you can see still stays
+  up to 80 m away. The mod also notices more often that the game is full (#153).
+- **More in the log:** how many of the people who made room were off screen.
+
 ## 0.9.3-beta.12 (beta, 26 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **The shared story could switch itself off for a whole session (host or guest).** When the mod restarted during a game

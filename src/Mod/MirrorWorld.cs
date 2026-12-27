@@ -359,7 +359,7 @@ namespace RDR2Coop.Mod
                         ped = Peds.Spawn(e.Model, CoopScript.ToGame(e.Position), e.Heading);
                         if (ped == 0)
                         {
-                            if (MakeRoom(now)) return;
+                            if (MakeRoom(puppets, now)) return;
                             _noRoomUntil = now + 5000;   // no room for anyone: every copy waits, not one retry per model (JayBird, 13 Dec)
                             if (_retry.Failed(e.Model, now, 5000))
                                 // What fills the game when it refuses: the pool list alone said 0 most of the time (it fails), so count around us too.
@@ -591,22 +591,34 @@ namespace RDR2Coop.Mod
         }
 
         // The game refused a copy: when that's because it's full, the farthest copies go so missing ones nearby can come.
-        bool MakeRoom(long now)
+        bool MakeRoom(IDictionary<byte, Puppet> puppets, long now)
         {
             if (now - _roomMadeMs < 5000) return false;
             var me = Game.Player.Character.Position;
-            int people = Math.Max(World.GetAllPeds().Length, EntityScan.PedsNear(me, 200f).Count);   // the list often fails (0)
+            int people = World.GetAllPeds().Length;
+            if (people < GameFull)
+            {
+                // The list often fails (0), and a count around us misses the copies farther off: everyone we know of, once.
+                var known = new HashSet<int>(EntityScan.PedsNear(me, 200f));
+                known.UnionWith(_mirrors.Values.Select(m => m.Ped).Concat(_hidden).Concat(Peds.Ours).Where(Peds.Exists));
+                people = Math.Max(people, known.Count);
+            }
             if (people < GameFull) return false;
             var ridden = new HashSet<ushort>(_lastStates.Where(s => s.MountId != 0).Select(s => s.MountId));
             var shown = new List<CopyRoom.Copy>(); var missing = new List<CopyRoom.Copy>();
+            // Their horse waits as the stand-in's own (see Update): no copy is ever made, so none is missing. Counted as
+            // missing, it cost a far copy every 5 s for as long as they were on foot (beta.11 and 12 logs).
+            bool horseWaits = puppets.TryGetValue(_ownerId, out var op) && op.HasWaitingHorse;
             foreach (var s in _lastStates)
             {
+                if (horseWaits && (s.Flags & EntityFlags.PlayerHorse) != 0) continue;
                 const EntityFlags key = EntityFlags.Hostile | EntityFlags.Blipped | EntityFlags.Protected | EntityFlags.PlayerHorse;
                 var c = new CopyRoom.Copy { Id = s.Id, Distance = CoopScript.ToGame(s.Position).DistanceTo(me), Key = (s.Flags & key) != 0 };
                 if (_mirrors.TryGetValue(s.Id, out var m))
                 {
                     // Riders, their horses and people in wagons stay whole; lent peds and cutscene parts aren't ours to remove.
                     if (m.Bound || s.MountId != 0 || s.VehicleId != 0 || ridden.Contains(s.Id) || Cutscenes.Scripted.Contains(m.Ped)) continue;
+                    c.Unseen = !ENTITY.IS_ENTITY_ON_SCREEN(m.Ped);
                     shown.Add(c);
                 }
                 else if (!s.Dead && !_taken.Contains(s.Id) && !_released.Contains(s.Id) && !_sim.ContainsKey(s.Id) && !_madeWay.ContainsKey(s.Id)
@@ -623,7 +635,7 @@ namespace RDR2Coop.Mod
                 _roomLogMs = now;
                 string nearest = missing.Count == 0 ? "none" : $"{missing.Min(c => c.Distance):0} m";
                 CoopScript.Log($"the game is full ({people} people): {missing.Count} copies missing (nearest {nearest}), {shown.Count} could go; " + (remove.Count == 0 ? "none far enough to swap"
-                    : $"removed {remove.Count} at {remove.Min(c => c.Distance):0}-{remove.Max(c => c.Distance):0} m for {string.Join(",", make.Select(c => $"{c.Id}{(c.Key ? "!" : "")} at {c.Distance:0} m"))}") + $"; {_roomMade} swapped so far");
+                    : $"removed {remove.Count} at {remove.Min(c => c.Distance):0}-{remove.Max(c => c.Distance):0} m ({remove.Count(c => c.Unseen)} off screen) for {string.Join(",", make.Select(c => $"{c.Id}{(c.Key ? "!" : "")} at {c.Distance:0} m"))}") + $"; {_roomMade} swapped so far");
             }
             if (remove.Count == 0) return false;
             _noRoomUntil = now + 250;   // the game frees their places over the next frames

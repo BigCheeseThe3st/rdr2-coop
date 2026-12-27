@@ -2881,6 +2881,12 @@ static class NetTests
         Check(make.Count == 0 && remove.Count == 0, "not for a small gain");
         CopyRoom.Plan(new[] { R(1, 75) }, new[] { R(10, 5) }, out make, out remove);
         Check(remove.Count == 0, "a copy in view stays");
+        var unseen = R(1, 75); unseen.Unseen = true;
+        CopyRoom.Plan(new[] { unseen, R(2, 78) }, new[] { R(10, 5) }, out make, out remove);
+        Check(Ids(remove) == "1", "one off screen may go from nearer by");
+        unseen.Distance = 39;
+        CopyRoom.Plan(new[] { unseen }, new[] { R(10, 0) }, out make, out remove);
+        Check(remove.Count == 0, "but not right behind us");
         CopyRoom.Plan(new[] { R(1, 200), R(2, 210) }, new[] { R(10, 190, true), R(11, 5) }, out make, out remove);
         Check(Ids(make) == "11" && Ids(remove) == "2", "one that gains too little doesn't stop the next");
         var many = new System.Collections.Generic.List<CopyRoom.Copy>(); var want = new System.Collections.Generic.List<CopyRoom.Copy>();
