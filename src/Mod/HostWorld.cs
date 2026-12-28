@@ -590,11 +590,12 @@ namespace RDR2Coop.Mod
                 *(int*)Ptr(FlowControlFlags) &= ~SuppressFlowMissionNow;
             bool inIntro = IsPrologueIntroNow(out _, out bool hasCtrl);
             bool fadedOut = CAM.IS_SCREEN_FADED_OUT() || CAM.IS_SCREEN_FADING_OUT();
-            bool ownRunning = OwnStoryMission() != null;
+            string own = OwnStoryMission();
+            int holdMs = StoryPull.PostLeaveHoldMs(own);
             long elapsed = now - _restartingOwnMissionMs;
-            if (StoryPull.ShouldFinishPostLeaveRestart(MissionProbe.InMissionScene, inIntro, hasCtrl, fadedOut, ownRunning, elapsed))
+            if (StoryPull.ShouldFinishPostLeaveRestart(MissionProbe.InMissionScene, inIntro, hasCtrl, fadedOut, own != null, elapsed, holdMs))
             {
-                bool timedOut = elapsed > StoryPull.PostLeaveRestartTimeoutMs && !MissionProbe.InMissionScene;
+                bool timedOut = elapsed > holdMs && !MissionProbe.InMissionScene;
                 _restartingOwnMissionMs = -1;
                 RestartingOwnMission = false;
                 _postLeaveMission = "";
@@ -608,7 +609,10 @@ namespace RDR2Coop.Mod
                         *(int*)Ptr(ColterWorldStateGlobal) &= ~ColterWinter1IntroBit;
                     _ownRestartTimedOut = true;
                     CAM.DO_SCREEN_FADE_IN(800);
-                    CoopScript.Log($"host world: own-mission restart timed out after {StoryPull.PostLeaveRestartTimeoutMs / 1000} s; restored player control, cleared winter1 intro bit, and dropped fade");
+                    string state = $"after {elapsed} ms (running {own ?? "none"}, intro {inIntro}, control {hasCtrl}, faded {fadedOut}); restored player control, cleared winter1 intro bit, and dropped fade";
+                    CoopScript.Log(holdMs < StoryPull.PostLeaveRestartTimeoutMs
+                        ? $"host world: own mission {own} released so its intro can start, {state}"
+                        : $"host world: own-mission restart timed out {state}");
                 }
                 else
                 {

@@ -24,6 +24,7 @@ namespace RDR2Coop.Mod
         const int AfterMs = 3000;   // still standing back a moment after: the cash-out and the fade back in come last
 
         public static bool Busy { get; private set; }   // we play at a table, or just got up
+        public static bool AtHosts;                       // a guest in a seat at the host's own poker (GamePoker): the same as our own table
         public static bool Answering;                     // one of our keys was just pressed: its answer shows at once
         static string _held;                              // the last subtitle that waited
         static uint _cardPlayers, _chair;
@@ -32,6 +33,7 @@ namespace RDR2Coop.Mod
         readonly uint[] _scripts = { MISC.GET_HASH_KEY("poker_sp"), MISC.GET_HASH_KEY("bjack_sp"), MISC.GET_HASH_KEY("dominoes_sp"), MISC.GET_HASH_KEY("fillet_sp") };
         readonly TablePlayers _players = new TablePlayers();
         readonly Dictionary<byte, int> _sitting = new Dictionary<byte, int>();   // player -> their stand-in we sat down
+        readonly Dictionary<byte, int> _under = new Dictionary<byte, int>();     // player -> the card player in the chair they took, out of sight
         string _game, _sent;
         long _checkMs = -CheckMs, _sentMs, _busyUntil;
 
@@ -46,6 +48,7 @@ namespace RDR2Coop.Mod
                 string game = null;
                 for (int i = 0; i < _scripts.Length && game == null; i++)
                     if (SCRIPTS.GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH(_scripts[i]) > 0) game = TableRules.Games[i];
+                if (game == null && AtHosts) game = TableRules.Games[0];
                 if (game != _game) CoopScript.Log(game != null ? $"at the {game} table: co-op stands back" : $"up from the {_game} table");
                 _game = game;
             }
@@ -91,13 +94,37 @@ namespace RDR2Coop.Mod
                 ENTITY._SET_ENTITY_COORDS_AND_HEADING(p.Handle, at, s.Heading, false, false, false);
                 TASK.TASK_START_SCENARIO_IN_PLACE_HASH(p.Handle, _chair, -1, false, 0, s.Heading, false);
                 _sitting[id] = p.Handle;
+                HideUnder(id, p.Handle, at);
             }
             else
             {
                 TASK.CLEAR_PED_TASKS(p.Handle, false, false);   // stand up
                 _sitting.Remove(id);
+                ShowUnder(id);
             }
             return sit;
+        }
+
+        // A partner who took a card player's seat (the host's own poker): in this game that card player is still in the
+        // chair, and at the host's the poker needs them there, so they're only out of sight while the partner sits.
+        void HideUnder(byte id, int standIn, RDR2.Math.Vector3 at)
+        {
+            ShowUnder(id);
+            int npc = 0;
+            foreach (int ped in EntityScan.Peds(new[] { at }, 1f))
+                if (ped != standIn && !Peds.Ours.Contains(ped) && !PED.IS_PED_A_PLAYER(ped) && CardPlayer(ped) && Peds.Position(ped).DistanceTo(at) < 0.7f) { npc = ped; break; }
+            if (npc == 0) return;
+            _under[id] = npc;
+            ENTITY.SET_ENTITY_NO_COLLISION_ENTITY(standIn, npc, false);
+            ENTITY.SET_ENTITY_VISIBLE(npc, false);
+            CoopScript.Log($"poker: a partner has the card player {npc}'s chair: the card player is hidden");
+        }
+
+        void ShowUnder(byte id)
+        {
+            if (!_under.TryGetValue(id, out int npc)) return;
+            _under.Remove(id);
+            if (Peds.Exists(npc)) ENTITY.SET_ENTITY_VISIBLE(npc, true);
         }
 
         // One of a card table's own players (the table launchers put them in this group).
@@ -113,6 +140,7 @@ namespace RDR2Coop.Mod
         {
             _players.KeepOnly(ids);
             foreach (var id in new List<byte>(_sitting.Keys)) if (!ids.Contains(id)) _sitting.Remove(id);
+            foreach (var id in new List<byte>(_under.Keys)) if (!ids.Contains(id)) ShowUnder(id);
             _sent = null;
         }
 
@@ -120,6 +148,7 @@ namespace RDR2Coop.Mod
         {
             _players.Clear();
             _sitting.Clear();
+            foreach (var id in new List<byte>(_under.Keys)) ShowUnder(id);
             _sent = null;
         }
     }

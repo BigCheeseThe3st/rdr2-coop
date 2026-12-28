@@ -241,6 +241,12 @@ namespace RDR2Coop.Net
     {
         public const int ClockBackMs = 5000;
         public const int PostLeaveRestartTimeoutMs = 45000;
+        public const int Winter1ReleaseMs = 10000;
+
+        /// <summary>How long our own Chapter 1 mission may restart behind the black fade. winter1 never starts its first cutscene
+        /// while we hold the fade and the freeze, only seconds after they go (#156); the others start theirs within 9 s.</summary>
+        public static int PostLeaveHoldMs(string runningMission) =>
+            runningMission == "winter1" ? Winter1ReleaseMs : PostLeaveRestartTimeoutMs;
         public const float NextToM = 20f;
 
         /// <summary>Whether the story globals are where the 1491.50 scripts keep them. Null: the right build (its mission table is
@@ -340,10 +346,11 @@ namespace RDR2Coop.Net
             bool hasPlayerControl,
             bool fadedOut,
             bool ownMissionRunning,
-            long elapsedMs) =>
+            long elapsedMs,
+            int holdMs) =>
             inMissionScene
             || (elapsedMs >= 2000 && !fadedOut && ownMissionRunning && !inPrologueIntro && hasPlayerControl)
-            || elapsedMs > PostLeaveRestartTimeoutMs;
+            || elapsedMs > holdMs;
 
         /// <summary>Whether MissionBlock may hold FLOW_DO_MISSION_NOW (Global_1935630 bit 1&lt;&lt;20).
         /// While inHostStory is true, NEVER clear bit 20 on death so a brief lethal hit cannot relaunch winter1

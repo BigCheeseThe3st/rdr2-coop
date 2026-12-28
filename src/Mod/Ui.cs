@@ -43,6 +43,13 @@ namespace RDR2Coop.Mod
             return p;
         }
 
+        /// <summary>The game's literal string for a text shown by the game's own screens (prompts, the poker HUD).</summary>
+        public static ulong Literal(string text)
+        {
+            text = new string((text ?? "").Where(ch => ch != '~' && ch != '<' && ch != '>').ToArray());
+            return Function.Call<ulong>(VarString, 10, new InputArgument((ulong)Pin("LITERAL_STRING").ToInt64()), new InputArgument((ulong)Pin(text).ToInt64()));
+        }
+
         // The game's own menu fonts (its pause menu's titles and body text), for Text's font.
         public const string TitleFont = "$title", BodyFont = "$body";
 

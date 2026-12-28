@@ -1226,7 +1226,7 @@ namespace RDR2Coop.Mod
             _contests.Tick(_link, myPos, now);
             _pings.Tick(_link, me, now); _gifts.Tick(_link, now);
             _emotes.Tick(_link, me.Handle, _down.IsDown, puppets, now);
-            _gamePoker.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var gt) && gt.HasLast ? gt.Last.Position : (Vec3?)null, now);
+            _gamePoker.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var gt) && gt.HasLast ? gt.Last.Position : (Vec3?)null, _browser.IsOpen, now);
             _modTables.Tick(_link, myPos, id => _remotes.TryGetValue(id, out var tr) && tr.HasLast ? tr.Last.Position : (Vec3?)null, _down.IsDown, _browser.IsOpen, now);
             Trace("tick: end");
         }
@@ -1465,6 +1465,7 @@ namespace RDR2Coop.Mod
             if (_browser.OnKey(e.KeyCode)) return;
             if (_logs != null && _logs.OnKey(e.KeyCode)) return;   // the beta-logs question comes before every other Y/N
             if (_hostWorld != null && _hostWorld.OnKey(e.KeyCode)) return;   // bring back the last session's checkpoint?
+            if (_gamePoker.OnKey(e.KeyCode)) return;
             if (TableGames.Busy && (e.KeyCode == Keys.Y || e.KeyCode == Keys.N)) return;   // the questions they answer wait too
             if (Activities.Busy && (e.KeyCode == _teleportKey || e.KeyCode == _travelKey || e.KeyCode == _ride.Key)) { Say("Co-op: finish what you're doing first"); return; }
             if (_partyKey != Keys.None && e.KeyCode == _partyKey) { _party.Toggle(_link); return; }

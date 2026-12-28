@@ -13,6 +13,9 @@
 //                                     board 5 cards, "-" for none, comma-separated ("Qh,Kh,7h,-,-"); each seat
 //                                     "<stack>:<bet>:<status>:<cards>" in cents (status: 0 in, 1 folded, 2 shown/all in,
 //                                     -1 empty), cards "Ah7d" for the guest's own seat or a shown hand, else "-"
+//   chairs <seat>:<x>:<y>:<z>:<heading> ...   host -> its guest, before "seat": where each taken seat's chair is
+//   look <unit> <pot> ...             host -> its guest, with the state: a chip's worth in cents, and the pots shown
+//                                     (versions before 0.9.3-beta.12 ignore these two)
 //   act <type> <amount>               guest -> host on its turn: 3 call, 4 check, 5 fold, 2 raise (amount: cents over the call)
 //   leave                             guest -> host (got up) or host -> guest (the game's poker ended)
 using System;
@@ -36,6 +39,47 @@ namespace RDR2Coop.Net
             int r = "23456789TJQKA".IndexOf(card[0]), s = "hdsc".IndexOf(card[1]);
             if (r < 0 || s < 0) return null;
             return new[] { "hearts", "diamonds", "spades", "clubs" }[s] + "_" + new[] { "2", "3", "4", "5", "6", "7", "8", "9", "10", "j", "q", "k", "a" }[r];
+        }
+
+        /// <summary>The card as PokerCards numbers them (rank from 2 << 2 | "shdc"), or -1.</summary>
+        public static int Index(string card)
+        {
+            if (Face(card) == null) return -1;
+            return "23456789TJQKA".IndexOf(card[0]) << 2 | "shdc".IndexOf(card[1]);
+        }
+
+        public struct Chair { public int Seat; public Vec3 At; public float Heading; }
+
+        public static string Chairs(IEnumerable<Chair> chairs) => "chairs " + string.Join(" ", chairs.Select(c =>
+            string.Format(CultureInfo.InvariantCulture, "{0}:{1:0.00}:{2:0.00}:{3:0.00}:{4:0}", c.Seat, c.At.X, c.At.Y, c.At.Z, c.Heading)));
+
+        /// <summary>Parses a chairs line. False for anything odd: every chair must be within 4 m of the first.</summary>
+        public static bool ParseChairs(string rest, out List<Chair> chairs)
+        {
+            chairs = new List<Chair>();
+            foreach (var part in (rest ?? "").Split(' '))
+            {
+                var p = part.Split(':');
+                var v = new float[4];
+                if (p.Length != 5 || !Num(p[0], out int seat) || seat < 0 || seat >= Seats || chairs.Any(c => c.Seat == seat)) return false;
+                for (int i = 0; i < 4; i++)
+                    if (!float.TryParse(p[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out v[i]) || float.IsNaN(v[i]) || Math.Abs(v[i]) > 20000f) return false;
+                var at = new Vec3(v[0], v[1], v[2]);
+                if (chairs.Count > 0 && Vec3.Distance(chairs[0].At, at) > 4f) return false;
+                chairs.Add(new Chair { Seat = seat, At = at, Heading = v[3] });
+            }
+            return chairs.Count >= 2;
+        }
+
+        public static string Look(int unit, IEnumerable<int> pots) => "look " + string.Join(" ", new[] { unit }.Concat(pots));
+
+        public static bool ParseLook(string rest, out int unit, out List<int> pots)
+        {
+            unit = 1; pots = new List<int>();
+            var t = (rest ?? "").Split(' ');
+            if (t.Length > 6 || !Num(t[0], out unit) || unit < 1 || unit > 1000) return false;
+            foreach (var x in t.Skip(1)) { if (!Num(x, out int pot) || pot < 0 || pot > MaxCents) return false; pots.Add(pot); }
+            return true;
         }
 
         static bool IsCard(string c) => c == "-" || Face(c) != null;
@@ -82,7 +126,42 @@ namespace RDR2Coop.Net
         public int Turn = -1, You = -1, BigBlind;
         public List<string> Board = new List<string>();
         public List<GamePokerMsg.Seat> Seats = new List<GamePokerMsg.Seat>();
+        public List<GamePokerMsg.Chair> Chairs = new List<GamePokerMsg.Chair>();
+        public List<int> Pots = new List<int>();
+        public int Unit = 1;   // cents a chip is worth
         public int Version { get; private set; }
+
+        public bool OnChairs(string rest) { if (!GamePokerMsg.ParseChairs(rest, out var chairs)) return false; Chairs = chairs; return true; }
+
+        public bool OnLook(string rest)
+        {
+            if (!GamePokerMsg.ParseLook(rest, out int unit, out var pots)) return false;
+            Unit = unit; Pots = pots;
+            Version++;
+            return true;
+        }
+
+        // The game's own way of betting: one amount of chips to put in, from the call (0: a check) over the smallest raise
+        // to everything we have; up and down step by the big blind.
+        public int MinPut => MyTurn ? Math.Min(ToCall, Seats[You].Stack) : 0;
+        public int MaxPut => MyTurn ? Seats[You].Stack : 0;
+        public int StepPut(int put, int dir)
+        {
+            int bb = Math.Max(1, BigBlind), next = put + dir * bb;
+            if (dir < 0 && next < MinPut + bb) next = MinPut;   // nothing between the call and the smallest raise
+            return Math.Max(MinPut, Math.Min(MaxPut, next));
+        }
+        public string PutAction(int put) => put <= 0 ? $"{GamePokerMsg.Check} 0" : put <= ToCall ? $"{GamePokerMsg.Call} 0" : $"{GamePokerMsg.Raise} {put - ToCall}";
+        public string PutLabel(int put) => put <= 0 ? "Check" : (put >= MaxPut ? "All in " : put <= ToCall ? "Call " : "Raise ") + Cash(put);
+        public string Cash(int chips) => Dollars((int)Math.Min(int.MaxValue, (long)chips * Unit));
+        public int PotShown => Pots.Count > 0 ? Pots.Sum() : Pot;
+
+        /// <summary>What a seat's line says next to its money.</summary>
+        public string SeatText(int i)
+        {
+            var s = Seats[i];
+            return s.Status == 1 ? "Folded" : s.Stack == 0 && s.Bet > 0 ? "All in" : i == You ? (MyTurn ? "Your turn" : "You") : s.Bet > 0 ? "Bet " + Cash(s.Bet) : " ";
+        }
 
         public bool OnState(string rest)
         {
@@ -105,12 +184,12 @@ namespace RDR2Coop.Net
             var me = Seats[You];
             int toCall = ToCall, left = me.Stack - toCall;
             if (toCall == 0) o.Add(("Check", $"{GamePokerMsg.Check} 0"));
-            else o.Add((me.Stack <= toCall ? $"Call all in ({Dollars(me.Stack)})" : $"Call {Dollars(toCall)}", $"{GamePokerMsg.Call} 0"));
+            else o.Add((me.Stack <= toCall ? $"Call all in ({Cash(me.Stack)})" : $"Call {Cash(toCall)}", $"{GamePokerMsg.Call} 0"));
             int bb = Math.Max(1, BigBlind);
             foreach (var (what, by) in new[] { ("min", bb), ("2x", 2 * bb), ("pot", Math.Max(bb, Pot + toCall)) })
                 if (by < left && !o.Any(x => x.Item2 == $"{GamePokerMsg.Raise} {by}"))
-                    o.Add(($"Raise {Dollars(by)} more ({what})", $"{GamePokerMsg.Raise} {by}"));
-            if (left > 0) o.Add(($"All in ({Dollars(me.Stack)})", $"{GamePokerMsg.Raise} {left}"));
+                    o.Add(($"Raise {Cash(by)} more ({what})", $"{GamePokerMsg.Raise} {by}"));
+            if (left > 0) o.Add(($"All in ({Cash(me.Stack)})", $"{GamePokerMsg.Raise} {left}"));
             if (toCall > 0) o.Add(("Fold", $"{GamePokerMsg.Fold} 0"));
             return o;
         }
@@ -127,9 +206,9 @@ namespace RDR2Coop.Net
                 string who = i == You ? "You" : seatName(i);
                 string state = s.Status == 1 ? "folded" : s.Status == 2 ? "shown" : i == Turn ? "to act" : "";
                 string cards = s.Cards != "-" && i != You ? " " + s.Cards.Substring(0, 2) + " " + s.Cards.Substring(2) : "";
-                l.Add(($"{who}: {Dollars(s.Stack)}{(s.Bet > 0 ? ", bet " + Dollars(s.Bet) : "")}{(state.Length > 0 ? ", " + state : "")}{cards}", i == You ? 1 : s.Status == 1 ? 2 : 0));
+                l.Add(($"{who}: {Cash(s.Stack)}{(s.Bet > 0 ? ", bet " + Cash(s.Bet) : "")}{(state.Length > 0 ? ", " + state : "")}{cards}", i == You ? 1 : s.Status == 1 ? 2 : 0));
             }
-            if (MyTurn) l.Add((ToCall > 0 ? $"Your move: {Dollars(ToCall)} to call" : "Your move", 1));
+            if (MyTurn) l.Add((ToCall > 0 ? $"Your move: {Cash(ToCall)} to call" : "Your move", 1));
             return l;
         }
 

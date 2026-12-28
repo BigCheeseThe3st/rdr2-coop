@@ -3,6 +3,19 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.14 (beta, 28 Dec 2026) - protocol 14
+**Not fully tested:** not tried in game yet.
+- **Poker together: just sit down.** When the host plays at one of the story's poker tables, walk up and sit down as you
+  always do (or press Y), and you're in the host's game. Before, that started a separate game on your own, and joining was
+  hidden in the co-op menu. You take one of the card players' chairs, they get up, and you play with the game's own cards,
+  poker screen and buttons instead of our text panel. You play with that seat's chips, not your own money. Hold the
+  leave button to get up. The host needs this version too for the chairs to match.
+- **45 seconds of black screen after leaving a host (guests whose own story is still in the first mission).** The mod
+  kept the screen black until the mission's first cutscene started, but the cutscene only starts once the picture is
+  back. The picture now comes back after about 10 seconds and the cutscene follows. For a few seconds before it (up to
+  about 40) you may see the snow or be able to move: that's normal, wait for it (#156). Found in players' logs.
+- **More in the log:** what the game was doing when the picture came back.
+
 ## 0.9.3-beta.13 (beta, 27 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **People far away vanished for nothing in busy places (guests, beta.11 and beta.12).** Since beta.11 a full game makes

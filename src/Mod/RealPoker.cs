@@ -123,6 +123,32 @@ namespace RDR2Coop.Mod
             return new RealPoker(seats, centre, top);
         }
 
+        /// <summary>The host's own game (src/Mod/GamePoker.cs): its chairs, seat k of poker_sp at index k (Known(k) false: nobody
+        /// sits there). Each is matched to the same chair found here; one that isn't found is used as the host sent it.</summary>
+        public static RealPoker AtHosts(List<GamePokerMsg.Chair> chairs)
+        {
+            var mid = CoopScript.ToGame(new Vec3(chairs.Average(c => c.At.X), chairs.Average(c => c.At.Y), chairs.Average(c => c.At.Z)));
+            var here = Find(mid, 4f, log: true);
+            var seats = Enumerable.Range(0, GamePokerMsg.Seats).Select(_ => (Seat)null).ToList();
+            int matched = 0;
+            foreach (var c in chairs)
+            {
+                var at = CoopScript.ToGame(c.At);
+                var same = here?._seats.Where(s => Flat(s.At, at) < 0.6f && !seats.Contains(s)).OrderBy(s => Flat(s.At, at)).FirstOrDefault();
+                if (same != null) matched++;
+                seats[c.Seat] = same ?? new Seat { At = at, Heading = c.Heading };
+            }
+            // The table's middle: just in front of every chair, whichever are taken.
+            var fronts = chairs.Select(c => { double h = c.Heading * Math.PI / 180.0; return CoopScript.ToGame(c.At) + new Vector3((float)-Math.Sin(h), (float)Math.Cos(h), 0f) * 0.95f; }).ToList();
+            var centre = new Vector3(fronts.Average(f => f.X), fronts.Average(f => f.Y), seats.Where(s => s != null).Average(s => s.At.Z));
+            float top = here != null ? here._top : centre.Z + 0.8f;
+            CoopScript.Log($"real poker: the host's table: {chairs.Count} chairs taken, {matched} of them found here, table top {(here != null ? "found" : "guessed")}");
+            return new RealPoker(seats, centre, top);
+        }
+
+        static float Flat(Vector3 a, Vector3 b) { float x = a.X - b.X, y = a.Y - b.Y; return (float)Math.Sqrt(x * x + y * y); }
+        public bool Known(int k) => k >= 0 && k < _seats.Count && _seats[k] != null;
+
         // ---- sitting ----
 
         /// <summary>Every 200 ms while seated: sit in chair k (players beyond the chairs stand there), the card player there out of the way.</summary>
@@ -179,7 +205,12 @@ namespace RDR2Coop.Mod
         // hidden instead, while we play.
         public void ClearChairs(int players, Func<int, bool> ours, long now)
         {
-            for (int k = 0; k < Math.Min(players, _seats.Count); k++)
+            ClearChairs(Enumerable.Range(0, Math.Min(players, _seats.Count)), ours, now);
+        }
+
+        public void ClearChairs(IEnumerable<int> chairs, Func<int, bool> ours, long now)
+        {
+            foreach (int k in chairs)
             {
                 int ped = OccupantOf(k, ours);
                 if (ped == 0) continue;
@@ -248,30 +279,75 @@ namespace RDR2Coop.Mod
                     int k = chairOf(id);
                     if (k < 0 || k >= _seats.Count || state == 'f' || state == 'l') continue;
                     var seat = _seats[k];
-                    var toward = Centre - seat.At; toward.Z = 0f;
-                    float len = toward.Length();
-                    if (len < 0.05f) continue;
-                    toward /= len;
-                    var side = new Vector3(-toward.Y, toward.X, 0f);
-                    float heading = (float)(Math.Atan2(-toward.X, toward.Y) * 180.0 / Math.PI);
                     for (int c = 0; c < 2; c++)
                     {
-                        var at = seat.At + toward * InFront + side * ((c - 0.5f) * CardGap);
-                        at.Z = _top + 0.003f;
+                        var (at, heading) = CardSpot(seat, c);
                         bool up = cards != null && cards.Count == 2;
                         want[$"s{id}:{c}:" + (up ? cards[c].ToString() : "back")] = (up ? PokerCards.Model(cards[c], _deck) : PokerCards.Back(_deck), at, heading);
                     }
                 }
-                foreach (var gone in _props.Keys.Where(k => !want.ContainsKey(k)).ToList()) { Delete(_props[gone]); _props.Remove(gone); }
-                foreach (var kv in want.Where(kv => !_props.ContainsKey(kv.Key)))
-                {
-                    int obj = Place(kv.Value.model, kv.Value.at, kv.Value.heading);
-                    if (obj != 0) _props[kv.Key] = obj;
-                    else _shownVer = -1;   // its model is still loading: try again next tick
-                }
+                if (!Put(want)) _shownVer = -1;
             }
             var mine = view.MyCards;
-            if (mine == null || mine.Count != 2) return;
+            if (mine != null && mine.Count == 2) DrawFaces(PokerCards.Face(mine[0]), PokerCards.Face(mine[1]));
+        }
+
+        // What lies on the table becomes exactly this. False: a model is still loading, try again next tick.
+        bool Put(Dictionary<string, (string model, Vector3 at, float heading)> want)
+        {
+            bool all = true;
+            foreach (var gone in _props.Keys.Where(k => !want.ContainsKey(k)).ToList()) { Delete(_props[gone]); _props.Remove(gone); }
+            foreach (var kv in want.Where(kv => !_props.ContainsKey(kv.Key)))
+            {
+                int obj = Place(kv.Value.model, kv.Value.at, kv.Value.heading);
+                if (obj != 0) _props[kv.Key] = obj;
+                else all = false;
+            }
+            return all;
+        }
+
+        /// <summary>Every tick at the host's own game: its board, and two cards in front of everyone still in (turned up once shown).</summary>
+        public void Show(GamePokerView view, bool faces)
+        {
+            if (view.Version != _shownVer && view.Seats.Count == GamePokerMsg.Seats)
+            {
+                _shownVer = view.Version;
+                var want = new Dictionary<string, (string model, Vector3 at, float heading)>();
+                for (int i = 0; i < view.Board.Count; i++)
+                    if (view.Board[i] != "-") want["b" + i + ":" + view.Board[i]] = (PokerCards.Model(GamePokerMsg.Index(view.Board[i]), _deck), new Vector3(Centre.X + (i - 2) * CardGap, Centre.Y, _top + 0.003f), 0f);
+                bool dealt = view.Seats[view.You].Cards != "-" || view.Board.Any(c => c != "-");
+                for (int k = 0; k < GamePokerMsg.Seats; k++)
+                {
+                    var s = view.Seats[k];
+                    if (!dealt || !Known(k) || s.Status == 1 || s.Status == -1) continue;
+                    bool up = k != view.You && s.Cards != "-";   // ours lie face down: we see them on screen
+                    for (int c = 0; c < 2; c++)
+                    {
+                        string card = up ? s.Cards.Substring(2 * c, 2) : "back";
+                        var (at, heading) = CardSpot(_seats[k], c);
+                        want[$"s{k}:{c}:{card}"] = (up ? PokerCards.Model(GamePokerMsg.Index(card), _deck) : PokerCards.Back(_deck), at, heading);
+                    }
+                }
+                if (!Put(want)) _shownVer = -1;
+            }
+            if (!faces) return;   // the game's poker screen shows them
+            string mine = view.Seats.Count == GamePokerMsg.Seats ? view.Seats[view.You].Cards : "-";
+            if (mine.Length == 4 && view.Seats[view.You].Status != 1) DrawFaces(GamePokerMsg.Face(mine.Substring(0, 2)), GamePokerMsg.Face(mine.Substring(2)));
+        }
+
+        (Vector3 at, float heading) CardSpot(Seat seat, int c)
+        {
+            var toward = Centre - seat.At; toward.Z = 0f;
+            float len = Math.Max(0.05f, toward.Length());
+            toward /= len;
+            var at = seat.At + toward * InFront + new Vector3(-toward.Y, toward.X, 0f) * ((c - 0.5f) * CardGap);
+            at.Z = _top + 0.003f;
+            return (at, (float)(Math.Atan2(-toward.X, toward.Y) * 180.0 / Math.PI));
+        }
+
+        // Our own two cards on screen, with the game's card faces.
+        void DrawFaces(string first, string second)
+        {
             TXD.REQUEST_STREAMED_TEXTURE_DICT(PokerCards.FaceDict, false);
             if (!TXD.HAS_STREAMED_TEXTURE_DICT_LOADED(PokerCards.FaceDict))
             {
@@ -280,7 +356,7 @@ namespace RDR2Coop.Mod
             }
             const float h = 0.13f, w = h * 0.7f * 9f / 16f;   // a card's shape on a 16:9 screen
             for (int c = 0; c < 2; c++)
-                GRAPHICS.DRAW_SPRITE(PokerCards.FaceDict, PokerCards.Face(mine[c]), 0.5f + (c - 0.5f) * (w + 0.008f), 0.86f, w, h, 0f, 255, 255, 255, 255, false);
+                GRAPHICS.DRAW_SPRITE(PokerCards.FaceDict, c == 0 ? first : second, 0.5f + (c - 0.5f) * (w + 0.008f), 0.86f, w, h, 0f, 255, 255, 255, 255, false);
         }
 
         int Place(string model, Vector3 at, float heading)

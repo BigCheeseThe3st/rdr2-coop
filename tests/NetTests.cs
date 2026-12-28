@@ -2994,6 +2994,18 @@ static class NetTests
         foreach (var bad in new[] { "3 3 4 Qh,Kh,7h,-", "3 9 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:-", 6)), "3 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:Zz9q", 6)),
                                     "3 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("-5:0:0:-", 6)), "7 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:-", 6)) })
             Check(!view.OnState(bad), "a hostile state refused: " + bad);
+        // The chairs, the pots and the game's way of betting (0.9.3-beta.12).
+        var chairs = new[] { new GamePokerMsg.Chair { Seat = 0, At = new Vec3(-304.5f, 801.25f, 118.98f), Heading = 90f }, new GamePokerMsg.Chair { Seat = 3, At = new Vec3(-303f, 802f, 118.98f), Heading = -45f } };
+        string cl = GamePokerMsg.Chairs(chairs);
+        Check(cl == "chairs 0:-304.50:801.25:118.98:90 3:-303.00:802.00:118.98:-45" && view.OnChairs(cl.Substring(7)) && view.Chairs.Count == 2 && view.Chairs[1].Seat == 3, "chairs there and back: " + cl);
+        foreach (var bad in new[] { "", "0:1:1:1:1", "0:1:1:1:1 0:1:1:1:1", "0:1:1:1:1 9:1:1:1:1", "0:1:1:1:1 1:50:1:1:1", "0:1:1:1:1 1:NaN:1:1:1", "0:1:1:1" }) Check(!view.OnChairs(bad) && view.Chairs.Count == 2, "odd chairs refused: " + bad);
+        Check(view.PotShown == 4 && view.OnLook("5 30 10") && view.PotShown == 40 && view.Cash(view.PotShown) == "$2.00", "pots in chips worth 5 cents");
+        foreach (var bad in new[] { "", "0", "5 -1", "5 1 1 1 1 1 1", "x" }) Check(!view.OnLook(bad), "an odd look refused: " + bad);
+        Check(view.MinPut == 4 && view.MaxPut == 103 && view.PutAction(4) == "3 0" && view.PutLabel(4) == "Call $0.20", "starts at the call");
+        int put = view.StepPut(4, 1);
+        Check(put == 8 && view.PutAction(put) == "2 4" && view.StepPut(put, -1) == 4 && view.StepPut(4, -1) == 4, "up: the smallest raise; down again: the call");
+        Check(view.StepPut(102, 1) == 103 && view.PutAction(103) == "2 99" && view.PutLabel(103).StartsWith("All in"), "never more than we have");
+        Check(GamePokerMsg.Index("Tc") == ((8 << 2) | 3) && GamePokerMsg.Index("As") == 12 << 2 && GamePokerMsg.Index("-") == -1, "cards as the card models number them");
         Check(GamePokerMsg.ParseAct("5 0", out int t, out int a) && t == 5 && GamePokerMsg.ParseAct("2 40", out t, out a) && a == 40, "moves parsed");
         foreach (var bad in new[] { "2 0", "3 5", "9 0", "5", "2 -4", "x y" }) Check(!GamePokerMsg.ParseAct(bad, out _, out _), "a bad move refused: " + bad);
         // The host's gate: hold the inbox empty on the seat's turn, then the guest's move; silent for 40 s: fold.
@@ -4395,10 +4407,14 @@ static class NetTests
         Check(StoryPull.ShouldAutoRestartPostLeave("winter1", 0) && StoryPull.ShouldAutoRestartPostLeave("winter2", 0), "auto-restarts unfinished Ch.1 mission on leave");
         Check(!StoryPull.ShouldAutoRestartPostLeave(null, 0) && !StoryPull.ShouldAutoRestartPostLeave("", 0) && !StoryPull.ShouldAutoRestartPostLeave("mudtown2", 1), "does not auto-restart outside Ch.1 or clean saves");
 
-        Check(!StoryPull.ShouldFinishPostLeaveRestart(false, true, false, false, true, 3000), "does not unfreeze early while still in prologue intro before cutscene");
-        Check(StoryPull.ShouldFinishPostLeaveRestart(true, true, false, true, true, 3000), "finishes when intro cutscene starts");
-        Check(StoryPull.ShouldFinishPostLeaveRestart(false, false, true, false, true, 3000), "finishes once Colter player control returns");
-        Check(StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, StoryPull.PostLeaveRestartTimeoutMs + 1), "45 s fallback timeout honored");
+        Check(!StoryPull.ShouldFinishPostLeaveRestart(false, true, false, false, true, 3000, StoryPull.PostLeaveRestartTimeoutMs), "does not unfreeze early while still in prologue intro before cutscene");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(true, true, false, true, true, 3000, StoryPull.PostLeaveRestartTimeoutMs), "finishes when intro cutscene starts");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, false, true, false, true, 3000, StoryPull.PostLeaveRestartTimeoutMs), "finishes once Colter player control returns");
+        Check(StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, StoryPull.PostLeaveRestartTimeoutMs + 1, StoryPull.PostLeaveRestartTimeoutMs), "45 s fallback timeout honored");
+        Check(StoryPull.PostLeaveHoldMs("winter1") == StoryPull.Winter1ReleaseMs && StoryPull.PostLeaveHoldMs("winter4") == StoryPull.PostLeaveRestartTimeoutMs
+            && StoryPull.PostLeaveHoldMs(null) == StoryPull.PostLeaveRestartTimeoutMs, "only a running winter1 is released early");
+        Check(!StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, 9000, StoryPull.Winter1ReleaseMs)
+            && StoryPull.ShouldFinishPostLeaveRestart(false, true, false, true, true, 10001, StoryPull.Winter1ReleaseMs), "winter1 is let go after 10 s: its intro waits for the picture (#156)");
 
         Check(StoryPull.ShouldSuppressFlow(true, true, false, false), "suppresses flow normally while guest");
         Check(StoryPull.ShouldSuppressFlow(true, true, false, true), "Bug B: keeps flow bit 1<<20 held on death while InHostStory");
