@@ -40,7 +40,7 @@ namespace RDR2Coop.Mod
         // Name tags over the copies of the area owner's named NPCs.
         public void DrawNames(byte owner, Func<ushort, int> handleOf)
         {
-            if (owner != _namesFrom || _names.Count == 0) return;
+            if (!Visuals.NpcNames || Cutscenes.Playing || owner != _namesFrom || _names.Count == 0) return;
             var me = RDR2.Game.Player.Character.Position;
             foreach (var kv in _names)
             {
@@ -96,9 +96,11 @@ namespace RDR2Coop.Mod
                     break;
                 case NoticeKind.Names:
                     _namesFrom = from;
+                    int had = _names.Count;
                     _names = (m.Text ?? "").Split('\n').Where(l => l.Contains("="))
                         .Select(l => (ok: ushort.TryParse(l.Substring(0, l.IndexOf('=')), out ushort id), id, name: l.Substring(l.IndexOf('=') + 1)))
                         .Where(t => t.ok).GroupBy(t => t.id).ToDictionary(g => g.Key, g => g.First().name);
+                    if (_names.Count != had) CoopScript.Log($"enRage: {_names.Count} of player {from}'s people have a name tag (was {had}; shown {Visuals.NpcNames})");
                     break;
                 case NoticeKind.Nemeses when from == link.HostId:
                     _panel = new[] { "Your nemeses (in " + link.NameOf(from) + "'s enRage world)" }.Concat(m.Text.Split('\n')).ToArray();

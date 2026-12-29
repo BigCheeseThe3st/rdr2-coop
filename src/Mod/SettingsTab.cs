@@ -35,6 +35,7 @@ namespace RDR2Coop.Mod
             T("Gameplay", "Trains", "Shared trains", "Trains players drive, and ones the mod didn't know.", true, false),
             T("Gameplay", "MiniGames", "Step back for mini-games", "Co-op stands back while you play poker, fish, bathe and the like.", true, false),
             T("Visuals", "Names", "Names over players", "Your partners' names over their heads.", true, false),
+            T("Visuals", "NpcNames", "Names over enRage's people", "As a guest: names of the host's nemeses and people they've met.", true, false),
             T("Visuals", "Aiming", "Partners' aiming and shots", "They raise their gun, and you see and hear their shots.", true, false),
             T("Visuals", "Horses", "Partners' horses stay put", "Their horse stays where they leave it.", true, false),
             T("Visuals", "Stance", "Partners' stance", "Crouching, jumping, climbing, swimming, falling.", true, false),

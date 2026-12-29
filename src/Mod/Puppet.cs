@@ -103,7 +103,7 @@ namespace RDR2Coop.Mod
             if (++_equipMisses >= 3 && weapon != _missLoggedFor)
             {
                 _missLoggedFor = weapon;   // once per weapon: refused by the game (has it False) or given but not put in hand
-                CoopScript.Log($"stand-in weapons: {weapon:X8} not in hand after {_equipMisses} tries (has it {WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false)}, holds {Peds.CurrentWeapon(_ped):X8})");
+                CoopScript.Log($"stand-in weapons: {weapon:X8} not in hand after {_equipMisses} tries (has it {WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false)}, holds {Peds.CurrentWeapon(_ped):X8}, group {WEAPON.GET_WEAPONTYPE_GROUP(weapon):X8})");
             }
             if (_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;

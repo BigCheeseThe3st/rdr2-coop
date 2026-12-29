@@ -3,6 +3,17 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.15 (beta, 29 Dec 2026) - protocol 14
+**Not fully tested:** not tried in game yet.
+- **Names over people in the host's enRage world can be switched off (guests).** When the host plays with enRage, guests
+  see the names of nemeses and of people the host has met over their heads, and nothing turned that off. New: F10 twice >
+  Settings > "Names over enRage's people". It works right away. The names also stay off the screen during cutscenes now.
+- **Your own money, horse and items as a guest are kept more reliably.** While you're in the host's story, the mod keeps a
+  copy of them every two minutes, in case the game crashes. If another program (an antivirus, for example) had that file
+  open, the copy was skipped until the next round. It now tries again after 15 seconds. Found in a player's log.
+- **More in the log:** how many people have a name tag, and what kind of weapon it is when a partner's weapon can't be
+  shown in their hand.
+
 ## 0.9.3-beta.14 (beta, 28 Dec 2026) - protocol 14
 **Not fully tested:** not tried in game yet.
 - **Poker together: just sit down.** When the host plays at one of the story's poker tables, walk up and sit down as you

@@ -49,7 +49,7 @@ namespace RDR2Coop.Mod
         // A guest's own player (cash, horse, items, clothes: WorldLayout.Own) goes into own-world.bin every CheckpointMs while
         // in the host's story, and the game saves their own story as soon as it's back (the author, 30 Oct: what a guest buys in
         // the host's game should reach their own save by itself). After a crash the checkpoint can be brought back (asked).
-        const int CheckpointMs = 120000, AutosaveAfterMs = 3000;
+        const int CheckpointMs = 120000, CheckpointRetryMs = 15000, AutosaveAfterMs = 3000;
         const uint AutosaveType = 0xF4AE69EC;   // SAVEGAMETYPE_SP_AUTOSAVE, as the game's own autosaves (flow_controller, long_update)
         long _lastCheckpointMs, _autosaveAt = -1, _askRecoverMs = -1, _lastRecoverSay;
         bool _ownFromFile, _ownRestartTimedOut;   // the leave restores own-world.bin's own player as it is (the checkpoint), not the live one; timed-out Ch.1 restart cleared intro hold
@@ -816,10 +816,15 @@ namespace RDR2Coop.Mod
                 Buffer.BlockCopy(own, 0, bytes, 0, bytes.Length);
                 File.WriteAllBytes(OwnFile + ".new", bytes);
                 File.Copy(OwnFile + ".new", OwnFile, true);
-                File.Delete(OwnFile + ".new");
+                try { File.Delete(OwnFile + ".new"); }   // already kept; the next checkpoint writes over what's left
+                catch (Exception e) { CoopScript.Log("host world: checkpoint kept, its temporary file couldn't be removed: " + e.Message); }
                 CoopScript.Log($"host world: checkpoint: your own player ({changed} values changed: {string.Join(", ", slots)}{(changed > 8 ? "..." : "")}) kept for your own story");
             }
-            catch (Exception e) { CoopScript.Log("host world: checkpoint failed: " + e.Message); }
+            catch (Exception e)
+            {
+                _lastCheckpointMs = now - CheckpointMs + CheckpointRetryMs;   // an antivirus or backup program can hold the file for a moment
+                CoopScript.Log($"host world: checkpoint failed, again in {CheckpointRetryMs / 1000} s: " + e.Message);
+            }
         }
 
         static ulong[] ReadOwnFile()
