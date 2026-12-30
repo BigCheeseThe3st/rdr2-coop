@@ -4,7 +4,7 @@
     <AssemblyName>RDR2Coop.Api</AssemblyName>
     <RootNamespace>RDR2</RootNamespace>
     <!-- Bump whenever api/ changes: tools/make-release.sh puts it in latest.txt and the updater compares it with the installed Api. -->
-    <Version>2.2.0.0</Version>
+    <Version>2.2.1.0</Version>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>

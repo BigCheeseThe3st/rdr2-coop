@@ -29,7 +29,7 @@ namespace RDR2DN
 		/// Gets the game version enumeration value as specified by ScriptHookRDR2.
 		/// </summary>
 		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?getGameVersion@@YA?AW4eGameVersion@@XZ")]
+		[DllImport("RDR2Coop.asi", ExactSpelling = true, EntryPoint = "RDR2Coop_getGameVersion")]
 		public static extern int GetGameVersion();
 
 		/// <summary>
@@ -38,11 +38,11 @@ namespace RDR2DN
 		/// <param name="index">The variable ID to query.</param>
 		/// <returns>Pointer to the variable, or <see cref="IntPtr.Zero"/> if it does not exist.</returns>
 		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?getGlobalPtr@@YAPEA_KH@Z")]
+		[DllImport("RDR2Coop.asi", ExactSpelling = true, EntryPoint = "RDR2Coop_getGlobalPtr")]
 		public static extern IntPtr GetGlobalPtr(int index);
 
 		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?getScriptHandleBaseAddress@@YAPEAEH@Z")]
+		[DllImport("RDR2Coop.asi", ExactSpelling = true, EntryPoint = "RDR2Coop_getScriptHandleBaseAddress")]
 		static extern IntPtr GetScriptHandleBaseAddress(int handle);
 
 		// Pools: through the loader's SEH guard (host/RDR2Coop.cpp RDR2Coop_worldGetAll), because ScriptHookRDR2

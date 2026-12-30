@@ -3,6 +3,9 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## Unreleased
+- **Crashes while loading Co-op after another mod starts .NET Framework.** The loader now runs Co-op's .NET code on a dedicated thread and sends game calls back to the script fiber (#142).
+
 ## 0.9.3-beta.16 (beta, 30 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **Your own story loading again and again, and your new saves disappearing (guests, stable too).** On some PCs Windows

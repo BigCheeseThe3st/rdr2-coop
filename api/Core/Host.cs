@@ -57,10 +57,9 @@ namespace RDR2Coop.Core
 		// gameDir: UTF-16, the game folder (where RDR2.exe and RDR2Coop.asi are) WITH a trailing backslash.
 		// Returns 0 = scripts running; 1 = failed (why is in scripts\RDR2Coop.Core.log); 2 = refused because
 		// <game>\scripts\RDR2Coop.dll AND <game>\ScriptHookRDRDotNet.asi both exist (the SHDN build runs instead).
-		// Called on the script fiber before the first Tick, and AGAIN on every game script reload (fiber change):
-		// a second call = unload the current ScriptDomain, load a fresh one (SHDN ManagedInit semantics).
+		// The worker starts a fresh ScriptDomain before the first tick and whenever the game reloads its scripts.
 		[UnmanagedCallersOnly]
-		public static int Init(char* gameDirPtr)
+		public static int InitOnWorker(char* gameDirPtr)
 		{
 			try
 			{
@@ -91,7 +90,7 @@ namespace RDR2Coop.Core
 			}
 		}
 
-		// One frame on the script fiber, between two scriptWait(0): performs a pending Insert reload, then DoTick().
+		// The game waits for this tick to finish before starting the next frame.
 		[UnmanagedCallersOnly]
 		public static void Tick()
 		{
@@ -113,7 +112,7 @@ namespace RDR2Coop.Core
 		}
 
 		// key = Win32 VK code (dropped when key == 0 || key >= 256 like SHDN); down/ctrl/shift/alt = 0 or 1.
-		// Same thread as Tick, never concurrent (the loader calls it from ScriptHookRDR2's keyboard handler).
+		// The host thread delivers queued keys immediately before Tick.
 		[UnmanagedCallersOnly]
 		public static void Key(uint key, int down, int ctrl, int shift, int alt)
 		{
