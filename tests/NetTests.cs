@@ -3361,6 +3361,22 @@ static class NetTests
             Check(pending != null && pending.Backup == g.Backup && pending.Profile == profile, "after a crash the marker finds the join");
             pending.End(backups);
             Check(System.IO.File.ReadAllText(System.IO.Path.Combine(profile, "SRDR30015")) == "my autosave" && SaveGuard.Pending(backups) == null, "the crash restore puts the guest's own back and clears the marker");
+
+            // A folder that allows new files but no deleting: the join still ends, and the next start leaves the saves alone.
+            var stuck = SaveGuard.Begin(profile, backups, "t2");
+            string marker = System.IO.Path.Combine(backups, SaveGuard.Marker);
+            bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+            if (windows) System.IO.File.SetAttributes(marker, System.IO.FileAttributes.ReadOnly);
+            else System.Diagnostics.Process.Start("chmod", "555 \"" + backups + "\"").WaitForExit();
+            try { stuck.End(backups); }
+            finally
+            {
+                if (!windows) System.Diagnostics.Process.Start("chmod", "755 \"" + backups + "\"").WaitForExit();
+                else if (System.IO.File.Exists(marker)) System.IO.File.SetAttributes(marker, System.IO.FileAttributes.Normal);
+            }
+            Check(System.IO.File.Exists(marker) && SaveGuard.Pending(backups) == null, "a marker that can't be deleted: the join is over all the same");
+            var next = SaveGuard.Begin(profile, backups, "t3");
+            Check(SaveGuard.Pending(backups)?.Backup == next.Backup, "the next join is found again after a crash");
         }
         finally { try { System.IO.Directory.Delete(root, true); } catch (Exception) { } }
     }

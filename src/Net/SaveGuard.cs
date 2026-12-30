@@ -14,7 +14,7 @@ namespace RDR2Coop.Net
 {
     public sealed class SaveGuard
     {
-        public const string Marker = "hostworld-joined.txt";
+        public const string Marker = "hostworld-joined.txt", Ended = "ended.txt";   // Ended: in the join's backup folder, when the marker can't be deleted
         public readonly string Profile, Backup;   // the game's profile folder; this join's backup folder
         readonly Dictionary<string, (long size, DateTime time)> _seen = new Dictionary<string, (long, DateTime)>();
         int _moved;
@@ -42,7 +42,7 @@ namespace RDR2Coop.Net
             string m = Path.Combine(backupRoot, Marker);
             if (!File.Exists(m)) return null;
             var lines = File.ReadAllLines(m);
-            if (lines.Length < 2 || !Directory.Exists(lines[1])) return null;
+            if (lines.Length < 2 || !Directory.Exists(lines[1]) || File.Exists(Path.Combine(lines[1], Ended))) return null;
             var g = new SaveGuard(lines[0], lines[1]);
             return g;
         }
@@ -87,7 +87,14 @@ namespace RDR2Coop.Net
         public List<string> End(string backupRoot)
         {
             var done = Check(true);
-            try { File.Delete(Path.Combine(backupRoot, Marker)); } catch (IOException) { }
+            try { File.Delete(Path.Combine(backupRoot, Marker)); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                // Some folders allow new files but no deleting: the join never ended, the guest's story was restored every
+                // 33 s and their own new saves were moved aside (logs 28-29 Dec).
+                File.WriteAllText(Path.Combine(Backup, Ended), e.Message);
+                done.Add($"the marker couldn't be deleted ({e.Message}): noted as ended in {Backup}");
+            }
             return done;
         }
 

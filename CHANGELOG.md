@@ -3,6 +3,19 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.16 (beta, 30 Dec 2026) - protocol 14
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **Your own story loading again and again, and your new saves disappearing (guests, stable too).** On some PCs Windows
+  lets the mod write files in the game folder but not delete them. The mod then never noticed that you had left the
+  host's story: it put your own story back every half a minute (every few seconds while connected), and moved your new
+  saves aside as if they were the host's. Leaving now ends properly there. Saves that were moved are not deleted: they're
+  in the game folder, in RDR2Coop\backup, in the "saves-..." folders under "host-world". On the first start with this
+  version it can happen one last time.
+- **A partner who sits, leans or does something with their hands.** The game then says they hold a "weapon" that can't be
+  shown, and the mod kept trying to put it in their hand, three times a second. It now leaves their hands empty after
+  three tries, until they hold something else (#97).
+- **More in the log:** when the end of a join had to be noted another way, and when a weapon is left out.
+
 ## 0.9.3-beta.15 (beta, 29 Dec 2026) - protocol 14
 **Not fully tested:** not tried in game yet.
 - **Names over people in the host's enRage world can be switched off (guests).** When the host plays with enRage, guests

@@ -105,6 +105,14 @@ namespace RDR2Coop.Mod
                 _missLoggedFor = weapon;   // once per weapon: refused by the game (has it False) or given but not put in hand
                 CoopScript.Log($"stand-in weapons: {weapon:X8} not in hand after {_equipMisses} tries (has it {WEAPON.HAS_PED_GOT_WEAPON(_ped, weapon, 0, false)}, holds {Peds.CurrentWeapon(_ped):X8}, group {WEAPON.GET_WEAPONTYPE_GROUP(weapon):X8})");
             }
+            // 5C54EFD4 (no weapon group; held while playing a scenario) never goes in a stand-in's hand: tried every 300 ms, for
+            // minutes, while it played that scenario (#97, logs 28-29 Dec). Empty hands until they hold something else.
+            if (_equipMisses >= 3 && WEAPON.GET_WEAPONTYPE_GROUP(weapon) == 0)
+            {
+                CoopScript.Log($"stand-in weapons: {weapon:X8} has no weapon group: empty hands until they change weapon");
+                _equipMisses = 0;
+                return ShowWeapon(0);
+            }
             if (_equipMisses % 3 == 0) WEAPON.REMOVE_WEAPON_FROM_PED(_ped, weapon, true, 0);
             return false;
         }
