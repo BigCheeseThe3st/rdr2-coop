@@ -512,7 +512,7 @@ namespace RDR2DN
 			}
 			else
 			{
-				// A script that survived an abort or reload must unwind before it can send a game call.
+				// Reject calls from old scripts still running after a reload.
 				Script script = Script.Current;
 				if (script == null || script != _executingScript || !script.IsRunning)
 				{
@@ -521,7 +521,7 @@ namespace RDR2DN
 
 				if (NativeFunc.IsNativeTask(task))
 				{
-					// The ASI already sends the native to the game fiber. Skip the trip through the domain thread.
+					// The loader sends native calls straight to the game thread.
 					Volatile.Write(ref script._nativeProgress, -1L);
 					try { task.Run(); }
 					finally { Volatile.Write(ref script._nativeProgress, Environment.TickCount64); }
@@ -740,7 +740,7 @@ namespace RDR2DN
 			int remaining = timeout;
 			while (!script._waitEvent.Wait(remaining))
 			{
-				// Queued calls restarted the script timeout on return. Direct calls no longer wake this thread.
+				// Give the script its full timeout after each native call returns.
 				long last = Volatile.Read(ref script._nativeProgress);
 				if (last == 0 || timeout == 0) return false;
 				long elapsed = last == -1 ? 0 : Environment.TickCount64 - last;

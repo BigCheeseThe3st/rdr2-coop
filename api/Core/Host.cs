@@ -57,8 +57,7 @@ namespace RDR2Coop.Core
 		// gameDir: UTF-16, the game folder (where RDR2.exe and RDR2Coop.asi are) WITH a trailing backslash.
 		// Returns 0 = scripts running; 1 = failed (why is in scripts\RDR2Coop.Core.log); 2 = refused because
 		// <game>\scripts\RDR2Coop.dll AND <game>\ScriptHookRDRDotNet.asi both exist (the SHDN build runs instead).
-		// Called on the host thread before the first Tick, and AGAIN on every game script reload (fiber change):
-		// a second call = unload the current ScriptDomain, load a fresh one (SHDN ManagedInit semantics).
+		// The worker starts a fresh ScriptDomain before the first tick and whenever the game reloads its scripts.
 		[UnmanagedCallersOnly]
 		public static int InitOnWorker(char* gameDirPtr)
 		{
@@ -91,7 +90,7 @@ namespace RDR2Coop.Core
 			}
 		}
 
-		// The script fiber waits for the host thread to finish the pending Insert reload and DoTick().
+		// The game waits for this tick to finish before starting the next frame.
 		[UnmanagedCallersOnly]
 		public static void Tick()
 		{

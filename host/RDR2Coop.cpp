@@ -45,7 +45,7 @@ scriptUnregister_t scriptUnregister;
 scriptWait_t scriptWait;
 keyboardHandlerRegister_t keyboardHandlerRegister, keyboardHandlerUnregister;
 
-// The script fiber owns ScriptHook's native call context.
+// Run these calls inside ScriptHook's callback on the game thread.
 void (*nativeInit)(uint64_t);
 void (*nativePush64)(uint64_t);
 uint64_t* (*nativeCall)();
@@ -143,7 +143,7 @@ bool StartManaged()
     if (rc != 0 || !loadPtr) { Log("hostfxr_get_runtime_delegate failed: 0x%x%s", rc, HostfxrHint(rc)); return false; }
     auto load = (load_assembly_and_get_function_pointer_fn)loadPtr;
 
-    // InitOnWorker requires the Core that routes natives through this ASI.
+    // Older versions of Core lack InitOnWorker and would call ScriptHook from the wrong thread.
     struct { const wchar_t* name; void** fn; } entries[] = { { L"InitOnWorker", (void**)&g_init }, { L"Tick", (void**)&g_tick }, { L"Key", (void**)&g_key } };
     for (auto& e : entries) {
         rc = load(core.c_str(), L"RDR2Coop.Core.Host, RDR2Coop.Core", e.name, UNMANAGEDCALLERSONLY_METHOD, nullptr, e.fn);
@@ -162,14 +162,13 @@ bool StartManaged()
     for (;;) scriptWait(1000);
 }
 
-// The Framework CLR can cache the game thread's stack before our first tick. A second fiber on that
-// thread can then look like a stack overflow, even with 16 MiB free. Give .NET its own Windows thread.
+// .NET Framework can mistake a fiber switch for a stack overflow.
+// Giving the host its own thread keeps it on the same stack across save loads.
 enum class Call { Start, Init, Tick };
 HANDLE g_worker, g_start;
 Call g_call;
 int g_result;
 
-// One outstanding signal in each direction. Most native calls finish within the short spin.
 struct Signal {
     enum State { Empty, Waiting, Ready };
     std::atomic<State> state{Empty};
@@ -182,6 +181,7 @@ struct Signal {
 
     bool Wait(HANDLE worker = nullptr)
     {
+        // Check the flag first so quick calls don't put the thread to sleep.
         for (int i = 0; i < 512 && state.load() != Ready; ++i) YieldProcessor();
         State expected = Empty;
         if (state.compare_exchange_strong(expected, Waiting)) {
@@ -202,24 +202,23 @@ GameCall* g_pending;
 SRWLOCK g_callLock = SRWLOCK_INIT;
 bool g_inFrame;
 
-// Script threads can call pool helpers directly. Serialize them with the host's native calls and
-// keep all borrowed pointers alive until ScriptMain has finished the request.
 template<class F> auto OnGameThread(F operation, decltype(operation()) result = {})
 {
     auto run = [&] { result = operation(); };
     GameCall call = { [](void* p) { (*static_cast<decltype(run)*>(p))(); }, &run };
+    // Scripts share g_pending, so only one can send a request at a time.
     AcquireSRWLockExclusive(&g_callLock);
     if (g_inFrame) {
         g_pending = &call;
         g_gameReady.Send();
-        g_returned.Wait();
+        g_returned.Wait();  // The game thread still needs our local variables.
         g_pending = nullptr;
     }
     ReleaseSRWLockExclusive(&g_callLock);
     return result;
 }
 
-// The window procedure writes the queue. Hand the worker a snapshot before each tick.
+// Queue key presses and releases until the next tick.
 struct KeyEvent { uint32_t key; int down, ctrl, shift, alt; };
 struct Keys { KeyEvent events[64]; int count; };
 Keys g_keys, g_tickKeys;
@@ -227,7 +226,7 @@ SRWLOCK g_keyLock = SRWLOCK_INIT;
 
 DWORD WINAPI ManagedThread(void*)
 {
-    // The worker survives save loads. Keep its code mapped while it waits between frames.
+    // Keep the ASI loaded until the worker exits.
     HMODULE self;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&ManagedThread, &self)) return 1;
     while (WaitForSingleObject(g_start, INFINITE) == WAIT_OBJECT_0) {
@@ -328,7 +327,7 @@ void KeyboardMessage(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isU
 
 } // namespace
 
-// Send the entire native call in one trip. ScriptHook can legitimately return a null result.
+// A successful ScriptHook call can still return null.
 extern "C" __declspec(dllexport) int RDR2Coop_invoke(uint64_t hash, const uint64_t* args, int count, uint64_t** result)
 {
     return OnGameThread([&] {
