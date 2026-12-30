@@ -50,6 +50,8 @@ namespace RDR2DN
 			}
 		}
 
+		internal static bool IsNativeTask(IScriptTask task) => task is NativeTask || task is NativeTaskPtrArgs;
+
 		/// <summary>
 		/// Pushes a single string component on the text stack.
 		/// </summary>
@@ -258,7 +260,7 @@ namespace RDR2DN
 		}
 
 		/// <summary>
-		/// Executes a script function immediately. This may only be called from the main script domain thread.
+		/// Sends the call to the game fiber. Scripts should use Invoke for the domain's thread and timeout checks.
 		/// </summary>
 		/// <param name="hash">The function has to call.</param>
 		/// <param name="argPtr">A pointer of function arguments.</param>
@@ -273,7 +275,7 @@ namespace RDR2DN
 			return result;
 		}
 		/// <summary>
-		/// Executes a script function immediately. This may only be called from the main script domain thread.
+		/// Sends the call to the game fiber. Scripts should use Invoke for the domain's thread and timeout checks.
 		/// </summary>
 		/// <param name="hash">The function has to call.</param>
 		/// <param name="args">A list of function arguments.</param>

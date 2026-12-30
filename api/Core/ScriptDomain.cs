@@ -512,18 +512,25 @@ namespace RDR2DN
 			}
 			else
 			{
-				// Request came from the script thread, so need to pass it to the domain thread and execute there.
-				// Only the script the main thread is parked on may enqueue: an aborted thread still running user
-				// code (timeout, or a reload whose abort the script swallowed) unwinds here instead.
+				// A script that survived an abort or reload must unwind before it can send a game call.
 				Script script = Script.Current;
 				if (script == null || script != _executingScript || !script.IsRunning)
 				{
 					throw new ScriptAbortedException(); // an aborted script must not run tasks or read their results
 				}
 
-				_taskQueue.Enqueue(task);
-
-				SignalAndWait(script._waitEvent, script._continueEvent);
+				if (NativeFunc.IsNativeTask(task))
+				{
+					// The ASI already sends the native to the game fiber. Skip the trip through the domain thread.
+					Volatile.Write(ref script._nativeProgress, -1L);
+					try { task.Run(); }
+					finally { Volatile.Write(ref script._nativeProgress, Environment.TickCount64); }
+				}
+				else
+				{
+					_taskQueue.Enqueue(task);
+					SignalAndWait(script._waitEvent, script._continueEvent);
+				}
 
 				if (!script.IsRunning)
 				{
@@ -573,7 +580,7 @@ namespace RDR2DN
 				try
 				{
 					// Resume script thread and execute any incoming tasks from it
-					while ((finishedInTime = SignalAndWait(script._continueEvent, script._waitEvent, ScriptTimeoutThreshold)) && _taskQueue.Count > 0)
+					while ((finishedInTime = ResumeAndWait(script, (int)ScriptTimeoutThreshold)) && _taskQueue.Count > 0)
 					{
 						_taskQueue.Dequeue().Run();
 					}
@@ -725,10 +732,22 @@ namespace RDR2DN
 			toSignal.Release();
 			toWaitOn.Wait();
 		}
-		private static bool SignalAndWait(SemaphoreSlim toSignal, SemaphoreSlim toWaitOn, uint timeout)
+
+		private static bool ResumeAndWait(Script script, int timeout)
 		{
-			toSignal.Release();
-			return toWaitOn.Wait((int)timeout);
+			Volatile.Write(ref script._nativeProgress, 0L);
+			script._continueEvent.Release();
+			int remaining = timeout;
+			while (!script._waitEvent.Wait(remaining))
+			{
+				// Queued calls restarted the script timeout on return. Direct calls no longer wake this thread.
+				long last = Volatile.Read(ref script._nativeProgress);
+				if (last == 0 || timeout == 0) return false;
+				long elapsed = last == -1 ? 0 : Environment.TickCount64 - last;
+				if (elapsed >= timeout) return false;
+				remaining = timeout - (int)elapsed;
+			}
+			return true;
 		}
 
 		private static bool IsSubclassOf(Type type, string baseTypeName)

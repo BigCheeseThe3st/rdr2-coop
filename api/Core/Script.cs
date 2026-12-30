@@ -25,6 +25,7 @@ namespace RDR2DN
 		private Thread _thread; // The thread hosting the execution of the script
 		internal SemaphoreSlim _waitEvent = new SemaphoreSlim(0);
 		internal SemaphoreSlim _continueEvent = new SemaphoreSlim(0);
+		internal long _nativeProgress; // 0 before the first call, -1 during a call, otherwise its return time in TickCount64.
 		internal readonly ConcurrentQueue<Tuple<bool, KeyEventArgs>> _keyboardEvents = new();
 		private bool firstTime = true;
 		internal static bool TextPoolInitEnabled = true; // CoreTests turn it off: no ScriptHookRDR2.dll outside the game
