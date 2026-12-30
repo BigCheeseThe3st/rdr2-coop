@@ -1,7 +1,7 @@
 // RDR2Coop.asi: the loader. ScriptHookRDR2 loads it like any .asi; it registers one script, starts
 // .NET 9 from RDR2Coop\runtime on a dedicated thread, loads RDR2Coop\RDR2Coop.Core.dll and hands it
 // every tick and key press. Nothing here may take the game down: each failure is one line in
-// scripts\RDR2Coop.Host.log and the loader goes idle. Contract with the managed side: api/Core/Host.cs (Init/Tick/Key).
+// scripts\RDR2Coop.Host.log and the loader goes idle. Managed entry points: api/Core/Host.cs.
 // Built with zig (clang, mingw target): ScriptHookRDR2's C++ exports are therefore resolved by their
 // MSVC-mangled names instead of being linked.
 #include <windows.h>
@@ -143,10 +143,15 @@ bool StartManaged()
     if (rc != 0 || !loadPtr) { Log("hostfxr_get_runtime_delegate failed: 0x%x%s", rc, HostfxrHint(rc)); return false; }
     auto load = (load_assembly_and_get_function_pointer_fn)loadPtr;
 
-    struct { const wchar_t* name; void** fn; } entries[] = { { L"Init", (void**)&g_init }, { L"Tick", (void**)&g_tick }, { L"Key", (void**)&g_key } };
+    // InitOnWorker requires the Core that routes natives through this ASI.
+    struct { const wchar_t* name; void** fn; } entries[] = { { L"InitOnWorker", (void**)&g_init }, { L"Tick", (void**)&g_tick }, { L"Key", (void**)&g_key } };
     for (auto& e : entries) {
         rc = load(core.c_str(), L"RDR2Coop.Core.Host, RDR2Coop.Core", e.name, UNMANAGEDCALLERSONLY_METHOD, nullptr, e.fn);
-        if (rc != 0 || !*e.fn) { Log("%ls: entry point RDR2Coop.Core.Host.%ls not found: 0x%x", core.c_str(), e.name, rc); return false; }
+        if (rc != 0 || !*e.fn) {
+            Log("%ls: entry point RDR2Coop.Core.Host.%ls could not load (0x%x); use the loader and Core from the same release",
+                core.c_str(), e.name, rc);
+            return false;
+        }
     }
     return true;
 }
@@ -511,10 +516,12 @@ uint8_t* FindThread(uint32_t hash, ThreadHead& h)
 // How many candidate arrays there are, and choose one (which < count) for the calls below. -1: none.
 extern "C" __declspec(dllexport) int RDR2Coop_scriptUse(int which)
 {
-    if (g_threadScan == 0) SearchThreads();
-    if (g_threadScan != 1) return -1;
-    if (which >= 0 && which < g_candidateCount) g_threads = g_candidates[which];
-    return g_candidateCount;
+    return OnGameThread([&] {
+        if (g_threadScan == 0) SearchThreads();
+        if (g_threadScan != 1) return -1;
+        if (which >= 0 && which < g_candidateCount) g_threads = g_candidates[which];
+        return g_candidateCount;
+    }, -1);
 }
 
 // The running script threads as the game's array has them: ids and name hashes, max at most. Returns how many
@@ -522,39 +529,43 @@ extern "C" __declspec(dllexport) int RDR2Coop_scriptUse(int which)
 // game's own thread iterator before using RDR2Coop_scriptStatics.
 extern "C" __declspec(dllexport) int RDR2Coop_scriptThreads(uint32_t* ids, uint32_t* hashes, int max)
 {
-    if (g_threadScan == 0) SearchThreads();
-    if (g_threadScan != 1 || max <= 0) return -1;
-    uint8_t** data; uint16_t n;
-    if (!ArrayHead(g_threads, data, n)) return -2;
-    int out = 0;
-    for (uint16_t i = 0; i < n && i < 1024 && out < max; i++) {
-        ThreadHead h;
-        uint8_t* t = ThreadAt(data, i);
-        if (!t || !HeadOf(t, h) || !h.id || h.state == 2) continue;
-        ids[out] = h.id;
-        hashes[out] = h.hash;
-        out++;
-    }
-    return out;
+    return OnGameThread([&] {
+        if (g_threadScan == 0) SearchThreads();
+        if (g_threadScan != 1 || max <= 0) return -1;
+        uint8_t** data; uint16_t n;
+        if (!ArrayHead(g_threads, data, n)) return -2;
+        int out = 0;
+        for (uint16_t i = 0; i < n && i < 1024 && out < max; i++) {
+            ThreadHead h;
+            uint8_t* t = ThreadAt(data, i);
+            if (!t || !HeadOf(t, h) || !h.id || h.state == 2) continue;
+            ids[out] = h.id;
+            hashes[out] = h.hash;
+            out++;
+        }
+        return out;
+    }, -1);
 }
 
 // Statics index..index+count-1 of the running script with this name hash, read into buf (write = 0) or written from
 // it (write = 1). Returns the thread's id (> 0), 0 when no such script runs, -1 no thread array, -3 out of its
-// stack, -4 unreadable (e.g. the script just ended). Call it from the script tick only (the script engine's thread).
+// stack, -4 unreadable (e.g. the script just ended). The read or write runs on the game fiber.
 extern "C" __declspec(dllexport) int RDR2Coop_scriptStatics(uint32_t hash, int index, int count, uint64_t* buf, int write)
 {
-    if (g_threadScan == 0) SearchThreads();
-    if (g_threadScan != 1) return -1;
-    if (index < 0 || count <= 0 || count > 16384 || !buf) return -3;   // one call reads a whole script (poker_sp: 4844 slots)
-    ThreadHead h;
-    uint8_t* t = FindThread(hash, h);
-    if (!t) return 0;
-    uint64_t* stack = nullptr;
-    uint32_t size = 0;
-    if (!Peek(t + 0x6B8, stack) || !Peek(t + 0x58, size)) return -4;
-    if (!stack || (uint32_t)index + (uint32_t)count > size) return -3;
-    bool ok = write ? Poke(stack + index, buf, (size_t)count * 8) : Peek(stack + index, buf, (size_t)count * 8);
-    return ok ? (int)h.id : -4;
+    return OnGameThread([&] {
+        if (g_threadScan == 0) SearchThreads();
+        if (g_threadScan != 1) return -1;
+        if (index < 0 || count <= 0 || count > 16384 || !buf) return -3;   // one call reads a whole script (poker_sp: 4844 slots)
+        ThreadHead h;
+        uint8_t* t = FindThread(hash, h);
+        if (!t) return 0;
+        uint64_t* stack = nullptr;
+        uint32_t size = 0;
+        if (!Peek(t + 0x6B8, stack) || !Peek(t + 0x58, size)) return -4;
+        if (!stack || (uint32_t)index + (uint32_t)count > size) return -3;
+        bool ok = write ? Poke(stack + index, buf, (size_t)count * 8) : Peek(stack + index, buf, (size_t)count * 8);
+        return ok ? (int)h.id : -4;
+    }, -1);
 }
 
 // The running script's stack size and, at its last yield, its stack and frame pointers (slots; the context after
@@ -562,16 +573,18 @@ extern "C" __declspec(dllexport) int RDR2Coop_scriptStatics(uint32_t hash, int i
 // [0, sp) is everything in use. Returns the thread id (> 0), 0 not running, -1 no thread array, -4 unreadable.
 extern "C" __declspec(dllexport) int RDR2Coop_scriptInfo(uint32_t hash, uint32_t* size, uint32_t* sp, uint32_t* fp)
 {
-    if (g_threadScan == 0) SearchThreads();
-    if (g_threadScan != 1 || !size || !sp || !fp) return -1;
-    ThreadHead h;
-    uint8_t* t = FindThread(hash, h);
-    if (!t) return 0;
-    uint32_t ctx[2];
-    if (!Peek(t + 0x58, *size) || !Peek(t + 0x18, ctx, sizeof ctx)) return -4;
-    *fp = ctx[0];
-    *sp = ctx[1];
-    return (int)h.id;
+    return OnGameThread([&] {
+        if (g_threadScan == 0) SearchThreads();
+        if (g_threadScan != 1 || !size || !sp || !fp) return -1;
+        ThreadHead h;
+        uint8_t* t = FindThread(hash, h);
+        if (!t) return 0;
+        uint32_t ctx[2];
+        if (!Peek(t + 0x58, *size) || !Peek(t + 0x18, ctx, sizeof ctx)) return -4;
+        *fp = ctx[0];
+        *sp = ctx[1];
+        return (int)h.id;
+    }, -1);
 }
 
 // ---- the player's model as the story expects (0.9.1-beta.36: Online and other characters in story missions) ----
@@ -650,19 +663,21 @@ int Sweep(NativeHandler from, NativeHandler to)
 // game build doesn't allow it; answers: how many times a script was told the story model so far.
 extern "C" __declspec(dllexport) int RDR2Coop_modelFake(int32_t ped, uint32_t worn, uint32_t story, int32_t* answers)
 {
-    if (g_fakeScan == 0) SearchFake();
-    if (g_fakeScan != 1) return -1;
-    if (answers) *answers = (int32_t)g_fakeAnswers;
-    bool on = ped != 0 && worn != 0 && story != 0 && worn != story;
-    if (!on) { g_fakePed = 0; return Sweep(FakeModel, g_modelReal); }
-    g_fakeWorn = worn; g_fakeStory = story; g_fakePed = ped;
-    static long loggedCalls = -1;
-    static int logs = 0;
-    if (g_fakeCalls != loggedCalls && logs < 30) {
-        logs++; loggedCalls = g_fakeCalls;
-        Log("model fake: %ld calls, %ld answered; last ped asked wearing %08X: %d (ours %d)", (long)g_fakeCalls, (long)g_fakeAnswers, g_seenModel, g_seenPed, ped);
-    }
-    return Sweep(g_modelReal, FakeModel);
+    return OnGameThread([&] {
+        if (g_fakeScan == 0) SearchFake();
+        if (g_fakeScan != 1) return -1;
+        if (answers) *answers = (int32_t)g_fakeAnswers;
+        bool on = ped != 0 && worn != 0 && story != 0 && worn != story;
+        if (!on) { g_fakePed = 0; return Sweep(FakeModel, g_modelReal); }
+        g_fakeWorn = worn; g_fakeStory = story; g_fakePed = ped;
+        static long loggedCalls = -1;
+        static int logs = 0;
+        if (g_fakeCalls != loggedCalls && logs < 30) {
+            logs++; loggedCalls = g_fakeCalls;
+            Log("model fake: %ld calls, %ld answered; last ped asked wearing %08X: %d (ours %d)", (long)g_fakeCalls, (long)g_fakeAnswers, g_seenModel, g_seenPed, ped);
+        }
+        return Sweep(g_modelReal, FakeModel);
+    }, -1);
 }
 
 // ---- Online clothing in story mode ----

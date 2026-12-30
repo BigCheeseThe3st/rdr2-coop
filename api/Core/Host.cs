@@ -60,7 +60,7 @@ namespace RDR2Coop.Core
 		// Called on the host thread before the first Tick, and AGAIN on every game script reload (fiber change):
 		// a second call = unload the current ScriptDomain, load a fresh one (SHDN ManagedInit semantics).
 		[UnmanagedCallersOnly]
-		public static int Init(char* gameDirPtr)
+		public static int InitOnWorker(char* gameDirPtr)
 		{
 			try
 			{
