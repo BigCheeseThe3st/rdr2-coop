@@ -15,31 +15,9 @@ namespace RDR2DN
 	/// </summary>
 	public static unsafe class NativeFunc
 	{
-		#region ScriptHookRDR Imports
-		/// <summary>
-		/// Initializes the stack for a new script function call.
-		/// </summary>
-		/// <param name="hash">The function hash to call.</param>
 		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?nativeInit@@YAX_K@Z")]
-		static extern void NativeInit(ulong hash);
-
-		/// <summary>
-		/// Pushes a function argument on the script function stack.
-		/// </summary>
-		/// <param name="val">The argument value.</param>
-		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?nativePush64@@YAX_K@Z")]
-		static extern void NativePush64(ulong val);
-
-		/// <summary>
-		/// Executes the script function call.
-		/// </summary>
-		/// <returns>A pointer to the return value of the call.</returns>
-		[SuppressUnmanagedCodeSecurity]
-		[DllImport("ScriptHookRDR2.dll", ExactSpelling = true, EntryPoint = "?nativeCall@@YAPEA_KXZ")]
-		static unsafe extern ulong* NativeCall();
-		#endregion
+		[DllImport("RDR2Coop.asi", ExactSpelling = true, EntryPoint = "RDR2Coop_invoke")]
+		static extern int TryInvoke(ulong hash, ulong* args, int count, out ulong* result);
 
 		/// <summary>
 		/// Internal script task which holds all data necessary for a script function call.
@@ -288,13 +266,11 @@ namespace RDR2DN
 		/// <returns>A pointer to the return value of the call.</returns>
 		public static ulong* InvokeInternal(ulong hash, ulong* argPtr, int argCount)
 		{
-			NativeInit(hash);
-			for (int i = 0; i < argCount; i++)
+			if (TryInvoke(hash, argPtr, argCount, out ulong* result) == 0)
 			{
-				NativePush64(argPtr[i]);
+				throw new InvalidOperationException("Native call outside a script frame.");
 			}
-
-			return NativeCall();
+			return result;
 		}
 		/// <summary>
 		/// Executes a script function immediately. This may only be called from the main script domain thread.
@@ -304,13 +280,10 @@ namespace RDR2DN
 		/// <returns>A pointer to the return value of the call.</returns>
 		public static ulong* InvokeInternal(ulong hash, params ulong[] args)
 		{
-			NativeInit(hash);
-			foreach (ulong arg in args)
+			fixed (ulong* ptr = args)
 			{
-				NativePush64(arg);
+				return InvokeInternal(hash, ptr, args.Length);
 			}
-
-			return NativeCall();
 		}
 		public static ulong* InvokeInternal(ulong hash, params object[] args)
 		{

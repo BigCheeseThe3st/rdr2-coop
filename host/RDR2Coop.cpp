@@ -1,10 +1,11 @@
 // RDR2Coop.asi: the loader. ScriptHookRDR2 loads it like any .asi; it registers one script, starts
-// .NET 9 from RDR2Coop\runtime on the script fiber, loads RDR2Coop\RDR2Coop.Core.dll and hands it
+// .NET 9 from RDR2Coop\runtime on a dedicated thread, loads RDR2Coop\RDR2Coop.Core.dll and hands it
 // every tick and key press. Nothing here may take the game down: each failure is one line in
 // scripts\RDR2Coop.Host.log and the loader goes idle. Contract with the managed side: api/Core/Host.cs (Init/Tick/Key).
 // Built with zig (clang, mingw target): ScriptHookRDR2's C++ exports are therefore resolved by their
 // MSVC-mangled names instead of being linked.
 #include <windows.h>
+#include <atomic>
 #include <cstdint>
 #include <cstdarg>
 #include <cstdio>
@@ -44,12 +45,13 @@ scriptUnregister_t scriptUnregister;
 scriptWait_t scriptWait;
 keyboardHandlerRegister_t keyboardHandlerRegister, keyboardHandlerUnregister;
 
-// The exports RDR2Coop.Core P/Invokes by name (NativeFunc.cs, NativeMemory.cs). Checked up front so a
-// ScriptHookRDR2 build that lacks one is a clear log line at startup, not an exception mid-game.
-const char* const kManagedExports[] = {
-    "?nativeInit@@YAX_K@Z", "?nativePush64@@YAX_K@Z", "?nativeCall@@YAPEA_KXZ", "?getGlobalPtr@@YAPEA_KH@Z",
-    "?getScriptHandleBaseAddress@@YAPEAEH@Z", "?getGameVersion@@YA?AW4eGameVersion@@XZ",
-};
+// The script fiber owns ScriptHook's native call context.
+void (*nativeInit)(uint64_t);
+void (*nativePush64)(uint64_t);
+uint64_t* (*nativeCall)();
+uint64_t* (*getGlobalPtr)(int);
+BYTE* (*getScriptHandleBaseAddress)(int);
+int (*getGameVersion)();
 
 // The pool lists go through RDR2Coop_worldGetAll below instead: ScriptHookRDR2 faults at random while
 // walking a pool (Halen84/ScriptHookRDR2DotNet-V2 issue 2), and on .NET 9 an access violation in native
@@ -155,47 +157,127 @@ bool StartManaged()
     for (;;) scriptWait(1000);
 }
 
-// All managed code runs on ONE fiber of ours, made once per process. .NET ties the game's main thread to the stack it
-// first ran on, and ScriptHookRDR2 gives this script a NEW fiber (a new stack) whenever a save loads: entering .NET from
-// that new stack crashed the game (27 Oct, "loading my save crashed the game"), and before that, starting .NET again
-// there failed (0x1, co-op off). Our fiber outlives the game's: each call switches to it and back.
+// The Framework CLR can cache the game thread's stack before our first tick. A second fiber on that
+// thread can then look like a stack overflow, even with 16 MiB free. Give .NET its own Windows thread.
 enum class Call { Start, Init, Tick };
-void* g_managedFiber;
-void* g_backTo;
+HANDLE g_worker, g_start;
 Call g_call;
 int g_result;
 
-// Keys come from the game's window procedure, outside any fiber of ours: queued, handed over before the next tick.
-struct KeyEvent { uint32_t key; int down, ctrl, shift, alt; };
-KeyEvent g_keys[64];
-int g_keyCount;
+// One outstanding signal in each direction. Most native calls finish within the short spin.
+struct Signal {
+    enum State { Empty, Waiting, Ready };
+    std::atomic<State> state{Empty};
+    HANDLE event;
 
-void CALLBACK ManagedFiber(void*)
+    void Send()
+    {
+        if (state.exchange(Ready) == Waiting) SetEvent(event);
+    }
+
+    bool Wait(HANDLE worker = nullptr)
+    {
+        for (int i = 0; i < 512 && state.load() != Ready; ++i) YieldProcessor();
+        State expected = Empty;
+        if (state.compare_exchange_strong(expected, Waiting)) {
+            HANDLE handles[] = { event, worker };
+            if (WaitForMultipleObjects(worker ? 2 : 1, handles, FALSE, INFINITE) != WAIT_OBJECT_0) return false;
+        }
+        state.store(Empty);
+        return true;
+    }
+};
+
+Signal g_gameReady, g_returned;
+struct GameCall { void (*run)(void*); void* args; };
+GameCall* g_pending;
+SRWLOCK g_callLock = SRWLOCK_INIT;
+bool g_inFrame;
+
+// Script threads can call pool helpers directly. Serialize them with the host's native calls and
+// keep all borrowed pointers alive until ScriptMain has finished the request.
+template<class F> auto OnGameThread(F operation, decltype(operation()) result = {})
 {
-    for (;;) {
+    auto run = [&] { result = operation(); };
+    GameCall call = { [](void* p) { (*static_cast<decltype(run)*>(p))(); }, &run };
+    AcquireSRWLockExclusive(&g_callLock);
+    if (g_inFrame) {
+        g_pending = &call;
+        g_gameReady.Send();
+        g_returned.Wait();
+        g_pending = nullptr;
+    }
+    ReleaseSRWLockExclusive(&g_callLock);
+    return result;
+}
+
+// The window procedure writes the queue. Hand the worker a snapshot before each tick.
+struct KeyEvent { uint32_t key; int down, ctrl, shift, alt; };
+struct Keys { KeyEvent events[64]; int count; };
+Keys g_keys, g_tickKeys;
+SRWLOCK g_keyLock = SRWLOCK_INIT;
+
+DWORD WINAPI ManagedThread(void*)
+{
+    while (WaitForSingleObject(g_start, INFINITE) == WAIT_OBJECT_0) {
+        AcquireSRWLockExclusive(&g_callLock);
+        g_inFrame = true;
+        ReleaseSRWLockExclusive(&g_callLock);
+
+        g_result = 0;
         switch (g_call) {
         case Call::Start: g_result = StartManaged() ? 0 : 1; break;
         case Call::Init: g_result = g_init(g_base.c_str()); break;
         case Call::Tick:
-            for (int i = 0; i < g_keyCount; i++) g_key(g_keys[i].key, g_keys[i].down, g_keys[i].ctrl, g_keys[i].shift, g_keys[i].alt);
-            g_keyCount = 0;
+            for (int i = 0; i < g_tickKeys.count; i++) {
+                const auto& k = g_tickKeys.events[i];
+                g_key(k.key, k.down, k.ctrl, k.shift, k.alt);
+            }
             g_tick();
             break;
         }
-        SwitchToFiber(g_backTo);
+
+        AcquireSRWLockExclusive(&g_callLock);
+        g_inFrame = false;
+        g_gameReady.Send();   // No request pending means this command is complete.
+        ReleaseSRWLockExclusive(&g_callLock);
     }
+    return 1;
 }
 
-int OnManagedFiber(Call c)
+bool StartWorker()
 {
-    if (!g_managedFiber) {
-        g_managedFiber = CreateFiberEx(0, 16 * 1024 * 1024, FIBER_FLAG_FLOAT_SWITCH, ManagedFiber, nullptr);   // .NET wants a big stack
-        if (!g_managedFiber) { Log("couldn't make the loader's fiber (error %lu)", GetLastError()); return -1; }
+    g_start = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_gameReady.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_returned.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (g_start && g_gameReady.event && g_returned.event) {
+        g_worker = CreateThread(nullptr, 16 * 1024 * 1024, ManagedThread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+        if (g_worker) return true;
     }
+    Log("couldn't start the .NET thread (error %lu)", GetLastError());
+    if (g_start) CloseHandle(g_start);
+    if (g_gameReady.event) CloseHandle(g_gameReady.event);
+    if (g_returned.event) CloseHandle(g_returned.event);
+    return false;
+}
+
+int OnManagedThread(Call c)
+{
+    AcquireSRWLockExclusive(&g_keyLock);
+    g_ready = c == Call::Tick;
+    if (g_ready) g_tickKeys = g_keys;
+    g_keys.count = 0;
+    ReleaseSRWLockExclusive(&g_keyLock);
+
     g_call = c;
-    g_backTo = GetCurrentFiber();
-    SwitchToFiber(g_managedFiber);
-    return g_result;
+    if (!SetEvent(g_start)) return -1;
+    while (g_gameReady.Wait(g_worker)) {
+        if (!g_pending) return g_result;
+        g_pending->run(g_pending->args);
+        g_returned.Send();
+    }
+    Log(".NET thread stopped during a script callback");
+    return -1;
 }
 
 // The script ScriptHookRDR2 runs for us, on the fiber it made (a new one after a save loads: a new call of this).
@@ -203,43 +285,74 @@ int OnManagedFiber(Call c)
 void ScriptMain()
 {
     void* fiber = GetCurrentFiber();
-    static bool started = false;
-    if (!started) {
-        if (OnManagedFiber(Call::Start) != 0) Idle("loader idle");
-        started = true;
-        Log(".NET runtime up");
+    if (!g_worker) {
+        if (!StartWorker() || OnManagedThread(Call::Start) != 0) Idle("loader idle");
+        Log(".NET runtime up on worker %lu, game thread %lu", GetThreadId(g_worker), GetCurrentThreadId());
     } else {
         Log("game restarted its scripts (a save loaded?): initialising the managed side again");
     }
     for (;;) {
-        g_keyCount = 0;   // keys from before the (re)start are stale
-        int rc = OnManagedFiber(Call::Init);
+        int rc = OnManagedThread(Call::Init);
         if (rc != 0) { Log("RDR2Coop.Core Init returned %d (its own log says why)", rc); Idle("loader idle"); }
-        g_ready = true;
-        while (GetCurrentFiber() == fiber) { OnManagedFiber(Call::Tick); scriptWait(0); }
-        g_ready = false;
+        while (GetCurrentFiber() == fiber) {
+            if (OnManagedThread(Call::Tick) != 0) Idle("tick failed");
+            scriptWait(0);
+        }
         fiber = GetCurrentFiber();
         Log("game reloaded its scripts (new fiber): initialising the managed side again");
     }
 }
 
-// ScriptHookRDR2 calls this from the game's window procedure, on the main thread but not on our fiber: queued.
+// ScriptHookRDR2 calls this from the game's window procedure.
 void KeyboardMessage(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow)
 {
-    if (!g_ready || g_keyCount >= 64) return;
-    g_keys[g_keyCount++] = { (uint32_t)key, !isUpNow, (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, isWithAlt != FALSE };
+    AcquireSRWLockExclusive(&g_keyLock);
+    if (g_ready && g_keys.count < 64)
+        g_keys.events[g_keys.count++] = { (uint32_t)key, !isUpNow, (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, isWithAlt != FALSE };
+    ReleaseSRWLockExclusive(&g_keyLock);
 }
 
 } // namespace
 
+// Send the entire native call in one trip. ScriptHook can legitimately return a null result.
+extern "C" __declspec(dllexport) int RDR2Coop_invoke(uint64_t hash, const uint64_t* args, int count, uint64_t** result)
+{
+    return OnGameThread([&] {
+        nativeInit(hash);
+        for (int i = 0; i < count; ++i) nativePush64(args[i]);
+        *result = nativeCall();
+        return 1;
+    });
+}
+
+extern "C" __declspec(dllexport) uint64_t* RDR2Coop_getGlobalPtr(int index)
+{
+    return OnGameThread([&] { return getGlobalPtr(index); });
+}
+
+extern "C" __declspec(dllexport) BYTE* RDR2Coop_getScriptHandleBaseAddress(int handle)
+{
+    return OnGameThread([&] { return getScriptHandleBaseAddress(handle); });
+}
+
+extern "C" __declspec(dllexport) int RDR2Coop_getGameVersion()
+{
+    return OnGameThread(getGameVersion, -1);
+}
+
 // kind: 0 peds, 1 vehicles, 2 objects, 3 pickups (NativeMemory.cs). -1 = no such export. The __try below is SHDN's
 // guard, but it catches nothing in this build (zig, windows-gnu; see Peek below): ScriptHookRDR2's own pool walk
 // is trusted, as it has been in every release.
-extern "C" __declspec(dllexport) int RDR2Coop_worldGetAll(int kind, int* arr, int arrSize)
+static int WorldGetAll(int kind, int* arr, int arrSize)
 {
     if (kind < 0 || kind > 3 || !g_worldGetAll[kind]) return -1;
     __try { return g_worldGetAll[kind](arr, arrSize); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+extern "C" __declspec(dllexport) int RDR2Coop_worldGetAll(int kind, int* arr, int arrSize)
+{
+    return OnGameThread([&] { return WorldGetAll(kind, arr, arrSize); }, -1);
 }
 
 // ---- other scripts' statics (0.9.0-beta.8.4: steering the game's own poker) ----
@@ -643,10 +756,12 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
     ok = Resolve(sh, "?scriptWait@@YAXK@Z", scriptWait) && ok;
     ok = Resolve(sh, "?keyboardHandlerRegister@@YAXP6AXKGEHHHH@Z@Z", keyboardHandlerRegister) && ok;
     ok = Resolve(sh, "?keyboardHandlerUnregister@@YAXP6AXKGEHHHH@Z@Z", keyboardHandlerUnregister) && ok;
-    for (const char* name : kManagedExports) {
-        void* fn;
-        ok = Resolve(sh, name, fn) && ok;
-    }
+    ok = Resolve(sh, "?nativeInit@@YAX_K@Z", nativeInit) && ok;
+    ok = Resolve(sh, "?nativePush64@@YAX_K@Z", nativePush64) && ok;
+    ok = Resolve(sh, "?nativeCall@@YAPEA_KXZ", nativeCall) && ok;
+    ok = Resolve(sh, "?getGlobalPtr@@YAPEA_KH@Z", getGlobalPtr) && ok;
+    ok = Resolve(sh, "?getScriptHandleBaseAddress@@YAPEAEH@Z", getScriptHandleBaseAddress) && ok;
+    ok = Resolve(sh, "?getGameVersion@@YA?AW4eGameVersion@@XZ", getGameVersion) && ok;
     for (int i = 0; i < 4; i++) ok = Resolve(sh, kPoolExports[i], g_worldGetAll[i]) && ok;
     if (!ok) { Log("this ScriptHookRDR2 build lacks exports the mod needs: loader idle"); scriptRegister = nullptr; scriptUnregister = nullptr; keyboardHandlerUnregister = nullptr; return TRUE; }
 
