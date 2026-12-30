@@ -181,7 +181,10 @@ struct Signal {
         State expected = Empty;
         if (state.compare_exchange_strong(expected, Waiting)) {
             HANDLE handles[] = { event, worker };
-            if (WaitForMultipleObjects(worker ? 2 : 1, handles, FALSE, INFINITE) != WAIT_OBJECT_0) return false;
+            if (WaitForMultipleObjects(worker ? 2 : 1, handles, FALSE, INFINITE) != WAIT_OBJECT_0) {
+                state.store(Empty);
+                return false;
+            }
         }
         state.store(Empty);
         return true;
@@ -219,6 +222,9 @@ SRWLOCK g_keyLock = SRWLOCK_INIT;
 
 DWORD WINAPI ManagedThread(void*)
 {
+    // The worker survives save loads. Keep its code mapped while it waits between frames.
+    HMODULE self;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&ManagedThread, &self)) return 1;
     while (WaitForSingleObject(g_start, INFINITE) == WAIT_OBJECT_0) {
         AcquireSRWLockExclusive(&g_callLock);
         g_inFrame = true;
@@ -242,7 +248,7 @@ DWORD WINAPI ManagedThread(void*)
         g_gameReady.Send();   // No request pending means this command is complete.
         ReleaseSRWLockExclusive(&g_callLock);
     }
-    return 1;
+    FreeLibraryAndExitThread(self, 1);
 }
 
 bool StartWorker()
@@ -285,8 +291,11 @@ int OnManagedThread(Call c)
 void ScriptMain()
 {
     void* fiber = GetCurrentFiber();
-    if (!g_worker) {
-        if (!StartWorker() || OnManagedThread(Call::Start) != 0) Idle("loader idle");
+    static bool started = false;
+    if (!started) {
+        if (!g_worker && !StartWorker()) Idle("loader idle");
+        if (OnManagedThread(Call::Start) != 0) Idle("loader idle");
+        started = true;
         Log(".NET runtime up on worker %lu, game thread %lu", GetThreadId(g_worker), GetCurrentThreadId());
     } else {
         Log("game restarted its scripts (a save loaded?): initialising the managed side again");
