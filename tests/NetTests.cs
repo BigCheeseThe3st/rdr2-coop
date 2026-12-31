@@ -49,6 +49,7 @@ static class NetTests
         Run("48 NPCs + 16 vehicles split into packets under the budget", WorldSplitsAcrossPackets);
         Run("far-apart areas split by origin range", WorldFarApartSplits);
         Run("trains round trip with NPCs and vehicles", TrainsRoundTrip);
+        Run("trains: removed as a whole, by the engine, never one we keep", TrainRemovable);
         Run("train match: exact wins, else same engine with most cars in place, loose cars none", TrainMatchPicks);
         Run("party messages round trip", PartyRoundTrip);
         Run("an online room is a room, not a feature row", OnlineRoomIsNotExtra);
@@ -3944,6 +3945,20 @@ static class NetTests
         var t = w.Trains[0];
         Check(t.Config == 0x515E31ED && t.Direction && t.Cars == 7 && t.Id == 40, "train fields");
         Near(t.Speed, -12.34f, "signed speed"); Near(t.Position.X, 100, "position", 0.011f);
+    }
+
+    static void TrainRemovable()
+    {
+        System.Collections.Generic.List<int> L(params int[] x) => x.ToList();
+        var cars = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>
+        {
+            [1] = L(2, 3), [2] = L(), [3] = L(), [10] = L(11, 12), [11] = L(), [12] = L(), [20] = L(),
+        };
+        string Go(params int[] keep) => string.Join(",", TrainMatch.Removable(cars, keep).OrderBy(x => x));
+        Check(Go() == "1,10,20", "engines only, never a carriage");
+        Check(Go(10) == "1,20", "a kept engine keeps its carriages");
+        Check(Go(12) == "1,20", "a kept carriage keeps its train");
+        Check(Go(1, 10, 20) == "", "all kept");
     }
 
     static void TrainMatchPicks()

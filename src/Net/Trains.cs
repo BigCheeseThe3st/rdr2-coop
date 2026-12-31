@@ -36,5 +36,15 @@ namespace RDR2Coop.Net
                 }
             return best;
         }
+
+        // The trains that may go, by engine: removing an engine takes its whole train along, and a carriage is never
+        // removed on its own. cars: every train part seen nearby -> its carriages (none for a carriage). keep: parts of
+        // trains that stay (a partner's train we show, the one we ride); one kept part keeps its whole train.
+        public static List<int> Removable(IDictionary<int, List<int>> cars, ICollection<int> keep)
+        {
+            var carriages = new HashSet<int>(cars.Values.SelectMany(c => c));
+            return cars.Where(kv => !carriages.Contains(kv.Key) && !keep.Contains(kv.Key) && !kv.Value.Any(keep.Contains))
+                       .Select(kv => kv.Key).ToList();
+        }
     }
 }

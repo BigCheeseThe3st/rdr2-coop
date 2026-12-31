@@ -127,7 +127,7 @@ namespace RDR2Coop.Mod
                     _entered = true;
                     CoopScript.Log($"game poker: the game's poker screen is up ({now - _openMs} ms)");
                 }
-                else if (now - _openMs > LoadMs) { Failed = true; CoopScript.Log("game poker: the game's poker screen didn't load: the plain panel instead"); }
+                else if (now - _openMs > LoadMs) { Failed = true; CoopScript.Log($"game poker: the game's poker screen didn't load in {now - _openMs} ms (flow {_flow:X}): the plain panel instead"); }
             }
             if (view.Version != _shown && view.Seats.Count == GamePokerMsg.Seats) { _shown = view.Version; Fill(view); }
             return Keys(view, keys, now);

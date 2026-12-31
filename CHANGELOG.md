@@ -3,6 +3,16 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.17 (beta, 31 Dec 2026) - protocol 14
+**Not fully tested:** found in players' logs, not tried in game yet.
+- **Trains and crashes (guests, stable too).** In players' logs a guest's game stops unusually often in the first seconds
+  after the host's train appears. While the host's world shows, the mod clears away your own game's wagons and trains, and
+  it took trains apart one carriage at a time; it could do the same to the carriages of the host's train. A train of your
+  own now goes as a whole, before the host's train comes, and the host's train is left alone. Whether this was the cause
+  of those crashes isn't proven yet: logs from this beta will show it.
+- **More in the log:** each train's carriages, which of your own trains were removed, and why the game's poker screen
+  didn't come up at a partner's table.
+
 ## 0.9.3-beta.16 (beta, 30 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **Your own story loading again and again, and your new saves disappearing (guests, stable too).** On some PCs Windows

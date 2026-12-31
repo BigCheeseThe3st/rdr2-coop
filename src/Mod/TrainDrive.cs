@@ -19,6 +19,18 @@ namespace RDR2Coop.Mod
 
         public static bool IsTrain(int vehicle) => VEHICLE.IS_THIS_MODEL_A_TRAIN(ENTITY.GET_ENTITY_MODEL(vehicle));
 
+        /// <summary>The carriages behind an engine (none for a carriage).</summary>
+        public static List<int> Cars(int engine)
+        {
+            var cars = new List<int>();
+            for (int i = 0, n = VEHICLE._GET_TRAIN_CARRIAGE_TRAILER_NUMBER(engine); i < n; i++)
+            {
+                int c = VEHICLE.GET_TRAIN_CARRIAGE(engine, i);
+                if (c != 0 && c != engine) cars.Add(c);
+            }
+            return cars;
+        }
+
         // `speed` along the train's own direction (signed), a little more or
         // less to close a gap to `target` along the track.
         public static void Follow(int train, Vector3 target, float speed)

@@ -74,12 +74,15 @@ namespace RDR2Coop.Mod
             public uint Config;
             public long LastFixMs;
             public List<int> Cars = new List<int>();   // its carriages, removed with it even when the engine went first
+            public long BornMs;
+            public bool CarsLogged;
         }
 
         const float TrainFixDistance = 40f;
         readonly Dictionary<ushort, MirrorTrain> _trains = new Dictionary<ushort, MirrorTrain>();
         readonly List<int> _oldTrains = new List<int>();   // copies DELETE_MISSION_TRAIN didn't remove at once (one just made): tried again
         bool _trainsOff;
+        readonly HashSet<int> _stuckTrains = new HashSet<int>();   // our own trains the game wouldn't remove: not tried again
 
         const float ClearRadius = 200f;
         const float VehicleSnapDistance = 15f;
@@ -872,6 +875,8 @@ namespace RDR2Coop.Mod
             {
                 if (mt != null) RemoveTrain(t.Id);
                 if (_missingModels.Contains(t.Config)) return;
+                ClearOwnTrains(CoopScript.ToGame(t.Position), "a partner's train comes here");   // never one on top of the other
+                CoopScript.Trace($"train {t.Id}: create {t.Config:X8}");
                 int train = TrainConfigs.Create(t.Config, CoopScript.ToGame(t.Position), t.Direction, false);
                 if (train == 0)
                 {
@@ -882,15 +887,14 @@ namespace RDR2Coop.Mod
                 ENTITY.SET_ENTITY_AS_MISSION_ENTITY(train, true, true);
                 ENTITY.SET_ENTITY_INVINCIBLE(train, true);
                 VEHICLE._SET_TRAIN_STOPS_FOR_STATIONS(train, false);   // it stops when the owner's stops
-                mt = new MirrorTrain { Train = train, Config = t.Config };
-                int cars = VEHICLE._GET_TRAIN_CARRIAGE_TRAILER_NUMBER(train);
-                for (int i = 0; i < cars; i++) { int c = VEHICLE.GET_TRAIN_CARRIAGE(train, i); if (c != 0 && c != train) mt.Cars.Add(c); }
+                mt = new MirrorTrain { Train = train, Config = t.Config, BornMs = now, Cars = TrainDrive.Cars(train) };
                 // A fresh copy keeps the config's default locks, while the owner's mission opened its cabins
                 // (12 Dec: train robbery cabins closed for everyone but the host). Guests can always get in.
                 VEHICLE.SET_VEHICLE_DOORS_LOCKED(train, 1);
                 foreach (int c in mt.Cars) VEHICLE.SET_VEHICLE_DOORS_LOCKED(c, 1);
                 _trains[t.Id] = mt;
-                CoopScript.Log($"train {t.Id}: created config {t.Config:X8} with {t.Cars} cars");
+                float away = Peds.Position(train).DistanceTo(Peds.Position(PLAYER.PLAYER_PED_ID()));
+                CoopScript.Log($"train {t.Id}: created config {t.Config:X8} with {t.Cars} cars ({mt.Cars.Count} here at once), {away:0} m from us");
             }
             // We drive this copy ourselves: the owner's train follows ours (TrainDrive).
             if (Sync.Trains && VEHICLE.GET_PED_IN_VEHICLE_SEAT(mt.Train, -1) == PLAYER.PLAYER_PED_ID()) return;
@@ -1232,12 +1236,64 @@ namespace RDR2Coop.Mod
             _reshown = 0;
 
             var keepVehicles = new HashSet<int>(_vehicles.Values.Select(v => v.Veh)) { Peds.VehicleOf(me.Handle) };
+            KeepTrains(keepVehicles);
+            bool ownTrain = false;
             foreach (int h in EntityScan.Vehicles(new[] { mePos }, ClearRadius))
             {
                 if (keepVehicles.Contains(h) || !Peds.Exists(h) || ENTITY.IS_ENTITY_A_MISSION_ENTITY(h)) continue;
                 if (Peds.Position(h).DistanceTo(mePos) > ClearRadius) continue;
+                if (TrainDrive.IsTrain(h)) { ownTrain |= !_stuckTrains.Contains(h); continue; }
                 ENTITY.SET_ENTITY_AS_MISSION_ENTITY(h, true, true);
                 Peds.Delete(h);
+            }
+            if (ownTrain) ClearOwnTrains(mePos, "near us");
+        }
+
+        // The partner's trains we show, engine and carriages as the game has them now (more can come after it was made).
+        void KeepTrains(HashSet<int> keep)
+        {
+            foreach (var kv in _trains)
+            {
+                var t = kv.Value;
+                if (!Peds.Exists(t.Train)) continue;
+                var cars = TrainDrive.Cars(t.Train);
+                keep.Add(t.Train);
+                keep.UnionWith(cars);
+                keep.UnionWith(t.Cars);
+                if (t.CarsLogged || _lastClearMs - t.BornMs < 2000) continue;
+                t.CarsLogged = true;
+                // Before 0.9.3-beta.17 the clear removed every carriage that isn't a mission entity, one by one.
+                CoopScript.Log($"train {kv.Key}: {cars.Count} carriages after 2 s ({t.Cars.Count} at once), {cars.Count(c => !ENTITY.IS_ENTITY_A_MISSION_ENTITY(c))} of them not mission entities: all kept");
+            }
+        }
+
+        // Our own trains while a partner's world shows, each as a whole: this clear used to delete them (and, it seems,
+        // the carriages of the copies) car by car; players' games often ended within seconds of a new train (31 Dec logs).
+        void ClearOwnTrains(Vector3 at, string why)
+        {
+            if (Bubbles) return;   // our own world is the real one there (BubbleCrowd decides)
+            var keep = new HashSet<int> { Peds.VehicleOf(PLAYER.PLAYER_PED_ID()) };
+            KeepTrains(keep);
+            var cars = EntityScan.Vehicles(new[] { at }, 600f).Where(v => Peds.Exists(v) && TrainDrive.IsTrain(v)).ToDictionary(v => v, TrainDrive.Cars);
+            _stuckTrains.RemoveWhere(t => !Peds.Exists(t));
+            foreach (int v in TrainMatch.Removable(cars, keep))
+            {
+                if (_stuckTrains.Contains(v) || _oldTrains.Contains(v)) continue;
+                uint model = ENTITY.GET_ENTITY_MODEL(v);
+                float far = Peds.Position(v).DistanceTo(at);
+                // A script's own train (a story mission's) stays, as before: its script expects it.
+                bool script = ENTITY.IS_ENTITY_A_MISSION_ENTITY(v);
+                int h = v;
+                if (!script)
+                {
+                    ENTITY.SET_ENTITY_AS_MISSION_ENTITY(v, true, true);
+                    CoopScript.Trace($"train: remove our own {v}");
+                    DeleteTrain(ref h);
+                }
+                bool there = Peds.Exists(v);
+                if (there) { _stuckTrains.Add(v); _stuckTrains.UnionWith(cars[v]); }
+                CoopScript.Log($"our own train {v} (model {model:X8}, {cars[v].Count} carriages, {far:0} m away; {why}): " +
+                               (script ? "a script's, left as it is" : there ? "the game wouldn't remove it, left as it is" : "removed as a whole"));
             }
         }
 
