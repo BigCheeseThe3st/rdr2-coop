@@ -8,9 +8,8 @@
 // locked, and Insert (or the next start) loads the new one. Settings are untouched.
 // A beta also follows the beta channel: the release tagged beta-channel, whose
 // latest.txt names the newest beta (GitHub's "latest" skips pre-releases).
-// The one-press update swaps the mod only: when latest.txt says the release was built
-// against a newer RDR2Coop.Api than the installed one (the loader zip), the player
-// is told to download the zip instead (the .NET 9 build only).
+// The .NET 9 build brings the release's loader along (RDR2Coop.asi and the RDR2Coop folder, from the signed zip), all of it
+// or none (LoaderFiles): a change to the loader reaches players through the same one press. It loads at the next game start.
 // The ScriptHookRDR2DotNet build moves itself onto the new loader at its first start (MoveToLoader).
 // [Coop] UpdateCheck=No turns the check off.
 using System;
@@ -35,12 +34,13 @@ namespace RDR2Coop.Mod
         public const int CheckEveryMs = 30 * 60_000;
         bool _quiet;   // "x is the newest" is logged on the first check only
         readonly ManualResetEvent _stop = new ManualResetEvent(false);   // the mod stops: the check loop ends (a sleeping thread kept the old copy in memory after Insert)
-        string _zipSaid;   // a zip-only release: said once
         readonly string _dll;
         volatile string _available, _note;
         volatile string _other;   // the other channel's version (stable on a beta, the beta on stable), for the menu's switch
         volatile bool _busy, _done;
         volatile string _installed;   // what the last download put in place (an update or a switch)
+        volatile bool _restart = false;   // ...and its loader changed too: Insert isn't enough
+        string HowToLoad => _restart ? "restart the game to load it" : "press Insert to load it";
         // Three tracks: stable, the beta (0.9.0-beta.x, the big new things) and the fixes beta (x.y.z-rc.n, the next
         // stable's small fixes early; the author, 30 Oct: "a 2nd beta that is just a beta for the small fixes"). An rc
         // follows the rc channel and goes on to the stable it leads to; it's never moved onto the beta.
@@ -53,6 +53,9 @@ namespace RDR2Coop.Mod
         {
             _dll = dllPath;
             try { File.Delete(_dll + ".new"); } catch (Exception) { }   // left by an update that stopped half way
+#if !NET48
+            try { LoaderFiles.Tidy(Path.GetDirectoryName(Path.GetFullPath(_dll))); } catch (Exception) { }
+#endif
             if (check) new Thread(CheckLoop) { IsBackground = true, Name = "RDR2Coop.UpdateCheck" }.Start();
         }
 
@@ -64,14 +67,14 @@ namespace RDR2Coop.Mod
 
         // The co-op menu's row, or null when there's nothing to offer.
         public string MenuLabel => _available == null ? null
-            : _done ? (_installed == _available ? $"Updated to {_available}: press Insert to load it" : null)
+            : _done ? (_installed == _available ? $"Updated to {_available}: {HowToLoad}" : null)
             : _busy ? $"Updating to {_available}..." : $"Update to {_available} (Enter)";
 
         // The More tab's switch between stable and the beta (the author, 29 Oct: "easier to switch between stable and beta
         // from the in game F10 menu instead of having to swap out files manually"). The mod file only, like an update;
         // settings stay. null when there's nothing to switch to.
         public string SwitchLabel => _other == null ? null
-            : _done ? (_installed == _other ? $"Switched to {_other}: press Insert to load it" : null)
+            : _done ? (_installed == _other ? $"Switched to {_other}: {HowToLoad}" : null)
             : _busy ? $"Switching to {_other}..." : IsBeta ? $"Switch to stable {_other} (Enter)" : $"Try the beta {_other} (Enter)";
 
         public string SwitchHelp => IsBeta
@@ -94,7 +97,7 @@ namespace RDR2Coop.Mod
             if (MoveToLoader()) return;   // the next start is the loader's, with its own update check
 #else
             // A loader older than this mod (updated in game before 0.9.3): fetch this version's, once, then a restart.
-            if (LoaderOutdated() && RefreshLoader(BuildInfo.Version)) { _moved = true; _loaderOnly = true; }
+            if (LoaderOutdated() && RefreshLoader(BuildInfo.Version) == true) { _moved = true; _loaderOnly = true; }
 #endif
             for (;;)
             {
@@ -134,23 +137,19 @@ namespace RDR2Coop.Mod
                 string text = Encoding.UTF8.GetString(Get(Releases + path));
                 if (!UpdateCheck.Parse(text, out string v, out _, out _)) { CoopScript.Log($"update check: {path} not understood"); return null; }
                 if (!UpdateCheck.Newer(v, BuildInfo.Version)) { if (!_quiet) CoopScript.Log($"update check: {v} is the newest ({path}); this is {BuildInfo.Version}"); return null; }
-                if (!NeedsZip(text)) return v;
-                if (_zipSaid == v) return null;
-                _zipSaid = v;
-                _note = $"Co-op {v} is out: it needs the new download (zip) from {Releases}";
-                CoopScript.Log($"update check: {v} needs a newer RDR2Coop.Api than the installed one: download the zip");
+                return v;
             }
             catch (Exception e) { CoopScript.Log($"update check ({path}): " + e.Message); }
             return null;
         }
 
-        // The other channel's version when it can be switched to with the mod file alone, else null.
+        // The other channel's version, else null.
         string Other(string path)
         {
             try
             {
                 string text = Encoding.UTF8.GetString(Get(Releases + path));
-                if (!UpdateCheck.Parse(text, out string v, out _, out _) || v == BuildInfo.Version || NeedsZip(text)) return null;
+                if (!UpdateCheck.Parse(text, out string v, out _, out _) || v == BuildInfo.Version) return null;
                 if (IsBeta == v.Contains("-")) return null;   // the same channel: that's an update, not a switch
                 return v;
             }
@@ -164,7 +163,7 @@ namespace RDR2Coop.Mod
             try
             {
                 string text = Encoding.UTF8.GetString(Get(Releases + RcChannel));
-                if (!UpdateCheck.Parse(text, out string v, out _, out _) || !v.Contains("-rc") || NeedsZip(text)) return null;
+                if (!UpdateCheck.Parse(text, out string v, out _, out _) || !v.Contains("-rc")) return null;
                 return IsBeta || UpdateCheck.Newer(v.Split('-')[0], BuildInfo.Version) ? v : null;
             }
             catch (Exception) { return null; }   // no rc channel yet: nothing to offer
@@ -176,13 +175,13 @@ namespace RDR2Coop.Mod
             try
             {
                 string text = Encoding.UTF8.GetString(Get(Releases + "/latest/download/latest.txt"));
-                return UpdateCheck.Parse(text, out string v, out _, out _) && !v.Contains("-") && !NeedsZip(text) ? v : null;
+                return UpdateCheck.Parse(text, out string v, out _, out _) && !v.Contains("-") ? v : null;
             }
             catch (Exception e) { CoopScript.Log("switch check (stable): " + e.Message); return null; }
         }
 
         public string RcLabel => _rc == null ? null
-            : _done ? (_installed == _rc ? $"Switched to {_rc}: press Insert to load it" : null)
+            : _done ? (_installed == _rc ? $"Switched to {_rc}: {HowToLoad}" : null)
             : _busy ? $"Switching to {_rc}..." : IsRc ? $"Switch to stable {_rc} (Enter)" : IsBeta ? $"Switch to the fixes beta {_rc} (Enter)" : $"Try the fixes beta {_rc} (Enter)";
 
         public string RcHelp => IsRc
@@ -191,16 +190,6 @@ namespace RDR2Coop.Mod
 
         /// <summary>The menu's switch between stable and the fixes beta.</summary>
         public void SwitchRc() => Install(_rc, "switch");
-
-        // Whether the release wants a newer RDR2Coop.Api than the one installed (the mod alone can't be swapped in then).
-        static bool NeedsZip(string latest)
-        {
-#if NET48
-            return false;   // ScriptHookRDR2DotNet's API isn't ours to update
-#else
-            return Version.TryParse(UpdateCheck.Api(latest) ?? "", out Version need) && need > typeof(RDR2.Script).Assembly.GetName().Version;
-#endif
-        }
 
         // The menu's Update: download, check the signature, swap the file (all off the game's thread).
         public void Begin() => Install(_available, "update");
@@ -224,12 +213,25 @@ namespace RDR2Coop.Mod
                         return;
                     }
 #if !NET48
-                    if (!ReferencesApi(dll))   // both builds are signed with the same key; Core would silently skip the SHDN one
+                    var api = ApiOf(dll);
+                    if (api == null)   // both builds are signed with the same key; Core would silently skip the SHDN one
                     {
                         _note = "Co-op update refused: the download isn't the build for this loader";
                         CoopScript.Log($"update: {v} refused, {Asset} doesn't reference RDR2Coop.Api (the ScriptHookRDR2DotNet build uploaded under the wrong name?)");
                         return;
                     }
+#endif
+#if !NET48
+                    // The loader first: a mod built against a newer Api can't load beside the old one.
+                    bool? loader = RefreshLoader(v);
+                    var have = typeof(RDR2.Script).Assembly.GetName().Version;
+                    if (loader == null && api > have)
+                    {
+                        _note = $"Co-op {what} failed: {v} comes with a new loader that couldn't be put in place. Download RDR2-Coop-{v}.zip from the mod's GitHub releases and run RDR2CoopSetup.exe";
+                        CoopScript.Log($"{what} failed: {v} needs RDR2Coop.Api {api}, this is {have}, and its loader isn't in place");
+                        return;
+                    }
+                    _restart = loader == true;
 #endif
                     try
                     {
@@ -249,11 +251,7 @@ namespace RDR2Coop.Mod
                     }
                     _installed = v;
                     _done = true;
-                    bool restart = false;
-#if !NET48
-                    restart = RefreshLoader(v);
-#endif
-                    _note = restart ? $"Co-op {(what == "switch" ? "switched" : "updated")} to {v}: restart the game to load it (its loader changed too)"
+                    _note = _restart ? $"Co-op {(what == "switch" ? "switched" : "updated")} to {v}: restart the game to load it (its loader changed too)"
                                     : $"Co-op {(what == "switch" ? "switched" : "updated")} to {v}: press Insert to load it (or restart the game)";
                     CoopScript.Log($"{what}: installed {v} ({dll.Length} bytes, signature good)");
                 }
@@ -368,7 +366,7 @@ namespace RDR2Coop.Mod
 #if !NET48
         // The one-press update swapped only the dll, so loader features (the model fake, the Online clothing unlock) never
         // reached players who updated in game (13 Dec logs: "the loader is older than this mod"). The release zip's
-        // RDR2Coop.asi replaces ours when it differs; the loaded one is renamed (it can't be overwritten). True = restart.
+        // loader files replace ours, all or none (LoaderFiles). True = something changed: restart. null = it couldn't be done.
         static bool LoaderOutdated()
         {
             try
@@ -380,42 +378,44 @@ namespace RDR2Coop.Mod
             catch (Exception) { return false; }
         }
 
-        bool RefreshLoader(string v)
+        bool? RefreshLoader(string v)
         {
             try
             {
+                const string Top = "RDR2-Coop/";
                 string game = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(_dll)));   // <game>\RDR2Coop\RDR2Coop.dll
-                string loaded = Path.Combine(game, "RDR2Coop.asi");
-                if (!File.Exists(loaded)) return false;
+                if (!File.Exists(Path.Combine(game, "RDR2Coop.asi"))) return false;
                 string url = $"{Releases}/download/v{v}/RDR2-Coop-{v}.zip";
                 byte[] sig = Get(url + ".sig"), zip = Get(url, MaxZipBytes);
-                if (!UpdateCheck.Verify(zip, sig, UpdateCheck.ReleaseKey)) { CoopScript.Log($"loader: {v}'s zip refused, signature doesn't match the release key"); return false; }
+                if (!UpdateCheck.Verify(zip, sig, UpdateCheck.ReleaseKey)) { CoopScript.Log($"loader: {v}'s zip refused, signature doesn't match the release key"); return null; }
                 using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(zip)))
                 {
-                    var e = z.GetEntry("RDR2-Coop/RDR2Coop.asi");
-                    if (e == null) return false;
-                    byte[] asi;
-                    using (var s = e.Open()) using (var m = new MemoryStream()) { s.CopyTo(m); asi = m.ToArray(); }
-                    if (System.Linq.Enumerable.SequenceEqual(asi, File.ReadAllBytes(loaded))) return false;
-                    File.Move(loaded, loaded + ".old-" + DateTime.UtcNow.Ticks);
-                    File.WriteAllBytes(loaded, asi);
-                    CoopScript.Log($"loader: RDR2Coop.asi from {v} in place ({asi.Length} bytes); it loads at the next game start");
-                    return true;
+                    if (z.GetEntry(Top + "RDR2Coop.asi") == null) { CoopScript.Log($"loader: no RDR2Coop.asi in {v}'s zip"); return null; }
+                    var entries = System.Linq.Enumerable.Where(z.Entries, e => e.FullName == Top + "RDR2Coop.asi" || e.FullName.StartsWith(Top + "RDR2Coop/", StringComparison.Ordinal) && !e.FullName.EndsWith("/"));
+                    var changed = LoaderFiles.Swap(game, System.Linq.Enumerable.Select(entries, e =>
+                    {
+                        using (var s = e.Open()) using (var m = new MemoryStream()) { s.CopyTo(m); return new System.Collections.Generic.KeyValuePair<string, byte[]>(e.FullName.Substring(Top.Length), m.ToArray()); }
+                    }));
+                    CoopScript.Log($"loader: {v}'s files in place, {changed.Count} changed{(changed.Count > 0 ? ": " + string.Join(", ", System.Linq.Enumerable.Take(changed, 12)) : "")}; they load at the next game start");
+                    return changed.Exists(f => f != "RDR2Coop/RDR2Coop.dll");   // the mod itself: Insert is enough
                 }
             }
-            catch (Exception e) { CoopScript.Log($"loader: not updated ({e.Message}); the mod still works, run RDR2CoopSetup.exe from the {v} zip to get it"); return false; }
+            catch (Exception e) { CoopScript.Log($"loader: not updated, every file as it was ({e.GetType().Name}: {e.Message}); run RDR2CoopSetup.exe from the {v} zip to get it"); return null; }
         }
 
-        // Whether the assembly references RDR2Coop.Api (read from its metadata, nothing is loaded): the same test Core applies before loading a mod.
-        static bool ReferencesApi(byte[] dll)
+        // The RDR2Coop.Api version the assembly references, null for none (read from its metadata, nothing is loaded): the same test Core applies before loading a mod.
+        static Version ApiOf(byte[] dll)
         {
             using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(dll)))
             {
                 var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
                 foreach (var h in md.AssemblyReferences)
-                    if (md.GetString(md.GetAssemblyReference(h).Name) == "RDR2Coop.Api") return true;
+                {
+                    var a = md.GetAssemblyReference(h);
+                    if (md.GetString(a.Name) == "RDR2Coop.Api") return a.Version;
+                }
             }
-            return false;
+            return null;
         }
 #endif
 

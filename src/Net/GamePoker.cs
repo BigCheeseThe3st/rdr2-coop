@@ -194,24 +194,6 @@ namespace RDR2Coop.Net
             return o;
         }
 
-        public List<(string text, int tone)> Lines(Func<int, string> seatName)
-        {
-            var l = new List<(string, int)>();
-            if (Seats.Count != GamePokerMsg.Seats) { l.Add(("Waiting for the hand...", 2)); return l; }
-            l.Add(("Board: " + (Board.All(c => c == "-") ? "nothing yet" : string.Join(" ", Board.Where(c => c != "-"))), 0));
-            for (int i = 0; i < GamePokerMsg.Seats; i++)
-            {
-                var s = Seats[i];
-                if (s.Status == -1) continue;
-                string who = i == You ? "You" : seatName(i);
-                string state = s.Status == 1 ? "folded" : s.Status == 2 ? "shown" : i == Turn ? "to act" : "";
-                string cards = s.Cards != "-" && i != You ? " " + s.Cards.Substring(0, 2) + " " + s.Cards.Substring(2) : "";
-                l.Add(($"{who}: {Cash(s.Stack)}{(s.Bet > 0 ? ", bet " + Cash(s.Bet) : "")}{(state.Length > 0 ? ", " + state : "")}{cards}", i == You ? 1 : s.Status == 1 ? 2 : 0));
-            }
-            if (MyTurn) l.Add((ToCall > 0 ? $"Your move: {Cash(ToCall)} to call" : "Your move", 1));
-            return l;
-        }
-
         public static string Dollars(int cents) => "$" + cents / 100 + "." + (cents % 100).ToString("00");
     }
 

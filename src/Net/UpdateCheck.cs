@@ -19,7 +19,8 @@ namespace RDR2Coop.Net
         public const string ReleaseKey = "uI2a0MjPbfTBMQ9EY8mP9YaalenpF0+jHeXY2wDu+QPnfUlixy5FXqE7/95/vYWeS5NjQQkY49q808ltv+gRuAP96NlqRvIYR0uNSzOXZLeU1nYkmwdX6TsUPMIJxHkP27znSqvrNd06TvjP9tAChcE4UfJGwbXYVW6cuphlOfTRUvFulfXDM7l9HV3nVJmVqVsJ+bX4tAYLvs4a8VbysQRf6YbYhjq0C2qvRudSnsSxjJZ2qT+7H2dIACwYJjX/GgOLgRHzXD/OkcMLqu3qIu9bhwdKPWU6owOXIVdtRR76DpXc/62YMG67Vqv7Z4uHM8dZDe7aPC+1k1QXXM1hW6CJ7ya1oG8aE7EFx3CtJYUjWByzGchnjB0mCzGmGjSPA2n0M66bKi5LTwg2VWisnzNvNeTVgAMsnYslBUuovbANBy5hmHAHtgtQKlQr4lLsVl7H7WYmlYSdduXcbzP/qDL7n5wu/Vn7FSIBDLsT5AEKv6hlLbYI5v1Rhdqpnznb";
 
         // latest.txt, published with each release: the version, the protocol, a line of notes, and (from
-        // 0.9.0) "api <version>": the RDR2Coop.Api the mod was built against; see Api below.
+        // 0.9.0) "api <version>": the RDR2Coop.Api the mod was built against. Mods before 0.9.3-beta.18
+        // ask for the zip when theirs is older; newer ones bring the whole loader themselves.
         public static bool Parse(string text, out string version, out int protocol, out string notes)
         {
             var lines = (text ?? "").Replace("\r", "").Split('\n');
@@ -28,17 +29,6 @@ namespace RDR2Coop.Net
             notes = string.Join(" ", lines.Skip(2).Select(l => l.Trim()).Where(l => l.Length > 0));
             // The version goes into a download address: letters, figures, dots and dashes only.
             return version.Length > 0 && version.Length <= 32 && version.All(c => char.IsLetterOrDigit(c) || c == '.' || c == '-');
-        }
-
-        // The Api version named in latest.txt ("api 2.2.0.0"), or null: an older latest.txt, or none needed.
-        public static string Api(string text)
-        {
-            foreach (var line in (text ?? "").Split('\n'))
-            {
-                var l = line.Trim();
-                if (l.StartsWith("api ")) return l.Substring(4).Trim();
-            }
-            return null;
         }
 
         // Whether 'latest' comes after 'current', compared figure by figure; a test or beta build

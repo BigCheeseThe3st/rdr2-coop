@@ -44,9 +44,13 @@ Put `RDR2Coop.dll` + `RDR2Coop.dll.sig` (the ScriptHookRDR2DotNet build; the nam
 must not change, every older install updates from it), `RDR2Coop.net9.dll` +
 `RDR2Coop.net9.dll.sig` (the main build) and `latest.txt` on every GitHub release
 with the zips: players' mods find the newest version through
-`releases/latest/download/latest.txt`. The one-press update replaces only the mod
-DLL; a release that changes the loader, Core, Api or the runtime says "download the
-zip / run the installer again" in its CHANGELOG line. Keep a backup of the key:
+`releases/latest/download/latest.txt`. From 0.9.3-beta.18 the one-press update brings
+the whole loader from the signed zip (RDR2Coop.asi and the RDR2Coop folder, all files
+or none: src/Net/LoaderFiles.cs); it loads at the next game start. Older versions
+bring only the mod DLL and RDR2Coop.asi, and refuse a release with a newer Api
+`<Version>`. So while players update from those, a changed RDR2Coop.asi must still
+start with the older RDR2Coop.Core.dll beside it, and the Api version stays as it is;
+otherwise those players have to download the zip by hand. Keep a backup of the key:
 without it no release can be signed, and players would have to update by hand to a
 mod built with a new key.
 

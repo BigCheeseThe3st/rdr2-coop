@@ -3,6 +3,21 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.18 (beta, 1 Jan 2027) - protocol 14
+**Not fully tested:** not tried in game yet.
+- **Poker at a partner's table uses only the game's own poker.** For the first guest who tried it, the game's poker screen
+  hadn't loaded after 6 seconds, and the mod switched to its own text panel for the rest of the game. That panel is gone.
+  The mod now asks for the screen the way the game does and keeps waiting for it; until it's there you see your two cards,
+  the cards on the table and the game's buttons. Whether the screen comes up now isn't proven yet.
+- **Updating in game now brings the whole mod.** Until now the update inside the game replaced the mod and one loader file;
+  anything else in the RDR2Coop folder needed the download from GitHub. From this version the next updates bring every file
+  of the mod, or change nothing if one of them can't be replaced. Your settings and backups aren't touched. Restart the
+  game when it asks you to.
+- **Your own trains on the host's tracks (guests, beta.17).** Beta.17 asked the game once to remove a train of your own and
+  then left it, marked in a way that kept it standing there. In its logs that was every one of 27 trains. The mod now
+  looks again a second later, asks up to five times, and hands a train that still stays back to the game (#159).
+- **More in the log:** how the game answers when asked for its poker screen, and which files an update changed.
+
 ## 0.9.3-beta.17 (beta, 31 Dec 2026) - protocol 14
 **Not fully tested:** found in players' logs, not tried in game yet.
 - **Trains and crashes (guests, stable too).** In players' logs a guest's game stops unusually often in the first seconds

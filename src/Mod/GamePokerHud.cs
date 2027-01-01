@@ -14,7 +14,7 @@ namespace RDR2Coop.Mod
     {
         const uint Flow = unchecked((uint)-1534086282), Machine = unchecked((uint)-1631983120);
         const ulong AddString = 7025556166777420717, WriteString = 16266214806278811369, PromptText = 6759949783219178967;
-        const int Frontend = 2, LoadMs = 6000, LeaveHoldMs = 700, RepeatMs = 140, RepeatAfterMs = 450;
+        const int Frontend = 2, RetryMs = 30_000, LeaveHoldMs = 700, RepeatMs = 140, RepeatAfterMs = 450;
 
         static readonly uint Bet = MISC.GET_HASH_KEY("INPUT_MINIGAME_POKER_BET"), FoldKey = MISC.GET_HASH_KEY("INPUT_MINIGAME_POKER_FOLD"),
             Alter = MISC.GET_HASH_KEY("INPUT_MINIGAME_CHANGE_BET_AXIS_Y"), More = MISC.GET_HASH_KEY("INPUT_MINIGAME_INCREASE_BET"),
@@ -31,7 +31,10 @@ namespace RDR2Coop.Mod
         long _openMs;
         int _shown = -1;
         bool _entered;
-        public bool Failed { get; private set; }     // the game's screen didn't load: the caller shows its own panel
+        long _askedMs;
+        int _asks;
+        ulong _answer;
+        public bool Up => _entered;     // the game's screen shows; it can take a while to load
 
         int _betPrompt, _foldPrompt, _alterPrompt, _quitPrompt;
         string _betLabel;
@@ -47,8 +50,9 @@ namespace RDR2Coop.Mod
         public void Open(long now)
         {
             if (_store != 0) return;
-            _openMs = now; Failed = false; _entered = false; _shown = -1;
-            _flow = UISTATEMACHINE._UIFLOWBLOCK_REQUEST(Flow) & 0xFFFFFFFF;
+            _openMs = now; _entered = false; _shown = -1;
+            _asks = 0; _answer = 0;
+            Ask(now);
             _store = Id(DATABINDING._DATABINDING_ADD_DATA_CONTAINER_FROM_PATH("", "MinigamesDataStore"));
             uint settings = DATABINDING._DATABINDING_ADD_DATA_CONTAINER(_store, "gameSettings");
             Str(settings, "gameTokenSetTextureDictionary", PokerCards.FaceDict);
@@ -80,6 +84,18 @@ namespace RDR2Coop.Mod
             DATABINDING._DATABINDING_ADD_DATA_BOOL(timer, "isVisible", false);
             HUD._ENABLE_HUD_CONTEXT(InMinigame);
             _quitPrompt = Prompt(Quit, "Leave (hold)");
+        }
+
+        // The handle goes back to the game as it came, all 64 bits, and the wait has no end, both as in poker_sp: cut to 32
+        // bits and given 6 s, the screen didn't load for the first guest who tried (30 Dec; which of the two it was isn't known).
+        unsafe void Ask(long now)
+        {
+            ulong old = _flow;
+            if (old != 0) UISTATEMACHINE._UIFLOWBLOCK_RELEASE((ulong)&old);
+            _flow = UISTATEMACHINE._UIFLOWBLOCK_REQUEST(Flow);
+            _askedMs = now;
+            _asks++;
+            if (_asks <= 5) CoopScript.Log($"game poker: asked for the game's poker screen ({_asks}), flow {_flow:X}, {now - _openMs} ms after sitting down, last answer {_answer:X}");
         }
 
         static uint Card(uint list, uint data, int i, string look)
@@ -118,16 +134,17 @@ namespace RDR2Coop.Mod
         public string Tick(GamePokerView view, bool keys, long now)
         {
             if (_store == 0) return null;
-            if (!_entered && !Failed)
+            if (!_entered)
             {
-                if ((uint)UISTATEMACHINE._UIFLOWBLOCK_IS_LOADED(_flow) != 0)
+                _answer = UISTATEMACHINE._UIFLOWBLOCK_IS_LOADED(_flow);
+                if ((uint)_answer != 0)
                 {
                     UISTATEMACHINE._UIFLOWBLOCK_ENTER(_flow, MISC.GET_HASH_KEY(PokerCards.FaceDict));
                     UISTATEMACHINE.UI_STATE_MACHINE_CREATE(Machine, _flow);
                     _entered = true;
-                    CoopScript.Log($"game poker: the game's poker screen is up ({now - _openMs} ms)");
+                    CoopScript.Log($"game poker: the game's poker screen is up ({now - _openMs} ms, asked {_asks}x)");
                 }
-                else if (now - _openMs > LoadMs) { Failed = true; CoopScript.Log($"game poker: the game's poker screen didn't load in {now - _openMs} ms (flow {_flow:X}): the plain panel instead"); }
+                else if (now - _askedMs > RetryMs) Ask(now);
             }
             if (view.Version != _shown && view.Seats.Count == GamePokerMsg.Seats) { _shown = view.Version; Fill(view); }
             return Keys(view, keys, now);

@@ -120,6 +120,7 @@ static class NetTests
         Run("activities: a fishing rod's casts aren't aims or shots", RodShotsLeftOut);
         Run("update check: versions compare figure by figure", UpdateVersions);
         Run("update check: latest.txt read, odd versions refused", UpdateLatestText);
+        Run("update: the loader's files change as one set, or not at all", LoaderSwap);
         Run("update check: only the key's own signature passes", UpdateSignature);
         Run("beta logs: consent parsed, addresses and folders scrubbed, tail cut, uploads timed", BetaLogs);
         Run("ini: keys written into any section", IniSet);
@@ -2074,8 +2075,6 @@ static class NetTests
         Check(UpdateCheck.Parse("0.6.7\r\n13\r\nFixed the thing.\r\nAnd more.\r\n", out var v, out int p, out var notes), "parsed");
         Check(v == "0.6.7" && p == 13 && notes == "Fixed the thing. And more.", $"fields: {v} {p} {notes}");
         Check(!UpdateCheck.Parse("../../evil\n13", out _, out _, out _), "a path is not a version");
-        Check(UpdateCheck.Api("0.9.0\n13\nnotes\napi 2.3.0.0\n") == "2.3.0.0", "api line read");
-        Check(UpdateCheck.Api("0.6.7\r\n13\r\nFixed the thing.\r\n") == null, "no api line in an old latest.txt");
         Check(!UpdateCheck.Parse("", out _, out _, out _), "empty");
     }
 
@@ -2991,7 +2990,6 @@ static class NetTests
         Check(view.OnState(line.Substring(6)) && view.MyTurn && view.ToCall == 4, "the guest's view: its turn, 4 to call");
         var opts = view.Options();
         Check(opts[0].action == "3 0" && opts.Any(o => o.action == "2 4") && opts.Last().action == "5 0" && opts.Any(o => o.label.StartsWith("All in")), "options: call, raises, all in, fold: " + string.Join(" | ", opts.Select(o => o.label)));
-        Check(view.Lines(i => "Card player " + (i + 1)).Any(l => l.text.StartsWith("You: $1.03")), "the panel shows our seat");
         foreach (var bad in new[] { "3 3 4 Qh,Kh,7h,-", "3 9 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:-", 6)), "3 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:Zz9q", 6)),
                                     "3 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("-5:0:0:-", 6)), "7 3 4 Qh,Kh,7h,-,- " + string.Join(" ", Enumerable.Repeat("1:0:0:-", 6)) })
             Check(!view.OnState(bad), "a hostile state refused: " + bad);
@@ -3310,6 +3308,38 @@ static class NetTests
         Check(bad.Count == 1 && bad[0] == chunk, "sums point at the one chunk with the lost change: " + string.Join(",", bad));
         foreach (var l in WorldShare.Chunk(4, host, chunk)) WorldShare.Apply(l, guest);
         Check(sums.SelectMany(l => WorldShare.Mismatches(l, guest)).Count() == 0 && guest[17504 - WorldLayout.First + 3] == 4242, "after the chunk resend every sum matches");
+    }
+
+    static void LoaderSwap()
+    {
+        string game = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rdr2coop-loader-" + Guid.NewGuid().ToString("N"));
+        string P(string rel) => System.IO.Path.Combine(game, rel);
+        System.Collections.Generic.KeyValuePair<string, byte[]> F(string rel, string text) => new System.Collections.Generic.KeyValuePair<string, byte[]>(rel, System.Text.Encoding.UTF8.GetBytes(text));
+        string[] All() => System.IO.Directory.GetFiles(game, "*", System.IO.SearchOption.AllDirectories);
+        bool Throws(params System.Collections.Generic.KeyValuePair<string, byte[]>[] files) { try { LoaderFiles.Swap(game, files); return false; } catch (Exception) { return true; } }
+        System.IO.Directory.CreateDirectory(P("RDR2Coop/backup"));
+        try
+        {
+            System.IO.File.WriteAllText(P("RDR2Coop.asi"), "asi 1");
+            System.IO.File.WriteAllText(P("RDR2Coop/Core.dll"), "core 1");
+            System.IO.File.WriteAllText(P("RDR2Coop/Api.dll"), "api 1");
+            System.IO.File.WriteAllText(P("RDR2Coop/backup/save.old-1"), "a player's");
+
+            // The last file can't take its place (a folder is there): every file is as it was.
+            System.IO.Directory.CreateDirectory(P("RDR2Coop/blocked"));
+            Check(Throws(F("RDR2Coop/Core.dll", "core 2"), F("RDR2Coop/fresh.dll", "new"), F("RDR2Coop.asi", "asi 2"), F("RDR2Coop/blocked", "x")), "a file that can't be placed fails the set");
+            Check(System.IO.File.ReadAllText(P("RDR2Coop.asi")) == "asi 1" && System.IO.File.ReadAllText(P("RDR2Coop/Core.dll")) == "core 1", "and the old ones are back");
+            Check(All().Length == 4, "nothing left behind: " + string.Join(", ", All()));
+            Check(Throws(F("RDR2Coop.asi", "asi 2"), F("../outside.dll", "x")) && System.IO.File.ReadAllText(P("RDR2Coop.asi")) == "asi 1" && All().Length == 4, "a path outside the game folder: refused, nothing changed");
+
+            var changed = LoaderFiles.Swap(game, new[] { F("RDR2Coop.asi", "asi 2"), F("RDR2Coop/Core.dll", "core 2"), F("RDR2Coop/Api.dll", "api 1"), F("RDR2Coop/runtime/9/new.dll", "new") });
+            Check(string.Join(",", changed) == "RDR2Coop.asi,RDR2Coop/Core.dll,RDR2Coop/runtime/9/new.dll", "only what differs changes: " + string.Join(",", changed));
+            Check(System.IO.File.ReadAllText(P("RDR2Coop.asi")) == "asi 2" && System.IO.File.ReadAllText(P("RDR2Coop/Core.dll")) == "core 2" && System.IO.File.ReadAllText(P("RDR2Coop/runtime/9/new.dll")) == "new", "the new set is in place");
+            Check(LoaderFiles.Swap(game, new[] { F("RDR2Coop.asi", "asi 2") }).Count == 0, "the same again: nothing to do");
+            LoaderFiles.Tidy(P("RDR2Coop"));
+            Check(System.IO.Directory.GetFiles(P("RDR2Coop"), "*.old-*").Length == 0 && System.IO.File.Exists(P("RDR2Coop/backup/save.old-1")), "the next start clears the renamed files, never a backup");
+        }
+        finally { System.IO.Directory.Delete(game, true); }
     }
 
     static void ModFolderPick()

@@ -24,7 +24,7 @@ namespace RDR2Coop.Mod
         const uint Script = 0x012A452C;   // joaat("poker_sp")
         const int Seat0 = 1444, Stride = 56, Board = 1420, Turn = 1410, Inbox = 1917, HumanSeat = 137, DeckNext = 2115,
             SeatPed = 4110, PedStride = 52, FirstPed = 42, Pots = 1781, PotStride = 18, PotCount = 1889, Unit = 3150;
-        const int AdEveryMs = 3000, StateMinMs = 300, StateEveryMs = 3000, ForgetAdMs = 9000, Top = 210;
+        const int AdEveryMs = 3000, StateMinMs = 300, StateEveryMs = 3000, ForgetAdMs = 9000;
         const float JoinRange = 10f, LeaveRange = 15f, SitRange = 3.5f;
         static readonly uint SitKey = MISC.GET_HASH_KEY("INPUT_DYNAMIC_SCENARIO");   // the game's own key for a chair
         // Kept from the game while we sit, or a step would end the sitting pose.
@@ -279,12 +279,7 @@ namespace RDR2Coop.Mod
             string move = _hud.Tick(_view, !menuOpen && !paused && !Chat.Typing && !PickList.IsOpen, _now);
             if (move == "leave") { Leave("you got up"); return; }
             if (move != null) Send(move);
-            _real?.Show(_view, _hud.Failed);
-            if (!_hud.Failed || paused || CAM.IS_SCREEN_FADED_OUT()) return;
-            var lines = new List<(string, System.Drawing.Color)> { ($"{_link.NameOf(_host)}'s poker table (the table's chips)", Tone.Of(3)) };
-            lines.AddRange(_view.Lines(i => $"Card player {i + 1}").Select(l => (l.text, Tone.Of(l.tone))));
-            float width = Math.Min(640f, 32f + 10f * lines.Max(l => l.Item1.Length));
-            Ui.Panel(lines, width, 1264f - width, Top);
+            _real?.Show(_view, !_hud.Up && !paused && !CAM.IS_SCREEN_FADED_OUT());   // our two cards until the game's screen shows them
         }
 
         void Send(string action)

@@ -82,7 +82,9 @@ namespace RDR2Coop.Mod
         readonly Dictionary<ushort, MirrorTrain> _trains = new Dictionary<ushort, MirrorTrain>();
         readonly List<int> _oldTrains = new List<int>();   // copies DELETE_MISSION_TRAIN didn't remove at once (one just made): tried again
         bool _trainsOff;
-        readonly HashSet<int> _stuckTrains = new HashSet<int>();   // our own trains the game wouldn't remove: not tried again
+        readonly HashSet<int> _stuckTrains = new HashSet<int>();   // our own trains that stay (a script's, or the game wouldn't remove them): not tried again
+        readonly Dictionary<int, int> _goingTrains = new Dictionary<int, int>();   // our own trains being removed: how often we asked (once a second)
+        const int TrainTries = 5;
 
         const float ClearRadius = 200f;
         const float VehicleSnapDistance = 15f;
@@ -1246,7 +1248,27 @@ namespace RDR2Coop.Mod
                 ENTITY.SET_ENTITY_AS_MISSION_ENTITY(h, true, true);
                 Peds.Delete(h);
             }
+            FinishOwnTrains();
             if (ownTrain) ClearOwnTrains(mePos, "near us");
+        }
+
+        // A train can still be there in the frame we delete it (27 of 27 in beta.17's logs), so it's looked at again a second
+        // later. One that stays is handed back to the game: kept as ours, it would stand there for good.
+        unsafe void FinishOwnTrains()
+        {
+            foreach (var kv in _goingTrains.ToList())
+            {
+                int h = kv.Key;
+                if (!Peds.Exists(h)) CoopScript.Log($"our own train {kv.Key} is gone (asked {kv.Value}x)");
+                else if (kv.Value < TrainTries) { DeleteTrain(ref h); _goingTrains[kv.Key]++; continue; }
+                else
+                {
+                    VEHICLE.SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED(&h, true);
+                    _stuckTrains.Add(kv.Key);
+                    CoopScript.Log($"our own train {kv.Key}: still there after we asked {kv.Value}x, handed back to the game");
+                }
+                _goingTrains.Remove(kv.Key);
+            }
         }
 
         // The partner's trains we show, engine and carriages as the game has them now (more can come after it was made).
@@ -1278,7 +1300,7 @@ namespace RDR2Coop.Mod
             _stuckTrains.RemoveWhere(t => !Peds.Exists(t));
             foreach (int v in TrainMatch.Removable(cars, keep))
             {
-                if (_stuckTrains.Contains(v) || _oldTrains.Contains(v)) continue;
+                if (_stuckTrains.Contains(v) || _goingTrains.ContainsKey(v) || _oldTrains.Contains(v)) continue;
                 uint model = ENTITY.GET_ENTITY_MODEL(v);
                 float far = Peds.Position(v).DistanceTo(at);
                 // A script's own train (a story mission's) stays, as before: its script expects it.
@@ -1289,11 +1311,11 @@ namespace RDR2Coop.Mod
                     ENTITY.SET_ENTITY_AS_MISSION_ENTITY(v, true, true);
                     CoopScript.Trace($"train: remove our own {v}");
                     DeleteTrain(ref h);
+                    _goingTrains[v] = 1;
                 }
-                bool there = Peds.Exists(v);
-                if (there) { _stuckTrains.Add(v); _stuckTrains.UnionWith(cars[v]); }
+                else { _stuckTrains.Add(v); _stuckTrains.UnionWith(cars[v]); }
                 CoopScript.Log($"our own train {v} (model {model:X8}, {cars[v].Count} carriages, {far:0} m away; {why}): " +
-                               (script ? "a script's, left as it is" : there ? "the game wouldn't remove it, left as it is" : "removed as a whole"));
+                               (script ? "a script's, left as it is" : "asked the game to remove it as a whole"));
             }
         }
 
@@ -1515,7 +1537,7 @@ namespace RDR2Coop.Mod
             CoopScript.Log($"copy horse {id} ({m.Model:X8}) taken: we rode off on it, it's ours now");
         }
 
-        public void Clear()
+        public unsafe void Clear()
         {
             _service.Clear();
             ShowHidden();
@@ -1530,6 +1552,8 @@ namespace RDR2Coop.Mod
             foreach (var id in _trains.Keys.ToList()) RemoveTrain(id);
             foreach (int old in _oldTrains) { int h = old; if (Peds.Exists(h)) DeleteTrain(ref h); }
             _oldTrains.Clear();
+            foreach (int own in _goingTrains.Keys) { int h = own; if (Peds.Exists(h)) VEHICLE.SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED(&h, true); }
+            _goingTrains.Clear();
             _lastStates = new List<EntityState>();
             if (_trainsOff) { VEHICLE.SET_RANDOM_TRAINS(true); _trainsOff = false; }
             _buffer.Clear();
