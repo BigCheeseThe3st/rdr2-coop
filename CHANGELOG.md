@@ -3,6 +3,15 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## 0.9.3-beta.19 (beta, 2 Jan 2027) - protocol 14
+**Not fully tested:** found in players' logs and the game's own scripts, not tried in game yet.
+- **Your own trains on the host's tracks (guests).** In beta.18's logs most of a guest's own trains still stayed after the
+  mod asked the game five times to remove them. Two changes: the mod now keeps your game's own trains switched off the
+  whole time you're in the host's world (over 30 of the game's missions and events can switch them back on when they end),
+  and when none of the host's trains is there yet, it clears yours the way the game's own missions do. A train of yours
+  that turns up while one of the host's is showing may still stay until it drives off (#159).
+- **More in the log:** which way each of your own trains was asked to go, and how many of the host's trains were there.
+
 ## 0.9.3-beta.18 (beta, 1 Jan 2027) - protocol 14
 **Not fully tested:** not tried in game yet.
 - **Poker at a partner's table uses only the game's own poker.** For the first guest who tried it, the game's poker screen

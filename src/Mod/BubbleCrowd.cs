@@ -34,7 +34,7 @@ namespace RDR2Coop.Mod
             if (higher.Count > 0)
             {
                 if (!_trainsOff) { VEHICLE.SET_RANDOM_TRAINS(false); _trainsOff = true; CoopScript.Log("bubbles: our random trains off (a linked game outranks us; its trains show here)"); }
-                if (now - _lastTrainMs > 5000) { _lastTrainMs = now; RetireTrains(keep, players); }
+                if (now - _lastTrainMs > 5000) { _lastTrainMs = now; VEHICLE.SET_RANDOM_TRAINS(false); RetireTrains(keep, players); }   // again: the game's scripts switch them back on
             }
             else if (_trainsOff) { VEHICLE.SET_RANDOM_TRAINS(true); _trainsOff = false; CoopScript.Log("bubbles: our random trains back on"); }
 
